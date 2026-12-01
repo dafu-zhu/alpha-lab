@@ -12,7 +12,7 @@ Commands:
     alab build equity-daily     Build equity_daily panel (CRSP CIZ + TAQ vwap), upload to alphalab/panel/
     alab build universe         Build TOPN universes from equity_daily, upload to alphalab/universe/
     alab build features         Build BRAIN pv1 wide features (--dataset pv1 [--years 2009-2026]), upload to alphalab/features/
-    alab sim calibrate          Grid-search simulator conventions against BRAIN ([--grid-size smoke] [--dry-run]); exit 1 on FAIL
+    alab sim calibrate          Grid-search simulator conventions against BRAIN ([--grid-size smoke] [--dry-run] [--resume]); exit 1 on FAIL
 """
 
 import argparse
@@ -217,13 +217,16 @@ def _configure_sim_calibrate(parser) -> None:
                         help="full: 64 combinations; smoke: pnl_lag x price_adjustment (4)")
     parser.add_argument("--dry-run", action="store_true",
                         help="Do not write configs/sim_conventions.yaml (the report is still written)")
-    parser.add_argument("--workers", type=int, default=None, help="Worker processes (default: 4, ~4.5 GB each)")
+    parser.add_argument("--workers", type=int, default=None,
+                        help="Worker processes (default: as many as fit min(20 GB, available memory) at ~6.5 GB each)")
+    parser.add_argument("--resume", action="store_true",
+                        help="Continue the latest run file, skipping (conventions, alpha) pairs already finished")
 
 
 def _cmd_sim_calibrate(args) -> int:
     from alphalab.sim.calibrate import run
 
-    return run(grid_size=args.grid_size, dry_run=args.dry_run, workers=args.workers)
+    return run(grid_size=args.grid_size, dry_run=args.dry_run, workers=args.workers, resume=args.resume)
 
 
 # Subcommand groups. To add `alab <group> <name>`: add a handler above and one entry here:

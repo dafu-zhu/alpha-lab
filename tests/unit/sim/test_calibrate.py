@@ -1,9 +1,12 @@
 """Calibration against BRAIN: acceptance thresholds, the grid, evaluation on a synthetic store, outputs."""
 
+import json
 import math
 import os
-from dataclasses import replace
-from datetime import date
+import sys
+from concurrent.futures import ThreadPoolExecutor
+from dataclasses import asdict, replace
+from datetime import date, timedelta
 from pathlib import Path
 
 import numpy as np
@@ -12,7 +15,8 @@ import pytest
 
 from alphalab.build.universe import UniverseRule
 from alphalab.sim import calibrate
-from alphalab.sim.calibrate import AlphaFit, accept, evaluate, finish, grid, load_brain, rank
+from alphalab.sim.calibrate import (AlphaFit, accept, conv_key, evaluate, finish, grid, load_brain,
+                                    load_checkpoint, rank)
 from alphalab.sim.engine import simulate
 from alphalab.sim.metrics import metrics, yearly
 from alphalab.sim.settings import Conventions, SimSettings
@@ -289,11 +293,12 @@ def test_real_split_continuity(ticker):
 def test_cli_sim_calibrate_args():
     from alphalab import cli
 
-    args = cli._build_parser().parse_args(["sim", "calibrate", "--grid-size", "smoke", "--dry-run", "--workers", "2"])
-    assert (args.grid_size, args.dry_run, args.workers) == ("smoke", True, 2)
+    args = cli._build_parser().parse_args(
+        ["sim", "calibrate", "--grid-size", "smoke", "--dry-run", "--workers", "2", "--resume"])
+    assert (args.grid_size, args.dry_run, args.workers, args.resume) == ("smoke", True, 2, True)
     assert args.handler is cli.SUBCOMMANDS["sim"]["calibrate"][1]
     d = cli._build_parser().parse_args(["sim", "calibrate"])
-    assert (d.grid_size, d.dry_run, d.workers) == ("full", False, None)  # None -> calibrate.default_workers()
+    assert (d.grid_size, d.dry_run, d.workers, d.resume) == ("full", False, None, False)  # None -> default_workers()
     with pytest.raises(SystemExit):
         cli._build_parser().parse_args(["sim", "calibrate", "--grid-size", "tiny"])
 
@@ -305,3 +310,136 @@ def test_default_workers_fit_budget_and_available_memory(monkeypatch, avail_gb, 
     monkeypatch.setattr(os, "cpu_count", lambda: 16)
     # min(20 GB budget, available - 1.5 GB reserve) // 6.5 GB per worker, at least 1
     assert calibrate.default_workers() == expected
+
+
+# --- fix round 1: post-gap step guard, psutil fallback, checkpoint / resume / retry ---
+
+PINNED_DEFAULT_KEY = "bce49ecc518007e8"  # conv_key(Conventions()) as of this commit
+WEEKDAYS = [d for d in (date(2021, 3, 1) + timedelta(days=k) for k in range(90)) if d.weekday() < 5][:60]
+HOLE = range(30, 40)  # sessions BRAIN omits (like 2020-03); WEEKDAYS[40] = 2021-04-26 follows the hole
+
+
+def _write_gap_calib(root: Path, accumulate: bool) -> None:
+    """One alpha G1 with daily PnL ±100 (+100 inside the hole). ``accumulate``: the cumulative series keeps the
+    omitted days' PnL, so the post-gap step is 11 days' worth instead of one."""
+    v = [100.0 * (-1) ** k if k not in HOLE else 100.0 for k in range(60)]
+    cum = np.cumsum([0.0 if k in HOLE and not accumulate else x for k, x in enumerate(v)])
+    kept = [k for k in range(60) if k not in HOLE]
+    (root / "pnl").mkdir(parents=True)
+    pl.DataFrame([{"id": "G1", "expression": "close", "sharpe": 1.0, "turnover_pct": 50.0, "fitness": 1.0,
+                   "returns_pct": 1.0}]).write_csv(root / "summary.csv")
+    pl.DataFrame({"id": ["G1"], "year": [2021], "sharpe": [1.0]}).write_csv(root / "yearly.csv")
+    pl.DataFrame([{"id": "G1", **{f"settings.{k}": v for k, v in SETTINGS.to_brain().items()}}]).write_csv(
+        root / "matched.csv")
+    pl.DataFrame({"date": [WEEKDAYS[k] for k in kept], "pnl": cum[kept]}).write_csv(root / "pnl" / "G1.csv")
+
+
+def test_gap_step_guard_passes_one_day_step(tmp_path):
+    _write_gap_calib(tmp_path, accumulate=False)
+    pnl = load_brain(tmp_path, sessions=WEEKDAYS)["G1"].pnl
+    assert pnl.height == 50 and pnl.filter(pl.col("date") == WEEKDAYS[40])["pnl"].item() == 100.0
+
+
+def test_gap_step_guard_raises_on_accumulated_step(tmp_path):
+    _write_gap_calib(tmp_path, accumulate=True)  # step 1100 on 2021-04-26, ~11 x the daily std
+    with pytest.raises(ValueError, match=r"G1: .*2021-04-26.*after 10 missing sessions"):
+        load_brain(tmp_path, sessions=WEEKDAYS)
+
+
+def test_default_workers_without_psutil_is_1(monkeypatch):
+    monkeypatch.setitem(sys.modules, "psutil", None)  # import psutil -> ImportError
+    assert calibrate.default_workers() == 1
+
+
+def test_conv_key_stable_and_distinct():
+    g = grid()
+    assert len({conv_key(c) for c in g}) == 64
+    assert conv_key(replace(Conventions(), pnl_lag=1)) == conv_key(Conventions())
+    assert conv_key(Conventions()) == PINNED_DEFAULT_KEY  # sha1 of the sorted JSON: same in every process
+
+
+def _fake_task(i, conv, ids):
+    """Stand-in for _evaluate_task. CALIB_TEST_MODE=once: task #2 fails on its first call; always: on every call.
+    Each successful call leaves a marker file (calls are visible across processes)."""
+    d, mode = Path(os.environ["CALIB_TEST_DIR"]), os.environ.get("CALIB_TEST_MODE", "ok")
+    if i == 2 and (mode == "always" or (mode == "once" and not (d / "failed-2").exists())):
+        (d / "failed-2").write_text(str(os.getpid()))
+        raise RuntimeError("boom")
+    (d / f"call-{i}-{'_'.join(ids)}-{os.getpid()}").touch()
+    return i, list(ids), [F(a, corr=0.5 + i / 10) for a in ids], (1.0, 2.0), 0.0, os.getpid()
+
+
+def _calls(d: Path) -> set[tuple[int, str]]:
+    return {(int(p.name.split("-")[1]), a) for p in d.glob("call-*") for a in p.name.split("-")[2].split("_")}
+
+
+def _threads(made: list):
+    def factory(**kw):
+        made.append(ThreadPoolExecutor(**kw))
+        return made[-1]
+
+    return factory
+
+
+@pytest.fixture
+def fake_env(tmp_path, monkeypatch):
+    d = tmp_path / "markers"
+    d.mkdir()
+    monkeypatch.setenv("CALIB_TEST_DIR", str(d))
+    return d
+
+
+def test_run_grid_resume_skips_finished_pairs(tmp_path, fake_env):
+    convs, ids = grid("smoke"), ["A1", "A2"]
+    run_file = tmp_path / "run.jsonl"
+    finished = {(conv_key(convs[0]), "A1"): F("A1", corr=0.11), (conv_key(convs[0]), "A2"): F("A2", corr=0.12),
+                (conv_key(convs[1]), "A2"): F("A2", corr=0.13)}
+    made: list = []
+    results, _ = calibrate.run_grid(convs, ids, tmp_path, {}, tmp_path, 2, done=finished, checkpoint=run_file,
+                                    task=_fake_task, executor=_threads(made))
+    assert _calls(fake_env) == {(1, "A1"), (2, "A1"), (2, "A2"), (3, "A1"), (3, "A2")}  # 3 finished pairs skipped
+    assert [[f.pnl_corr for f in fits] for _, fits in results] == [
+        [0.11, 0.12], [pytest.approx(0.6), 0.13], [pytest.approx(0.7)] * 2, [pytest.approx(0.8)] * 2]
+    saved = load_checkpoint(run_file)  # the new pairs are checkpointed, one JSON line each
+    assert len(run_file.read_text().splitlines()) == 5
+    assert set(saved) == {(conv_key(c), a) for c in convs for a in ids} - set(finished)
+    assert saved[(conv_key(convs[1]), "A1")] == results[1][1][0]
+    again, _ = calibrate.run_grid(convs, ids, tmp_path, {}, tmp_path, 2, done={**finished, **saved},
+                                  checkpoint=run_file, task=_fake_task, executor=_threads(made))
+    assert again == results and len(made) == 1  # everything finished: no pool at all
+
+
+def test_run_grid_retries_transient_failure_in_fresh_worker(tmp_path, fake_env, monkeypatch):
+    monkeypatch.setenv("CALIB_TEST_MODE", "once")
+    convs, ids = grid("smoke"), ["A1"]
+    results, _ = calibrate.run_grid(convs, ids, tmp_path, {}, tmp_path, 1, checkpoint=tmp_path / "run.jsonl",
+                                    task=_fake_task)  # real ProcessPoolExecutor
+    assert [fits[0].pnl_corr for _, fits in results] == [pytest.approx(0.5 + i / 10) for i in range(4)]
+    failed_pid = int((fake_env / "failed-2").read_text())
+    retry_pid = int(next(fake_env.glob("call-2-*")).name.split("-")[3])
+    assert retry_pid != failed_pid  # the retry ran in a fresh worker process
+    assert len(load_checkpoint(tmp_path / "run.jsonl")) == 4
+
+
+def test_run_grid_two_failures_fail_the_run(tmp_path, fake_env, monkeypatch):
+    monkeypatch.setenv("CALIB_TEST_MODE", "always")
+    convs, ids, made = grid("smoke"), ["A1"], []
+    with pytest.raises(RuntimeError, match=r"#2 .*failed twice.*--resume"):
+        calibrate.run_grid(convs, ids, tmp_path, {}, tmp_path, 2, checkpoint=tmp_path / "run.jsonl",
+                           task=_fake_task, executor=_threads(made))
+    assert len(made) == 2  # first round, then one retry round in a fresh pool
+    assert {k[0] for k in load_checkpoint(tmp_path / "run.jsonl")} == {conv_key(convs[i]) for i in (0, 1, 3)}
+
+
+def test_run_file_resume_picks_latest_and_drops_partial_line(tmp_path):
+    (tmp_path / "a").mkdir(), (tmp_path / "b").mkdir()
+    fresh = calibrate.open_run_file(tmp_path / "a", "smoke", resume=False)
+    assert fresh == tmp_path / "a" / f"{date.today().isoformat()}-smoke.jsonl" and fresh.read_text() == ""
+    tmp_path = tmp_path / "b"
+    old, new = tmp_path / "2026-11-30-smoke.jsonl", tmp_path / "2026-12-01-smoke.jsonl"
+    line = json.dumps({"key": "k", "id": "A1", "conventions": {}, "fit": asdict(F("A1"))}) + "\n"
+    old.write_text(line)
+    new.write_text(line + '{"key": "k", "id": "A2", "fi')  # crash mid-write
+    (tmp_path / "2026-12-02-full.jsonl").write_text(line)  # another grid size: ignored
+    assert calibrate.open_run_file(tmp_path, "smoke", resume=True) == new
+    assert new.read_text() == line and set(load_checkpoint(new)) == {("k", "A1")}

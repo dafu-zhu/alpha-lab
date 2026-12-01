@@ -24,19 +24,26 @@ Parallel run: one task = one convention × a share of the alphas, in a ``Process
 built first in a short-lived process. Each worker keeps one FeatureStore (year cache plus one view's window caches):
 measured on the smoke run (2017-10 → 2024-01 window), ~5.0 GB peak RSS and ~6.2 GB peak commit per worker. The
 default worker count (``default_workers``) keeps the pool under 20 GB and under the memory available now;
-polars/numba threads per worker = cores // workers.
+polars/numba threads per worker = cores // workers. Every finished (conventions, alpha) pair is appended to a local
+run file (``<date>-<grid>.jsonl`` next to the reports; ``--resume`` continues the latest one); a failed task is
+retried once in a fresh worker, a second failure stops the run.
+
+BRAIN's PnL omits 2020-03 (dropped, not accumulated): ``load_brain`` raises if a step after missing sessions exceeds
+5 x the alpha's daily std.
 """
 
 from __future__ import annotations
 
+import hashlib
 import itertools
+import json
 import math
 import os
 import tempfile
 import time
-from collections.abc import Iterable, Sequence
+from collections.abc import Callable, Iterable, Sequence
 from concurrent.futures import ProcessPoolExecutor, as_completed
-from dataclasses import dataclass, replace
+from dataclasses import asdict, dataclass, replace
 from datetime import date, timedelta
 from pathlib import Path
 from typing import Literal
@@ -54,11 +61,11 @@ from alphalab.sim.store import FeatureStore
 CALIB_DIR = Path("configs/brain_calibration")
 CONVENTIONS_PATH = Path("configs/sim_conventions.yaml")
 REPORT_PREFIX = "alphalab/reports/calibration/"
-DEFAULT_WORKERS = 2  # without psutil; see default_workers()
 WORKER_GB = 6.5  # peak committed memory per worker (smoke run: ~6.2 GB commit, ~5.0 GB RSS)
 POOL_BUDGET_GB = 20.0  # the pool's peak stays under this
 RESERVE_GB = 1.5  # of the machine's available memory, left for the parent and everything else
 THREAD_VARS = ("POLARS_MAX_THREADS", "NUMBA_NUM_THREADS")
+GAP_STEP_SIGMAS = 5.0  # a BRAIN daily step after missing sessions larger than this x the daily std is an error
 
 # acceptance (spec §6.2)
 MIN_ABS_SHARPE = 0.5  # the correlation checks cover alphas with |BRAIN Sharpe| >= this
@@ -123,8 +130,35 @@ def _knobs(c: Conventions) -> dict:
     return {k: c.universe_rule.rebalance if k == "rebalance" else getattr(c, k) for k in _KNOBS}
 
 
-def load_brain(calib_dir: Path = CALIB_DIR) -> dict[str, BrainAlpha]:
-    """The calibration alphas by id (sorted): expression, BRAIN settings, overall/yearly stats and daily PnL."""
+def _check_gap_steps(aid: str, daily: pl.DataFrame, sessions: np.ndarray) -> None:
+    """Raise unless every daily step that follows missing calendar sessions is at most GAP_STEP_SIGMAS x the daily
+    std of the other rows. BRAIN drops omitted days (2020-03) instead of accumulating them, so the step across the
+    gap is one day's PnL (measured on the 20 calibration alphas: |step / std| <= 3.2 on 2020-04-01); this guards
+    that assumption."""
+    days = daily["date"].to_numpy().astype("datetime64[D]")
+    pnl = daily["pnl"].to_numpy()
+    skipped = np.zeros(len(days), dtype=np.int64)  # calendar sessions strictly between a row and the previous row
+    skipped[1:] = np.searchsorted(sessions, days[1:], "left") - np.searchsorted(sessions, days[:-1], "right")
+    after = skipped > 0
+    if not after.any() or (~after).sum() < 2:
+        return
+    sd = float(np.std(pnl[~after], ddof=1))
+    for k in np.flatnonzero(after):
+        if abs(pnl[k]) > GAP_STEP_SIGMAS * sd:
+            raise ValueError(
+                f"{aid}: BRAIN daily PnL {pnl[k]:.0f} on {days[k]} after {skipped[k]} missing sessions is "
+                f"{abs(pnl[k]) / sd:.1f} x the daily std ({sd:.0f}) > {GAP_STEP_SIGMAS:g}: the cumulative series "
+                "seems to carry the omitted days' PnL; check configs/brain_calibration/pnl before calibrating"
+            )
+
+
+def load_brain(calib_dir: Path = CALIB_DIR, sessions: Sequence[date] | np.ndarray | None = None
+               ) -> dict[str, BrainAlpha]:
+    """The calibration alphas by id (sorted): expression, BRAIN settings, overall/yearly stats and daily PnL.
+
+    ``sessions``: the trading calendar for the post-gap check (``_check_gap_steps``); default weekdays, so rows
+    after a holiday are checked too.
+    """
     calib_dir = Path(calib_dir)
     summary = pl.read_csv(calib_dir / "summary.csv")
     by_year = pl.read_csv(calib_dir / "yearly.csv")
@@ -140,6 +174,12 @@ def load_brain(calib_dir: Path = CALIB_DIR) -> dict[str, BrainAlpha]:
         cum = pl.read_csv(calib_dir / "pnl" / f"{aid}.csv", try_parse_dates=True)
         cum = cum.select(pl.col("date").cast(pl.Date), pl.col("pnl").cast(pl.Float64)).sort("date")
         daily = cum.select("date", pnl=pl.col("pnl").diff().fill_null(pl.col("pnl")))  # gap step = one day's PnL
+        if sessions is None:
+            span = np.arange(np.datetime64(daily["date"].min(), "D"), np.datetime64(daily["date"].max(), "D") + 1)
+            cal = span[np.is_busday(span)]
+        else:
+            cal = np.sort(np.asarray(sessions, dtype="datetime64[D]"))
+        _check_gap_steps(aid, daily, cal)
         y = by_year.filter(pl.col("id") == aid)
         out[aid] = BrainAlpha(
             id=aid, expression=s["expression"], settings=SimSettings.from_brain(brain_settings),
@@ -201,7 +241,7 @@ def _fit(b: BrainAlpha, conv: Conventions, store: FeatureStore) -> AlphaFit:
 def evaluate(conv: Conventions, store: FeatureStore, calib_dir: Path = CALIB_DIR,
              ids: Sequence[str] | None = None) -> list[AlphaFit]:
     """Fits of the calibration alphas (all, sorted by id, or ``ids`` in order) under ``conv``."""
-    brain = load_brain(calib_dir)
+    brain = load_brain(calib_dir, store.sessions(date.min, date.max))
     return [_fit(brain[aid], conv, store) for aid in (sorted(brain) if ids is None else ids)]
 
 
@@ -429,48 +469,135 @@ def default_workers() -> int:
     """Workers whose peaks fit both POOL_BUDGET_GB and the memory available now (psutil), at least 1."""
     try:
         import psutil
-    except ImportError:
-        return DEFAULT_WORKERS
+    except ImportError:  # a declared dependency; without it, play safe
+        return 1
     budget = min(POOL_BUDGET_GB, psutil.virtual_memory().available / 2**30 - RESERVE_GB)
     return max(1, min(os.cpu_count() or 1, int(budget // WORKER_GB)))
 
 
+def conv_key(c: Conventions) -> str:
+    """Stable id of a Conventions value (sha1 of its sorted JSON; equal values give equal keys in any process)."""
+    d = asdict(c)
+    d["universe_rule"]["eligible_subtypes"] = sorted(c.universe_rule.eligible_subtypes)
+    return hashlib.sha1(json.dumps(d, sort_keys=True).encode()).hexdigest()[:16]
+
+
+def open_run_file(run_dir: Path, grid_size: str, resume: bool) -> Path:
+    """The checkpoint file of a run: with ``resume``, the latest ``<date>-<grid>.jsonl`` in ``run_dir`` (a partial
+    last line from a crash is dropped); otherwise, or when there is none, today's, emptied."""
+    run_dir = Path(run_dir)
+    run_dir.mkdir(parents=True, exist_ok=True)
+    found = sorted(run_dir.glob(f"????-??-??-{grid_size}.jsonl")) if resume else []
+    if not found:
+        path = run_dir / f"{date.today().isoformat()}-{grid_size}.jsonl"
+        path.write_text("", encoding="utf-8")
+        return path
+    path = found[-1]
+    text = path.read_text(encoding="utf-8")
+    if text and not text.endswith("\n"):
+        print(f"{path}: dropping a partial last line (interrupted write)", flush=True)
+        path.write_text(text[: text.rfind("\n") + 1], encoding="utf-8")
+    return path
+
+
+def load_checkpoint(path: Path) -> dict[tuple[str, str], AlphaFit]:
+    """{(conv_key, alpha id): fit} from a run file (one JSON line per finished pair)."""
+    out: dict[tuple[str, str], AlphaFit] = {}
+    for line in Path(path).read_text(encoding="utf-8").splitlines():
+        if line.strip():
+            rec = json.loads(line)
+            fit = rec["fit"]
+            out[(rec["key"], rec["id"])] = AlphaFit(**{**fit, "missing": tuple(fit["missing"])})
+    return out
+
+
+def _checkpoint(path: Path | None, conv: Conventions, fits: list[AlphaFit]) -> None:
+    if path is None:
+        return
+    with open(path, "a", encoding="utf-8") as f:
+        for fit in fits:
+            f.write(json.dumps({"key": conv_key(conv), "id": fit.id, "conventions": _knobs(conv),
+                                "fit": asdict(fit)}) + "\n")
+
+
 def run_grid(convs: list[Conventions], ids: list[str], root: Path, files: dict[UniverseRule, dict[str, str]],
-             calib_dir: Path, workers: int) -> tuple[list[tuple[Conventions, list[AlphaFit]]], dict[int, tuple]]:
+             calib_dir: Path, workers: int, *, done: dict[tuple[str, str], AlphaFit] | None = None,
+             checkpoint: Path | None = None, task: Callable = _evaluate_task,
+             executor: Callable = ProcessPoolExecutor,
+             ) -> tuple[list[tuple[Conventions, list[AlphaFit]]], dict[int, tuple]]:
     """Evaluate every convention on every alpha in a process pool: (results in grid order,
-    {worker pid: (peak RSS, peak commit) MiB})."""
+    {worker pid: (peak RSS, peak commit) MiB}).
+
+    Pairs in ``done`` (a loaded run file) are not recomputed; each finished pair is appended to ``checkpoint``. A
+    failed task is retried once, in a fresh pool after the round; a second failure stops the run (RuntimeError,
+    after the running tasks finish and are checkpointed; pending ones are cancelled).
+    """
+    done = done or {}
+    keys = [conv_key(c) for c in convs]
+    by_conv = {i: {a: done[(keys[i], a)] for a in ids if (keys[i], a) in done} for i in range(len(convs))}
     chunks = max(1, min(len(ids), math.ceil(2 * workers / len(convs))))  # keep every worker busy on small grids
-    parts = [ids[j::chunks] for j in range(chunks)]
-    rules = list(files)
+    tasks = []
+    for i, c in enumerate(convs):
+        todo = [a for a in ids if a not in by_conv[i]]
+        tasks += [(i, c, todo[j::chunks]) for j in range(chunks) if todo[j::chunks]]
+    order = {r: k for k, r in enumerate(files)}
     # lag 0 (~2.5x the cost) first; then by universe rule so a worker's consecutive tasks share its view
-    tasks = sorted(((i, c, p) for i, c in enumerate(convs) for p in parts),
-                   key=lambda t: (t[1].pnl_lag != 0, rules.index(t[1].universe_rule)))
-    by_conv: dict[int, dict[str, AlphaFit]] = {i: {} for i in range(len(convs))}
+    tasks.sort(key=lambda t: (t[1].pnl_lag != 0, order.get(t[1].universe_rule, 0)))
     peaks: dict[int, tuple] = {}
+    failures: dict[int, int] = {}
+    fatal: tuple[str, BaseException] | None = None
+    pending, n_done = list(range(len(tasks))), 0
     saved = {k: os.environ.get(k) for k in THREAD_VARS}
     os.environ.update({k: str(max(1, (os.cpu_count() or 1) // workers)) for k in THREAD_VARS})  # read by workers
     try:
-        with ProcessPoolExecutor(max_workers=workers, initializer=_init_worker,
-                                 initargs=(str(root), files, str(calib_dir))) as ex:
-            futures = [ex.submit(_evaluate_task, i, c, p) for i, c, p in tasks]
-            for n, fut in enumerate(as_completed(futures), 1):
-                i, part, fits, peak, secs, pid = fut.result()
-                by_conv[i].update({f.id: f for f in fits})
-                peaks[pid] = tuple(max(a or 0.0, b or 0.0) for a, b in zip(peaks.get(pid, (0.0, 0.0)), peak))
-                knobs = ", ".join(f"{k}={v}" for k, v in _knobs(convs[i]).items())
-                print(f"[{n}/{len(futures)}] #{i} {knobs}: {len(part)} alphas in {secs:.0f} s", flush=True)
+        while pending and fatal is None:
+            retry = []
+            with executor(max_workers=min(workers, len(pending)), initializer=_init_worker,
+                          initargs=(str(root), files, str(calib_dir))) as ex:
+                futures = {ex.submit(task, *tasks[t]): t for t in pending}
+                for fut in as_completed(futures):
+                    if fut.cancelled():
+                        continue
+                    t = futures[fut]
+                    i, conv, part = tasks[t]
+                    what = f"#{i} {', '.join(f'{k}={v}' for k, v in _knobs(conv).items())} [{', '.join(part)}]"
+                    try:
+                        _, _, fits, peak, secs, pid = fut.result()
+                    except Exception as e:  # noqa: BLE001 - any task failure (incl. a broken pool) gets one retry
+                        failures[t] = failures.get(t, 0) + 1
+                        if failures[t] > 1:
+                            fatal = (what, e)
+                            for f in futures:
+                                f.cancel()
+                        else:
+                            print(f"{what} failed ({e!r}); retrying once in a fresh worker", flush=True)
+                            retry.append(t)
+                        continue
+                    by_conv[i].update({f.id: f for f in fits})
+                    _checkpoint(checkpoint, conv, fits)
+                    peaks[pid] = tuple(max(a or 0.0, b or 0.0) for a, b in zip(peaks.get(pid, (0.0, 0.0)), peak))
+                    n_done += 1
+                    print(f"[{n_done}/{len(tasks)}] {what}: {len(part)} alphas in {secs:.0f} s", flush=True)
+            pending = retry
     finally:
         for k, v in saved.items():
             if v is None:
                 os.environ.pop(k, None)
             else:
                 os.environ[k] = v
+    if fatal is not None:
+        raise RuntimeError(f"task {fatal[0]} failed twice; finished pairs are in {checkpoint} "
+                           "(rerun with --resume)") from fatal[1]
     return [(c, [by_conv[i][a] for a in ids]) for i, c in enumerate(convs)], peaks
 
 
 def run(grid_size: Literal["full", "smoke"] = "full", dry_run: bool = False, workers: int | None = None,
-        calib_dir: Path = CALIB_DIR, conventions_path: Path = CONVENTIONS_PATH) -> int:
-    """``alab sim calibrate``: grid search, acceptance, outputs. Exit code 0 when acceptance passes, else 1."""
+        calib_dir: Path = CALIB_DIR, conventions_path: Path = CONVENTIONS_PATH, resume: bool = False) -> int:
+    """``alab sim calibrate``: grid search, acceptance, outputs. Exit code 0 when acceptance passes, else 1.
+
+    Finished (conventions, alpha) pairs go to the run file ``alphalab/reports/calibration/<date>-<grid>.jsonl``
+    (local only); ``resume`` continues the latest one instead of starting a new one.
+    """
     from alphalab.build.master import _git_commit
     from alphalab.lake.client import LakeClient
 
@@ -479,23 +606,29 @@ def run(grid_size: Literal["full", "smoke"] = "full", dry_run: bool = False, wor
     calib_dir = Path(calib_dir)
     if not (calib_dir / "summary.csv").exists():
         raise FileNotFoundError(f"{calib_dir}/summary.csv not found (local BRAIN calibration data)")
-    brain = load_brain(calib_dir)
-    convs = grid(grid_size)
     client = LakeClient.from_env()
     root = client.local_path("alphalab")
-    print(f"calibrating {len(convs)} conventions x {len(brain)} alphas on {workers} workers", flush=True)
+    brain = load_brain(calib_dir, FeatureStore(root).sessions(date.min, date.max))
+    convs = grid(grid_size)
+    run_file = open_run_file(client.local_path(REPORT_PREFIX.rstrip("/")), grid_size, resume)
+    done = load_checkpoint(run_file)
+    print(f"calibrating {len(convs)} conventions x {len(brain)} alphas on {workers} workers; run file {run_file}"
+          f" ({len(done)} finished pairs reused)", flush=True)
     with tempfile.TemporaryDirectory(prefix="alab-calibrate-") as tmp:
         with ProcessPoolExecutor(max_workers=1) as ex:  # short-lived: the panel scan's memory leaves with it
             files = ex.submit(write_rule_universes, root, convs, [a.settings for a in brain.values()],
                               Path(tmp)).result()
-        results, peaks = run_grid(convs, list(brain), root, files, calib_dir, workers)
+        results, peaks = run_grid(convs, list(brain), root, files, calib_dir, workers, done=done,
+                                  checkpoint=run_file)
     elapsed = time.monotonic() - t0
     parent = [v or 0.0 for v in _peak_memory_mb()]
     meta = {
         "grid": f"{grid_size} ({len(convs)} combinations)",
         "runtime": f"{elapsed:.0f} s ({elapsed / 60:.1f} min)",
         "workers": f"{workers} ({max(1, (os.cpu_count() or 1) // workers)} polars/numba threads each)",
-        "peak RSS / commit per worker (MiB)": ", ".join(f"{a:.0f}/{b:.0f}" for a, b in sorted(peaks.values())),
+        "resumed pairs": f"{len(done)} from {run_file.name}" if done else "none",
+        "peak RSS / commit per worker (MiB)":
+            ", ".join(f"{a:.0f}/{b:.0f}" for a, b in sorted(peaks.values())) or "n/a",
         "peak RSS / commit bound (sum of worker peaks + parent, MiB)":
             "/".join(f"{sum(v[k] for v in peaks.values()) + parent[k]:.0f}" for k in (0, 1)),
         "git commit": _git_commit(),
