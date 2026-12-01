@@ -1,0 +1,147 @@
+import datetime as dt
+
+import polars as pl
+
+from alphalab.build import equity_daily as ed
+
+D = dt.date
+
+
+def dsf(**over):
+    base = dict(
+        permno=10, dlycaldt=D(2015, 3, 2), dlyopen=9.0, dlyhigh=11.0, dlylow=8.5, dlyclose=10.0, dlyprc=10.0,
+        dlyvol=1000, dlyret=0.01, shrout=5000, dlycap=50000.0, dlycumfacpr=1.0, dlycumfacshr=1.0,
+        dlyorddivamt=0.0, dlyfacprc=1.0, primaryexch="Q", securitytype="EQTY", securitysubtype="COM",
+    )
+    base.update(over)
+    return pl.DataFrame([base]) if not isinstance(base["permno"], list) else pl.DataFrame(base)
+
+
+def rows(*rs):
+    return pl.concat([dsf(**r) for r in rs], how="vertical_relaxed")
+
+
+def idm(*entries):
+    """(sec_id, id_type, id_value, valid_from, valid_to)"""
+    return pl.DataFrame(
+        {
+            "sec_id": [e[0] for e in entries],
+            "id_type": [e[1] for e in entries],
+            "id_value": [e[2] for e in entries],
+            "valid_from": [e[3] for e in entries],
+            "valid_to": [e[4] for e in entries],
+        },
+        schema={"sec_id": pl.Int64, "id_type": pl.String, "id_value": pl.String, "valid_from": pl.Date, "valid_to": pl.Date},
+    )
+
+
+def taq(*rs):
+    """(date, sym_root, sym_suffix, vwap_rth, vwap_all)"""
+    return pl.DataFrame(
+        {
+            "date": [r[0] for r in rs],
+            "sym_root": [r[1] for r in rs],
+            "sym_suffix": [r[2] for r in rs],
+            "vwap_rth": [r[3] for r in rs],
+            "vwap_all": [r[4] for r in rs],
+        },
+        schema={"date": pl.Date, "sym_root": pl.String, "sym_suffix": pl.String, "vwap_rth": pl.Float64, "vwap_all": pl.Float64},
+    )
+
+
+PERMNO = idm((7, "permno", "10", D(2009, 1, 1), None))
+
+
+def build(d, ids=PERMNO, t=None):
+    out, stats = ed.build_year(d.lazy(), ids, None if t is None else t.lazy())
+    return out, stats
+
+
+def test_units_cap_sharesout():
+    out, _ = build(dsf(shrout=5000, dlycap=50000.0))
+    r = out.row(0, named=True)
+    assert r["sharesout"] == 5.0 and r["cap"] == 50.0
+    assert r["sec_id"] == 7 and r["date"] == D(2015, 3, 2)
+    assert r["volume"] == 1000 and r["returns"] == 0.01
+    assert r["source"] == "crsp_ciz" and r["vwap_rth"] is None
+    # 2015-03-02 18:00 EST = 23:00 UTC
+    assert r["available_at"] == dt.datetime(2015, 3, 2, 23, tzinfo=dt.timezone.utc)
+    assert out.schema["available_at"] == pl.Datetime("us", "UTC")
+
+
+def test_split_is_factor_when_event():
+    out, _ = build(rows({"dlyfacprc": 1.0}, {"dlycaldt": D(2015, 3, 3), "dlyfacprc": 7.0}))
+    assert out.sort("date")["split"].to_list() == [1.0, 7.0]
+
+
+def test_vwap_join_uses_symbol_valid_on_date():
+    ids = idm(
+        (7, "permno", "10", D(2009, 1, 1), None),
+        (7, "taq_symbol", "OLD", D(2009, 1, 1), D(2015, 3, 2)),
+        (7, "taq_symbol", "NEW", D(2015, 3, 3), None),
+        (8, "taq_symbol", "OLD", D(2015, 3, 3), None),  # symbol recycled by another security later
+    )
+    d = rows({}, {"dlycaldt": D(2015, 3, 3)})
+    t = taq(
+        (D(2015, 3, 2), "OLD", None, 10.1, 10.2),
+        (D(2015, 3, 3), "NEW", "", 11.1, 11.2),
+        (D(2015, 3, 3), "OLD", None, 99.0, 99.0),  # belongs to sec 8, not in the panel
+    )
+    out, _ = build(d, ids, t)
+    out = out.sort("date")
+    assert out["vwap_rth"].to_list() == [10.1, 11.1]
+    assert out["vwap_all"].to_list() == [10.2, 11.2]
+    assert out["source"].to_list() == ["crsp_ciz+taq"] * 2
+
+
+def test_vwap_null_when_symbol_ambiguous_on_date():
+    ids = idm(
+        (7, "permno", "10", D(2009, 1, 1), None),
+        (7, "taq_symbol", "AB", D(2009, 1, 1), None),
+        (9, "taq_symbol", "AB", D(2009, 1, 1), None),
+    )
+    out, _ = build(dsf(), ids, taq((D(2015, 3, 2), "AB", None, 5.0, 5.0)))
+    r = out.row(0, named=True)
+    assert r["vwap_rth"] is None and r["vwap_all"] is None and r["source"] == "crsp_ciz"
+
+
+def test_vwap_null_when_sec_gets_two_taq_rows():
+    ids = idm(
+        (7, "permno", "10", D(2009, 1, 1), None),
+        (7, "taq_symbol", "AB", D(2009, 1, 1), None),
+        (7, "taq_symbol", "AB C", D(2009, 1, 1), None),
+    )
+    t = taq((D(2015, 3, 2), "AB", None, 5.0, 5.0), (D(2015, 3, 2), "AB", "C", 6.0, 6.0))
+    out, _ = build(dsf(), ids, t)
+    assert out.height == 1 and out["vwap_rth"][0] is None and out["source"][0] == "crsp_ciz"
+
+
+def test_no_duplicate_keys():
+    # two permnos of one security (predecessor) both report on the same date
+    ids = idm((7, "permno", "10", D(2009, 1, 1), None), (7, "permno", "11", D(2009, 1, 1), None))
+    out, stats = build(rows({}, {"permno": 11}), ids)
+    assert out.select(["sec_id", "date"]).is_duplicated().sum() == 0
+    assert out.height == 1 and stats["duplicate_keys_dropped"] == 1
+
+
+def test_delisting_return_kept():
+    d = rows({}, {"dlycaldt": D(2015, 3, 3), "dlyret": -0.35, "dlyclose": None, "dlyprc": -2.0})
+    ids = idm((7, "permno", "10", D(2009, 1, 1), D(2015, 3, 3)))
+    out, _ = build(d, ids)
+    assert out.sort("date")["returns"].to_list() == [0.01, -0.35]
+
+
+def test_negative_price_abs():
+    out, _ = build(dsf(dlyclose=None, dlyprc=-12.5))
+    assert out["close"][0] == 12.5
+    out2, _ = build(dsf(dlyclose=10.0, dlyprc=-12.5))
+    assert out2["close"][0] == 10.0
+    out3, _ = build(dsf(dlyclose=None, dlyprc=None))
+    assert out3["close"][0] is None
+
+
+def test_unmapped_permno_dropped_and_counted():
+    ids = idm((7, "permno", "10", D(2015, 3, 3), None))  # valid only from the 3rd
+    out, stats = build(rows({}, {"dlycaldt": D(2015, 3, 3)}, {"permno": 99}), ids)
+    assert out["date"].to_list() == [D(2015, 3, 3)]
+    assert stats["dropped_unmapped"] == 2
