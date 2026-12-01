@@ -85,6 +85,8 @@ def check_wrds(
 
 def check_taq(sessions: list[date], manifest_dates: set[date]) -> list[Check]:
     ordered = sorted(set(sessions))
+    if not ordered:
+        return [Check("taq:bars_1m", "FAIL", "no expected sessions to verify against")]
     missing = [d for d in ordered if d not in manifest_dates]
     if missing:
         return [Check("taq:bars_1m", "FAIL",
@@ -95,7 +97,7 @@ def check_taq(sessions: list[date], manifest_dates: set[date]) -> list[Check]:
 def extend_sessions(
     known: list[date], end: date = THETA_END, holidays: frozenset[date] = NYSE_HOLIDAYS_TAIL
 ) -> list[date]:
-    """Known sessions plus weekdays after the last one up to ``end``, minus ``holidays``."""
+    """``known`` (CRSP) sessions plus weekdays after the last one up to ``end``, minus ``holidays``."""
     out = sorted(set(known))
     day = out[-1] + dt.timedelta(days=1) if out else end + dt.timedelta(days=1)
     while day <= end:
@@ -107,6 +109,8 @@ def extend_sessions(
 
 def check_theta(sessions: list[date], units: set[tuple[str, date, int]]) -> list[Check]:
     ordered = sorted(set(sessions))
+    if not ordered:
+        return [Check(f"theta:{t}", "FAIL", "no expected sessions to verify against") for t in THETA_TABLES]
     out: list[Check] = []
     for table in THETA_TABLES:
         gaps: list[str] = []
@@ -158,7 +162,7 @@ def _crsp_sessions(client: LakeClient) -> list[date]:
     import polars as pl
 
     root = client.mirror(DSI_PREFIX, suffixes=(".parquet",))
-    files = sorted(root.glob("part-*.parquet"))
+    files = sorted(root.rglob("part-*.parquet"))
     if not files:
         return []
     df = pl.scan_parquet(files).select("date").unique().collect()
@@ -236,16 +240,21 @@ def run_verify(client: LakeClient) -> tuple[list[Check], str]:
         for k in client.list_keys(TAQ_MANIFEST_PREFIX)
         if (m := re.search(r"date=(\d{4}-\d\d-\d\d)\.json$", k.key))
     }
-    sessions = sorted(set(_crsp_sessions(client)) | {d for d in taq_dates if d > CRSP_END})
-    checks += check_taq(sessions, taq_dates)
+    crsp = _crsp_sessions(client)
+    if not crsp:
+        checks.append(Check("crsp:dsi_sessions", "FAIL", "no CRSP dsi sessions found; cannot build expected calendar"))
+    taq_sessions = extend_sessions(crsp, end=max(taq_dates)) if crsp and taq_dates else crsp
+    checks += check_taq(taq_sessions, taq_dates)
 
     units: set[tuple[str, date, int]] = set()
     for k in client.list_keys(THETA_MANIFEST_PREFIX):
         m = re.search(r"_manifests/(\w+)/date=(\d{4}-\d\d-\d\d)/tier=(\d)\.json$", k.key)
         if m:
             units.add((m.group(1), _parse_date(m.group(2)), int(m.group(3))))
-    checks += check_theta([d for d in extend_sessions(sessions) if THETA_START <= d <= THETA_END], units)
+    theta_sessions = extend_sessions(crsp) if crsp else []
+    checks += check_theta([d for d in theta_sessions if THETA_START <= d <= THETA_END], units)
 
+    sessions = taq_sessions
     days = _first_sessions_by_year(sessions)
     try:
         taq_vol = _load_taq_daily_vol(client, days)

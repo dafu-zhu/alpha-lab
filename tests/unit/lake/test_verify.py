@@ -84,3 +84,17 @@ def test_extend_sessions_tail_skips_holidays():
     ]
     assert tail == expected
     assert date(2026, 11, 26) not in out
+
+
+def test_empty_sessions_fail():
+    assert [c.status for c in check_taq([], set())] == ["FAIL"]
+    assert {c.status for c in check_theta([], set())} == {"FAIL"}
+
+
+def test_post_crsp_gap_detected_by_taq_tail():
+    crsp = [date(2026, 10, 29), date(2026, 10, 30)]
+    manifests = set(crsp) | {date(2026, 11, 4), date(2026, 11, 5)}
+    expected = extend_sessions(crsp, end=max(manifests))
+    fails = _fails(check_taq(expected, manifests))
+    assert len(fails) == 1
+    assert "2026-11-02→2026-11-03" in fails[0].detail
