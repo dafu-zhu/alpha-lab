@@ -8,6 +8,7 @@ Commands:
     alab --top-3000             Download top 3000 universe only
     alab --features             Build feature wide tables only
     alab lake verify            Check raw data pulls in the lake (exit 1 on FAIL)
+    alab build master           Build alphalab master from lake + CRSP, upload to alphalab/master/
 """
 
 import argparse
@@ -138,11 +139,24 @@ def _cmd_lake_verify(args) -> int:
     return verify.cli_verify()
 
 
+def _cmd_build_master(args) -> int:
+    import polars as pl
+
+    from alphalab.build.master import build_master
+    from alphalab.lake.client import LakeClient
+
+    client = LakeClient.from_env()
+    paths = build_master(client, _get_local_storage_path() / "alphalab" / "master")
+    for name, path in paths.items():
+        print(f"{name}: {pl.scan_parquet(path).select(pl.len()).collect().item():,} rows")
+    return 0
+
+
 # Subcommand groups. To add `alab <group> <name>`: add a handler above and one
 # entry here: {group: {name: (help, handler(args) -> int | None)}}.
 SUBCOMMANDS = {
     "lake": {"verify": ("Check raw data pulls in the lake", _cmd_lake_verify)},
-    "build": {},
+    "build": {"master": ("Build alphalab security master + calendar", _cmd_build_master)},
     "sim": {},
     "pool": {},
 }
