@@ -10,6 +10,7 @@ Commands:
     alab lake verify            Check raw data pulls in the lake (exit 1 on FAIL)
     alab build master           Build alphalab master from lake + CRSP, upload to alphalab/master/
     alab build equity-daily     Build equity_daily panel (CRSP CIZ + TAQ vwap), upload to alphalab/panel/
+    alab build universe         Build TOPN universes from equity_daily, upload to alphalab/universe/
 """
 
 import argparse
@@ -171,6 +172,21 @@ def _cmd_build_equity_daily(args) -> int:
     return 0
 
 
+def _cmd_build_universe(args) -> int:
+    import logging
+
+    logging.basicConfig(level=logging.INFO, format="%(message)s")
+    from alphalab.build.universe import build_universe
+    from alphalab.lake.client import LakeClient
+
+    client = LakeClient.from_env()
+    universes, paths = build_universe(client)
+    for n, df in universes.items():
+        print(f"top{n}: {df.height:,} rows, {df['date'].n_unique():,} sessions")
+    print(f"{len(paths)} files written")
+    return 0
+
+
 # Subcommand groups. To add `alab <group> <name>`: add a handler above and one
 # entry here: {group: {name: (help, handler(args) -> int | None)}}.
 SUBCOMMANDS = {
@@ -178,6 +194,7 @@ SUBCOMMANDS = {
     "build": {
         "master": ("Build alphalab security master + calendar", _cmd_build_master),
         "equity-daily": ("Build equity_daily panel (CRSP CIZ + TAQ vwap)", _cmd_build_equity_daily),
+        "universe": ("Build TOP3000/2000/1000/500/200 universes", _cmd_build_universe),
     },
     "sim": {},
     "pool": {},
