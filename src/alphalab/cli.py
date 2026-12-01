@@ -196,6 +196,7 @@ def _parse_years(text: str) -> range:
 def _configure_build_features(parser) -> None:
     parser.add_argument("--dataset", required=True, choices=["pv1"], help="Feature dataset to build")
     parser.add_argument("--years", default="2009-2026", help="Year or inclusive range, e.g. 2009-2026")
+    parser.add_argument("--fields", help="Comma-separated subset of fields to rebuild (default: all)")
 
 
 def _cmd_build_features(args) -> int:
@@ -205,7 +206,7 @@ def _cmd_build_features(args) -> int:
     from alphalab.build.features_pv1 import build_features_pv1
     from alphalab.lake.client import LakeClient
 
-    names = build_features_pv1(LakeClient.from_env(), _parse_years(args.years))
+    names = build_features_pv1(LakeClient.from_env(), _parse_years(args.years), set(args.fields.split(",")) if args.fields else None)
     print(f"{len(names)} fields written: {', '.join(names)}")
     return 0
 

@@ -7,9 +7,10 @@ at least one panel row in that year. Numeric fields are Float64; group/code fiel
 
 Conventions
 -----------
-* ``adv20`` = mean of ``volume`` over the 20 sessions ending on (and including) the date, in shares. The
-  window is strict: any null volume inside it (a security without a row that session, a delisting
-  pseudo-row) makes the value null. Sessions from the previous year warm the window up.
+* ``adv20`` = mean of the non-null ``volume`` values over the 20 panel sessions ending on (and including)
+  the date, in shares; null if fewer than ``ADV_MIN_OBS`` (10) are non-null. Sessions are the panel's
+  calendar, so a session where the security has no row is a missing value, not a shorter window.
+  Prior-year sessions warm the window up.
 * ``sector`` / ``industry`` / ``subindustry`` are the integer GICS codes (2/6/8 digits) of the classification
   range containing the date (inclusive bounds, null end = open); null outside any range.
 * ``exchange`` maps the panel's CRSP ``primaryexch`` letter through ``EXCHANGE_CODES``; any other letter is
@@ -36,6 +37,7 @@ CLASSIFICATION_KEY = "alphalab/master/classification.parquet"
 UPLOAD_PREFIX = "alphalab/features/"
 DEFAULT_YEARS = range(2009, 2027)
 ADV_WINDOW = 20
+ADV_MIN_OBS = 10
 WARMUP_START = (12, 1)  # prior-year rows kept as warm-up: Dec 1 onward cover 20 sessions
 
 # CRSP primaryexch letter -> code
@@ -55,7 +57,7 @@ FIELDS = (
 )
 RULES = {
     **{k: f"panel.{v}" for k, v in PASSTHROUGH.items()},
-    "adv20": f"mean of volume over {ADV_WINDOW} sessions incl. current day (strict window, shares, raw)",
+    "adv20": f"mean of non-null volume over {ADV_WINDOW} sessions incl. current day, null if < {ADV_MIN_OBS} (shares, raw)",
     **{g: f"GICS {g} code as of date from classification (Int64)" for g in GROUPS},
     "exchange": "panel.exchange via EXCHANGE_CODES; other letters -> EXCHANGE_OTHER",
     **{c: "1 where the security has a panel row" for c in CONSTANTS},
@@ -126,11 +128,17 @@ def _exchange_code(cur: pl.DataFrame) -> pl.Series:
     )["exchange"]
 
 
-def build_pv1(panel: pl.LazyFrame, classification: pl.DataFrame, out_root: Path, years: range) -> list[str]:
+def build_pv1(
+    panel: pl.LazyFrame,
+    classification: pl.DataFrame,
+    out_root: Path,
+    years: range,
+    fields: set[str] | None = None,
+) -> list[str]:
     """Write every pv1 field for ``years`` under ``out_root/<field>/year=YYYY.parquet``; returns field names.
 
     ``panel``: equity_daily columns (date, sec_id, exchange, open..split). Needs prior-year rows only for the
-    ``adv20`` warm-up; years with no panel rows are skipped.
+    ``adv20`` warm-up; years with no panel rows are skipped. ``fields`` restricts the build to those names.
     """
     out_root = Path(out_root)
     commit, built_at = _git_commit(), dt.datetime.now(dt.timezone.utc).isoformat()
@@ -150,6 +158,8 @@ def build_pv1(panel: pl.LazyFrame, classification: pl.DataFrame, out_root: Path,
         base = {"inputs": inputs, "git_commit": commit, "built_at": built_at}
 
         def emit(field: str, long: pl.DataFrame, extra: dict | None = None) -> None:
+            if fields is not None and field not in fields:
+                return
             meta = {**base, "rule": RULES[field], **(extra or {})}
             write_wide(long, field, out_root, columns, meta)
             written[field] = None
@@ -157,14 +167,15 @@ def build_pv1(panel: pl.LazyFrame, classification: pl.DataFrame, out_root: Path,
         for field, col in PASSTHROUGH.items():
             emit(field, cur.select("date", "sec_id", pl.col(col).cast(pl.Float64).alias(field)))
 
-        vol = _to_wide(
-            rows.filter(pl.col("sec_id").is_in(columns)).select("date", "sec_id", "volume"), "volume", columns
-        )
-        adv = vol.select(
-            "date", pl.exclude("date").rolling_mean(ADV_WINDOW, min_samples=ADV_WINDOW)
-        ).filter(pl.col("date").dt.year() == year)
-        _write(adv, "adv20", out_root, year, {**base, "rule": RULES["adv20"]})
-        written["adv20"] = None
+        if fields is None or "adv20" in fields:
+            vol = _to_wide(
+                rows.filter(pl.col("sec_id").is_in(columns)).select("date", "sec_id", "volume"), "volume", columns
+            )
+            adv = vol.select(
+                "date", pl.exclude("date").rolling_mean(ADV_WINDOW, min_samples=ADV_MIN_OBS)
+            ).filter(pl.col("date").dt.year() == year)
+            _write(adv, "adv20", out_root, year, {**base, "rule": RULES["adv20"]})
+            written["adv20"] = None
 
         codes = _group_codes(cur, classification)
         for g in GROUPS:
@@ -180,13 +191,15 @@ def build_pv1(panel: pl.LazyFrame, classification: pl.DataFrame, out_root: Path,
     return [f for f in FIELDS if f in written]
 
 
-def build_features_pv1(client: LakeClient, years: range = DEFAULT_YEARS) -> list[str]:
+def build_features_pv1(
+    client: LakeClient, years: range = DEFAULT_YEARS, fields: set[str] | None = None
+) -> list[str]:
     """Build pv1 into the local mirror, then upload every file written to the same key."""
     panel_dir = Path(client.mirror(PANEL_PREFIX))
     panel = pl.scan_parquet(str(panel_dir / "year=*.parquet"), hive_partitioning=False)
     classification = pl.read_parquet(client.local_path(CLASSIFICATION_KEY))
     out_root = client.local_path(UPLOAD_PREFIX.rstrip("/"))
-    names = build_pv1(panel, classification, out_root, years)
+    names = build_pv1(panel, classification, out_root, years, fields)
     for field in names:
         for year in years:
             for suffix in ("parquet", "meta.json"):

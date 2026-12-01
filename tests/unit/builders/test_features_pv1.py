@@ -94,10 +94,32 @@ def test_adv20_window(tmp_path):
     panel = make_panel({1: {"volume": lambda i, d: float(i + 1)}})
     build(tmp_path, panel, years=range(2019, 2021))
     s = pl.concat([read(tmp_path, "adv20", 2019), read(tmp_path, "adv20", 2020)]).sort("date")["1"].to_list()
-    assert all(x is None for x in s[:19])
+    assert all(x is None for x in s[:9])  # fewer than 10 observations
+    assert s[9] == pytest.approx(5.5)  # min 10 obs: mean(1..10)
     assert s[19] == pytest.approx(10.5)  # mean(1..20), includes the current day
     assert s[20] == pytest.approx(11.5)  # mean(2..21)
     assert s[59] == pytest.approx(sum(range(41, 61)) / 20)
+
+
+def _adv_at(tmp_path, missing: set[int], day: int = 40) -> float | None:
+    """adv20 on CAL[day] for a sec with volume i+1 and no row on the sessions in ``missing``."""
+    dates = [d for i, d in enumerate(CAL) if i not in missing]
+    vol = {d: float(i + 1) for i, d in enumerate(CAL)}
+    panel = make_panel({1: {"volume": lambda i, d: vol[d]}, 2: {}}, {1: dates})  # sec 2: every session exists
+    build(tmp_path, panel, years=range(2019, 2021))
+    w = pl.concat([read(tmp_path, "adv20", 2019), read(tmp_path, "adv20", 2020)])
+    return w.filter(pl.col("date") == CAL[day])["1"].item()
+
+
+def test_adv20_one_missing_session_uses_other_19(tmp_path):
+    got = _adv_at(tmp_path, {30})  # window of day 40 = indices 21..40
+    assert got == pytest.approx((sum(range(22, 42)) - 31) / 19)
+
+
+def test_adv20_min_obs_ten(tmp_path):
+    assert _adv_at(tmp_path, set(range(21, 30))) == pytest.approx((sum(range(31, 42))) / 11)  # 9 missing, 11 left
+    assert _adv_at(tmp_path / "b", set(range(21, 31))) == pytest.approx(sum(range(32, 42)) / 10)  # 10 left: ok
+    assert _adv_at(tmp_path / "c", set(range(21, 32))) is None  # 11 missing -> 9 left -> null
 
 
 def test_adv20_uses_prior_year_warmup(tmp_path):
