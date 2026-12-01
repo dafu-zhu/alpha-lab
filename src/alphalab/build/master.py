@@ -159,34 +159,77 @@ def _crsp_rows(crsp_names: pl.LazyFrame, sec_map: pl.LazyFrame, clip_end: bool =
     )
 
 
-def taq_symbol_lookup(taq: pl.LazyFrame) -> pl.LazyFrame:
-    """(permno, ticker) -> lake-format symbol, taking the most recent TAQ spelling."""
+def taq_spellings(taq: pl.LazyFrame) -> pl.LazyFrame:
+    """Per (permno, ticker, lake-format symbol): first and last date TAQ shows that spelling."""
     return (
         taq.select(
             pl.col("permno").cast(pl.Int64),
             "ticker",
+            "sym_root",
+            pl.col("sym_suffix").fill_null(""),
             symbol_expr().alias("symbol"),
             "date",
         )
-        .group_by("permno", "ticker", "symbol")
-        .agg(pl.col("date").max().alias("last"))
-        .sort("last")
-        .group_by("permno", "ticker")
-        .agg(pl.col("symbol").last())
+        .group_by("permno", "ticker", "sym_root", "sym_suffix", "symbol")
+        .agg(pl.col("date").min().alias("first_seen"), pl.col("date").max().alias("last_seen"))
     )
+
+
+NEAR_END_DAYS = 31
+
+
+def _spelling_rank(ticker: str = "ticker") -> pl.Expr:
+    """0: spelling equals the CRSP ticker; 1: ticker plus one class letter A-D; 2: anything else."""
+    cls = pl.col("sym_suffix").str.contains(r"^[A-D]$")
+    return (
+        pl.when((pl.col("sym_suffix") == "") & (pl.col("symbol") == pl.col(ticker)))
+        .then(0)
+        .when(cls & ((pl.col("sym_root") == pl.col(ticker)) | ((pl.col("sym_root") + pl.col("sym_suffix")) == pl.col(ticker))))
+        .then(1)
+        .otherwise(2)
+    )
+
+
+def pick_spellings(rows: pl.LazyFrame, spellings: pl.LazyFrame) -> pl.LazyFrame:
+    """Add ``symbol`` to CRSP rows (permno, ticker, valid_from, valid_to) from date-aware TAQ spellings.
+
+    A spelling qualifies if TAQ saw it inside the row's dates and still near the row's end. Ranks 0-1
+    only (never preferred / when-issued suffixes); ties break on most overlap, then symbol.
+    """
+    keyed = rows.with_row_index("_rid")
+    cand = (
+        keyed.select("_rid", "permno", "ticker", "valid_from", "valid_to")
+        .join(spellings, on=["permno", "ticker"])
+        .filter(
+            (pl.col("first_seen") <= pl.col("valid_to"))
+            & (pl.col("last_seen") >= pl.col("valid_from"))
+            & (pl.col("last_seen") >= pl.col("valid_to") - pl.duration(days=NEAR_END_DAYS))
+        )
+        .with_columns(
+            _rank=_spelling_rank(),
+            _overlap=(
+                pl.min_horizontal("last_seen", "valid_to") - pl.max_horizontal("first_seen", "valid_from")
+            ).dt.total_days(),
+        )
+        .filter(pl.col("_rank") <= 1)
+        .sort("_rid", "_rank", pl.col("_overlap"), "symbol", descending=[False, False, True, False])
+        .group_by("_rid", maintain_order=True)
+        .agg(pl.col("symbol").first())
+    )
+    return keyed.join(cand, on="_rid", how="left").drop("_rid")
 
 
 def build_listings(
     crsp_names: pl.LazyFrame,
     lake_listings: pl.LazyFrame,
     sec_map: pl.LazyFrame,
-    symbols: pl.LazyFrame | None = None,
+    spellings: pl.LazyFrame | None = None,
 ) -> pl.DataFrame:
     # CRSP marks non-trading periods tradingstatusflg='X' (null ticker); they are not listings
     trading = crsp_names.filter(pl.col("tradingstatusflg").is_null() | (pl.col("tradingstatusflg") != "X"))
     rows = _crsp_rows(trading, sec_map)
-    if symbols is not None:
-        rows = rows.join(symbols, on=["permno", "ticker"], how="left", suffix="_taq")
+    if spellings is not None:
+        rows = pick_spellings(rows, spellings)
     else:
         rows = rows.with_columns(symbol=pl.lit(None, dtype=pl.String))
     # no TAQ row: reuse the lake's own spelling of the same ticker for this security (CRSP drops the space)
@@ -205,7 +248,7 @@ def build_listings(
         "valid_from",
         "valid_to",
         pl.lit("crsp:stocknames_v2").alias("source"),
-        pl.col("available_at").cast(UTC_US),
+        avail_at("valid_from"),  # effective date, not the WRDS pull time
     )
     lake = lake_listings.filter(pl.col("valid_from") >= LAKE_START).select(
         "sec_id",
@@ -295,25 +338,33 @@ def _typed(lf: pl.LazyFrame, id_type: str, source: str) -> pl.LazyFrame:
 def cusip8_parts(
     crsp_names: pl.LazyFrame, sec_map: pl.LazyFrame, lake_securities: pl.DataFrame
 ) -> tuple[pl.LazyFrame, pl.LazyFrame]:
-    """Point-in-time cusip8 ranges: (crsp history for permno securities, lake-only securities).
+    """Point-in-time cusip8 ranges: (CRSP history, lake continuation).
 
-    CRSP history is clipped only at HISTORY_START, so it stays valid after 2021. The lake only
-    knows the current cusip8, so for securities without a permno it is bounded by their trading dates.
+    CRSP history is clipped only at HISTORY_START, so it stays valid after 2021. The lake cusip8
+    continues each security after CRSP's last cusip date (or covers lake-only securities).
     Lake-only lines that clash with CRSP on the same dates are dropped (CRSP wins).
     """
     crsp = _crsp_rows(crsp_names.filter(pl.col("cusip").is_not_null()), sec_map, clip_end=False).select(
         "sec_id", pl.col("cusip").alias("id_value"), "valid_from", "valid_to"
     )
+    crsp_last = crsp.group_by("sec_id").agg(pl.col("valid_to").max().alias("_crsp_last"))
+    # The lake only knows the current cusip8. It starts the day after CRSP's last cusip date for the
+    # security (or at its first trading date / LAKE_START when CRSP has none) and runs to its last
+    # trading date, open if active. when-issued lines trade under their parent's CUSIP by design.
     lake = (
         lake_securities.lazy()
-        # when-issued lines trade under their parent's CUSIP by design, so they get no cusip8 of their own
-        .filter(pl.col("permno").is_null() & pl.col("cusip8").is_not_null() & (pl.col("security_type") != "when_issued"))
+        .filter(pl.col("cusip8").is_not_null() & (pl.col("security_type") != "when_issued"))
+        .join(crsp_last, on="sec_id", how="left")
         .select(
             "sec_id",
             pl.col("cusip8").alias("id_value"),
-            pl.max_horizontal(pl.col("first_trading_date").fill_null(LAKE_START), pl.lit(LAKE_START)).alias("valid_from"),
+            pl.coalesce(
+                pl.col("_crsp_last") + pl.duration(days=1),
+                pl.max_horizontal(pl.col("first_trading_date").fill_null(LAKE_START), pl.lit(LAKE_START)),
+            ).alias("valid_from"),
             pl.when(pl.col("is_active")).then(None).otherwise(pl.col("last_trading_date")).alias("valid_to"),
         )
+        .filter(pl.col("valid_to").is_null() | (pl.col("valid_from") <= pl.col("valid_to")))
     )
     # CRSP is authoritative: a lake-only line that shares a cusip8 with a CRSP security on the same dates is dropped
     ref = crsp.select("id_value", pl.col("valid_from").alias("_f"), pl.col("valid_to").fill_null(FAR_FUTURE).alias("_t"))
@@ -521,7 +572,7 @@ def build_master(client: LakeClient, out_root: Path | None = None) -> dict[str, 
     for r in predecessors.head(20).iter_rows(named=True):
         log.info("  permno %d -> sec_id %d", r["permno"], r["sec_id"])
 
-    listings = build_listings(names, lake_lst, sec_map.lazy(), taq_symbol_lookup(taq))
+    listings = build_listings(names, lake_lst, sec_map.lazy(), taq_spellings(taq))
     securities = build_securities(lake_sec, names, sec_map)
     id_map = build_id_map(
         securities, listings, names, lake_sec, ccm, _scan(dirs["ibcrsphist"]), _scan(dirs["opcrsphist"]),

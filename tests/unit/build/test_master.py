@@ -235,7 +235,7 @@ def test_dual_class_ticker_uses_lake_spelling_across_handoff():
     )
     taq = pl.DataFrame(
         {
-            "date": [D(2019, 1, 2), D(2020, 1, 2)],
+            "date": [D(2019, 1, 2), D(2020, 12, 30)],
             "sym_root": ["BRK", "BRK"],
             "sym_suffix": ["B", "B"],
             "permno": [10, 10],
@@ -244,11 +244,11 @@ def test_dual_class_ticker_uses_lake_spelling_across_handoff():
     )
     sec_map = pl.DataFrame({"permno": [10], "sec_id": [5]})
     out = m.build_listings(
-        names.lazy(), _lake_listing(5, "BRK B", D(2021, 1, 4)).lazy(), sec_map.lazy(), m.taq_symbol_lookup(taq.lazy())
+        names.lazy(), _lake_listing(5, "BRK B", D(2021, 1, 4)).lazy(), sec_map.lazy(), m.taq_spellings(taq.lazy())
     ).sort("valid_from")
     assert out["ticker"].to_list() == ["BRK B", "BRK B"]
     # a permno without a TAQ row keeps the CRSP ticker
-    out2 = m.build_listings(names.lazy(), _lake_listing(6, "X", D(2021, 1, 4)).lazy(), sec_map.lazy(), m.taq_symbol_lookup(taq.clear().lazy()))
+    out2 = m.build_listings(names.lazy(), _lake_listing(6, "X", D(2021, 1, 4)).lazy(), sec_map.lazy(), m.taq_spellings(taq.clear().lazy()))
     assert out2.sort("valid_from")["ticker"].to_list()[0] == "BRK"
 
 
@@ -333,6 +333,99 @@ def test_dual_class_ticker_without_taq_row_uses_lake_spelling():
     )
     out = m.build_listings(
         names.lazy(), _lake_listing(5, "PTVC B", D(2021, 1, 4)).lazy(),
-        pl.DataFrame({"permno": [10], "sec_id": [5]}).lazy(), m.taq_symbol_lookup(empty_taq.lazy()),
+        pl.DataFrame({"permno": [10], "sec_id": [5]}).lazy(), m.taq_spellings(empty_taq.lazy()),
     )
     assert out.sort("valid_from")["ticker"].to_list() == ["PTVC B", "PTVC B"]
+
+
+def _spell_rows(ticker, start=D(2018, 1, 1), end=D(2020, 12, 31)):
+    return pl.DataFrame(
+        {"permno": [10], "ticker": [ticker], "valid_from": [start], "valid_to": [end]}, schema_overrides={"permno": pl.Int64}
+    )
+
+
+def _taq(*rows):
+    # rows: (ticker, root, suffix, first, last)
+    return pl.DataFrame(
+        {
+            "permno": [10] * len(rows),
+            "ticker": [r[0] for r in rows],
+            "sym_root": [r[1] for r in rows],
+            "sym_suffix": [r[2] for r in rows],
+            "date": [r[4] for r in rows],
+        },
+        schema_overrides={"permno": pl.Int64},
+    )
+
+
+def _pick(ticker, taq_rows, **kw):
+    sp = m.taq_spellings(
+        pl.concat(
+            [
+                _taq(*taq_rows),
+                _taq(*[(r[0], r[1], r[2], r[3], r[3]) for r in taq_rows]),  # also a first_seen date
+            ]
+        ).lazy()
+    )
+    return m.pick_spellings(_spell_rows(ticker, **kw).lazy(), sp).collect()["symbol"][0]
+
+
+def test_spelling_prefers_class_letter_over_preferred_and_is_deterministic():
+    late = D(2020, 12, 30)
+    rows = [("XX", "XX", "PRA", D(2019, 1, 2), late), ("XX", "XX", "A", D(2019, 1, 2), late)]
+    for order in (rows, rows[::-1]):
+        assert _pick("XX", order) == "XX A"
+    # common vs preferred: the spelling equal to the CRSP ticker wins, preferred suffix never used
+    rows = [("SI", "SI", "PRA", D(2019, 1, 2), late), ("SI", "SI", None, D(2019, 1, 2), late)]
+    assert _pick("SI", rows) == "SI"
+    assert _pick("SI", rows[:1]) is None  # preferred / when-issued only: keep the CRSP ticker
+
+
+def test_spelling_seen_only_outside_row_dates_is_ignored():
+    # TAQ showed "UA C" only until 2016; the CRSP row covers 2018-2020
+    assert _pick("UA", [("UA", "UA", "C", D(2014, 1, 2), D(2016, 12, 6))]) is None
+    # first seen after the row ended (lookahead)
+    assert _pick("SI", [("SI", "SI", "A", D(2021, 8, 6), D(2021, 9, 1))], start=D(2019, 11, 7)) is None
+    # seen inside the row but not near its end
+    assert _pick("UA", [("UA", "UA", "C", D(2018, 2, 1), D(2019, 6, 1))]) is None
+
+
+def test_listing_available_at_is_effective_date_for_crsp_rows_only():
+    lake = _lake_listing(5, "NEW", D(2021, 1, 4))
+    out = m.build_listings(_crsp_names().lazy(), lake.lazy(), pl.DataFrame({"permno": [10], "sec_id": [5]}).lazy()).sort("valid_from")
+    assert out["available_at"].to_list()[:2] == [
+        dt.datetime(2018, 1, 1, 5, 0, tzinfo=dt.timezone.utc),
+        dt.datetime(2020, 6, 1, 4, 0, tzinfo=dt.timezone.utc),
+    ]
+    assert out["available_at"].to_list()[2] == dt.datetime(2021, 1, 4, tzinfo=dt.timezone.utc)  # lake's own
+
+
+def _permno_sec(cusip8, active, last=None, first=D(2010, 1, 4)):
+    return pl.DataFrame(
+        {"sec_id": [40272], "permno": [10], "cusip8": [cusip8], "security_type": ["common_stock"],
+         "first_trading_date": [first], "last_trading_date": [last], "is_active": [active]},
+        schema=_lake_sec_empty().schema,
+    )
+
+
+def _permno_cusip_map(lake):
+    names = _crsp_names().head(1).with_columns(
+        cusip=pl.lit("90137F70"), namedt=pl.lit(D(2018, 1, 1)), nameenddt=pl.lit(D(2026, 10, 30))
+    )
+    crsp, lk = m.cusip8_parts(names.lazy(), pl.DataFrame({"permno": [10], "sec_id": [40272]}).lazy(), lake)
+    return pl.concat([m._typed(crsp, "cusip8", "crsp").collect(), m._typed(lk, "cusip8", "lake").collect()]).sort("valid_from")
+
+
+def test_cusip8_continues_after_crsp_end_for_active_permno_security():
+    idm = _permno_cusip_map(_permno_sec("90137F80", True))  # newer lake cusip than CRSP's last
+    assert idm["id_value"].to_list() == ["90137F70", "90137F80"]
+    assert idm["valid_to"].to_list() == [D(2026, 10, 30), None]
+    assert idm["valid_from"].to_list()[1] == D(2026, 10, 31)
+    m.assert_unique_per_date(idm, "cusip8")
+
+
+def test_cusip8_inactive_permno_security_ends_at_last_trading_date():
+    idm = _permno_cusip_map(_permno_sec("90137F70", False, last=D(2026, 11, 20)))
+    assert idm["valid_to"].to_list() == [D(2026, 10, 30), D(2026, 11, 20)]
+    # last trading date inside CRSP's range: nothing to add
+    assert _permno_cusip_map(_permno_sec("90137F70", False, last=D(2026, 10, 1))).height == 1
