@@ -97,12 +97,41 @@ def test_split_continuity_synthetic(root):
 
 def test_end_factor_uses_last_non_null_in_window(root):
     # sec 1 delisted after D[1]: its own last factor (2.0) is the end factor
-    _put(root, "close", [(D[0], 1, 100.0), (D[1], 1, 100.0)])
-    _put(root, "adjfactor", [(D[0], 1, 2.0), (D[1], 1, 2.0)])
+    _put(root, "close", [(D[0], 1, 100.0), (D[1], 1, 100.0), (D[2], 2, 5.0), (D[3], 2, 5.0)])
+    _put(root, "adjfactor", [(D[0], 1, 4.0), (D[1], 1, 2.0), (D[2], 2, 1.0), (D[3], 2, 1.0)])
     out = FeatureStore(root).load("close", D[0], D[3], adjust="backadjusted")
-    assert out["1"].to_list() == [100.0, 100.0, None, None]
+    assert out["1"].to_list() == [50.0, 100.0, None, None]
 
 
 def test_bad_adjust_raises(root):
     with pytest.raises(ValueError):
         FeatureStore(root).load("close", D[0], D[3], adjust="x")
+
+
+def test_null_factor_is_filled_not_dropped(root):
+    # factor null mid-window and leading: ffill, then bfill leading; price must survive
+    _put(root, "close", [(d, 1, 100.0) for d in D])
+    _put(root, "adjfactor", [(D[1], 1, 2.0), (D[3], 1, 2.0)])
+    _put(root, "volume", [(d, 1, 10.0) for d in D])
+    out = FeatureStore(root).load("close", D[0], D[3], adjust="backadjusted")
+    assert out["1"].to_list() == [100.0] * 4  # factor constant 2.0 after fill -> ratio 1
+
+
+def test_null_factor_mid_window_changes_ratio(root):
+    _put(root, "close", [(d, 1, 100.0) for d in D])
+    rows = [(D[0], 1, 4.0), (D[3], 1, 2.0)]  # D[1], D[2] null -> carry 4.0
+    _put(root, "adjfactor", rows)
+    out = FeatureStore(root).load("close", D[0], D[3], adjust="backadjusted")
+    assert out["1"].to_list() == [50.0, 50.0, 50.0, 100.0]
+
+
+def test_no_factor_in_window_is_unadjusted(root):
+    _put(root, "close", [(d, 1, 100.0) for d in D])
+    _put(root, "adjfactor", [(D[0], 2, 3.0)])  # only sec 2 has a factor
+    out = FeatureStore(root).load("close", D[0], D[3], adjust="backadjusted")
+    assert out["1"].to_list() == [100.0] * 4
+
+
+def test_unknown_universe_raises_keyerror(root):
+    with pytest.raises(KeyError, match="TOP3000"):
+        FeatureStore(root).universe("TOP999", D[0], D[3])
