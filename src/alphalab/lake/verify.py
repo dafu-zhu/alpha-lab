@@ -14,6 +14,7 @@ from datetime import date
 from typing import Literal
 
 from alphalab.lake.client import LakeClient
+from alphalab.lake.sessions import crsp_sessions
 
 Status = Literal["PASS", "FAIL", "WARN"]
 
@@ -33,7 +34,6 @@ SPOT_SYMBOLS = ("AAPL", "MSFT", "XOM", "JPM", "KO")
 
 TAQ_MANIFEST_PREFIX = "data/equity/taq/bars_1m/_manifests/"
 THETA_MANIFEST_PREFIX = "data/option/thetadata/universe_eod/_manifests/"
-DSI_PREFIX = "data/wrds_us/crsp_m_stock/dsi/"
 TAQ_DAILY_PREFIX = "alphalab/staging/taq_daily/"
 REPORT_PREFIX = "alphalab/reports/pulls/"
 
@@ -159,14 +159,7 @@ def _parse_date(s: str) -> date:
 
 
 def _crsp_sessions(client: LakeClient) -> list[date]:
-    import polars as pl
-
-    root = client.mirror(DSI_PREFIX, suffixes=(".parquet",))
-    files = sorted(root.rglob("part-*.parquet"))
-    if not files:
-        return []
-    df = pl.scan_parquet(files).select("date").unique().collect()
-    return sorted(d for d in df["date"].to_list() if CRSP_START <= d <= CRSP_END)
+    return [d for d in crsp_sessions(client) if CRSP_START <= d <= CRSP_END]
 
 
 def _first_sessions_by_year(sessions: list[date]) -> list[date]:
@@ -242,7 +235,7 @@ def run_verify(client: LakeClient) -> tuple[list[Check], str]:
     }
     crsp = _crsp_sessions(client)
     if not crsp:
-        checks.append(Check("crsp:dsi_sessions", "FAIL", "no CRSP dsi sessions found; cannot build expected calendar"))
+        checks.append(Check("crsp:sessions", "FAIL", "no CRSP dsf_v2 sessions found; cannot build expected calendar"))
     taq_sessions = extend_sessions(crsp, end=max(taq_dates)) if crsp and taq_dates else crsp
     checks += check_taq(taq_sessions, taq_dates)
 

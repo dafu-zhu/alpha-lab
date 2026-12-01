@@ -20,6 +20,7 @@ from pathlib import Path
 import polars as pl
 
 from alphalab.lake.client import LakeClient
+from alphalab.lake.sessions import crsp_sessions
 
 log = logging.getLogger(__name__)
 
@@ -36,7 +37,6 @@ RAW_KEYS = {
     "lake_listings": LAKE_MASTER + "listings.parquet",
     "lake_id_map": LAKE_MASTER + "id_map.parquet",
     "stocknames": WRDS + "crsp_m_stock/stocknames_v2/",
-    "dsi": WRDS + "crsp_m_stock/dsi/",
     "ccm": WRDS + "crsp_a_ccm/ccmxpf_lnkhist/",
     "hgic": WRDS + "comp/co_hgic/",
     "ibcrsphist": WRDS + "wrdsapps_link_crsp_ibes/ibcrsphist/",
@@ -432,7 +432,7 @@ def build_master(client: LakeClient, out_root: Path) -> dict[str, Path]:
         _scan(dirs["ibcrsphist"]), _scan(dirs["opcrsphist"]), _scan(dirs["taqmclink"]), sec_map, predecessors,
     )
     classification = build_classification(gics_via_ccm(hgic, ccm, sec_map.lazy()), listings)
-    calendar = _scan(dirs["dsi"]).select(pl.col("date").cast(pl.Date)).unique().sort("date").collect()
+    calendar = pl.DataFrame({"date": [d for d in crsp_sessions(client) if d >= HISTORY_START]}, schema={"date": pl.Date})
 
     tables = {
         "securities": securities,
