@@ -30,8 +30,9 @@ Steps 4-12 run as numpy operations on the aligned sessions × sec_id matrix (the
 13. ``pnl_extended`` = ``pnl`` plus the first calendar session after endDate (BRAIN's overall IS stats include
     it), unless that session is excluded or the calendar ends at endDate. Its PnL is the held weights times that
     session's returns: the in-window weights row ``pnl_lag`` sessions back, or for ``pnl_lag = 0`` the session's own
-    weights from a second pass of steps 1-9 through it. Inputs for the in-window rows are still loaded through
-    endDate only (back-adjustment anchors at the window end), so every in-window row is exactly what it was.
+    weights from a second pass of steps 1-9 through it (so a ``pnl_lag = 0`` run costs about 2.5x a lag-1 run).
+    Inputs for the in-window rows are still loaded through endDate only (back-adjustment anchors at the window
+    end), so every in-window row is exactly what it was.
 
 unitHandling is not checked (warn-only in the spec); nanHandling ON is not implemented.
 """

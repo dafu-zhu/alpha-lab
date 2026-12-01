@@ -9,7 +9,7 @@ import polars as pl
 import pytest
 
 from alphalab.sim.engine import SimResult
-from alphalab.sim.metrics import Metrics, compute_metrics, pct, yearly
+from alphalab.sim.metrics import Metrics, compute_metrics, metrics, pct, yearly
 from alphalab.sim.settings import Conventions, SimSettings
 
 CALIB = Path("configs/brain_calibration")
@@ -82,7 +82,8 @@ def test_overall_on_extended_series():
     assert m.sharpe == pytest.approx(1.0) and m.returns == pytest.approx(0.08)
     assert m.fitness == pytest.approx(0.8)  # turnover 0.05 floored: 1·√(0.08/0.125)
     assert m.drawdown == pytest.approx(0.02)  # cum 1, 4, 3 -> 1/50 (in-window alone: 0)
-    assert m.turnover == pytest.approx(0.05) and m.margin_bps == pytest.approx(4000.0)  # in-window: 4/10·1e4
+    assert m.turnover == pytest.approx(0.05)  # in-window traded
+    assert m.margin_bps == pytest.approx(3000.0)  # extended Σpnl 3 / in-window Σtraded 10 · 1e4
     assert (m.long_count, m.short_count, m.days) == (2.0, 2.0, 2)
     assert M([1, 3], traded=[5, 5], ext=[1, 3]) == M([1, 3], traded=[5, 5])
 
@@ -92,14 +93,30 @@ def test_brain_annualization_is_250():
     assert Conventions().annualization == Conventions.load().annualization == 250
 
 
-def _result(days: list[date], pnl: list[float], traded: list[float], longs, shorts, conv: Conventions) -> SimResult:
+def _result(days: list[date], pnl: list[float], traded: list[float], longs, shorts, conv: Conventions,
+            ext: tuple[date, float] | None = None) -> SimResult:
+    """``ext``: the (session after endDate, pnl) row appended to ``pnl_extended``."""
     d = pl.Series("date", days, dtype=pl.Date)
+    pnl_df = pl.DataFrame({"date": d, "pnl": pnl})
+    extra = pl.DataFrame({"date": [ext[0]], "pnl": [ext[1]]}) if ext else pnl_df.clear()
     return SimResult(
-        dates=days, weights=pl.DataFrame({"date": d}), pnl=pl.DataFrame({"date": d, "pnl": pnl}),
-        pnl_extended=pl.DataFrame({"date": d, "pnl": pnl}),
+        dates=days, weights=pl.DataFrame({"date": d}), pnl=pnl_df, pnl_extended=pl.concat([pnl_df, extra]),
         traded=pl.Series("traded", traded), long_count=pl.Series("long_count", longs),
         short_count=pl.Series("short_count", shorts), settings=SimSettings(), conventions=conv,
     )
+
+
+def test_metrics_wrapper_uses_result_conventions_and_extended_pnl():
+    conv = Conventions(booksize=200.0, annualization=4)
+    days = [date(2021, 1, 4), date(2021, 1, 5)]
+    res = _result(days, [1.0, 3.0], [5.0, 5.0], [1, 3], [2, 2], conv, ext=(date(2021, 1, 6), -1.0))
+    m = metrics(res)
+    assert m == compute_metrics(res.pnl, res.traded, res.long_count, res.short_count, 200.0, 4,
+                                pnl_extended=res.pnl_extended)
+    # extended [1, 3, -1]: mean 1, std 2 -> sharpe √4·1/2 = 1, returns 1·4/100 = 0.04, cum 1,4,3 -> drawdown 1/100
+    assert (m.sharpe, m.returns, m.drawdown) == (pytest.approx(1.0), pytest.approx(0.04), pytest.approx(0.01))
+    assert m.turnover == pytest.approx(0.025) and m.margin_bps == pytest.approx(3000.0)  # 5/200; 3/10·1e4
+    assert m.days == 2 and yearly(res)["year"].to_list() == [2021]  # the extra session is in no year
 
 
 def test_yearly_splits_calendar_years():
@@ -167,6 +184,7 @@ def test_brain_series_reproduced():
         m = _overall(daily, last_cum, is_pnl, s["turnover_pct"], conv)
         _assert_close(m, s)
         assert abs(m.fitness - s["fitness"]) <= 0.02, aid
+        assert abs(m.margin_bps - s["margin_bps"]) <= 0.01, aid
 
         turnover = dict(zip(by_year["year"], by_year["turnover_pct"], strict=True))
         traded = [turnover[d.year] / 100 * conv.booksize for d in daily["date"]]
@@ -180,10 +198,3 @@ def test_brain_series_reproduced():
             assert abs(g["fitness"] - b["fitness"]) <= 0.02, (aid, b["year"])
             assert abs(g["margin_bps"] - b["margin_bps"]) <= 0.01, (aid, b["year"])
 
-
-@pytest.mark.xfail(strict=True, reason="ruling keeps margin in-window; BRAIN's margin numerator includes the "
-                                       "next-session PnL, so in-window margin misses the 0.01 bps check")
-def test_brain_margin_in_window():
-    conv = Conventions.load()
-    for aid, daily, last_cum, is_pnl, s, _by_year in _brain():
-        assert abs(_overall(daily, last_cum, is_pnl, s["turnover_pct"], conv).margin_bps - s["margin_bps"]) <= 0.01, aid

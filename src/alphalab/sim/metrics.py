@@ -9,7 +9,7 @@ and drawdown are measured on B/2:
     fitness    = sharpe · √(|returns| / max(turnover, 0.125))
     drawdown   = max_t(running max of cum ext − cum ext_t) / (B/2)   (running max starts at day 1, no zero anchor)
     turnover   = mean(traded) / B                         (in-window)
-    margin_bps = Σpnl / Σtraded · 1e4                      (in-window; 0 when nothing is traded)
+    margin_bps = Σext / Σtraded · 1e4                      (in-window traded; 0 when nothing is traded)
     long_count, short_count = in-window daily means; days = n
 
 ``yearly`` applies the same formulas to each calendar year's in-window rows (cumulative PnL restarts each year); no
@@ -20,14 +20,15 @@ tried in order, (a) A = 250 is the first that reproduces BRAIN on all 20 calibra
 (b) counting the 22 omitted March-2020 sessions as zero-PnL days breaks the 2020 yearly row and overall returns, and
 (c) averaging the yearly values misses overall Sharpe and returns by far. BRAIN's overall IS numbers cover one session
 more than its PnL recordset and yearly table: the session after endDate. With it, Sharpe, returns and drawdown agree
-with BRAIN to its display rounding (half a unit in the last shown digit) and fitness within the propagated rounding
-of BRAIN's displayed turnover; without it, overall returns miss the 0.10pp tolerance.
+with BRAIN to its display rounding (half a unit in the last shown digit), and fitness and margin within the
+propagated rounding of BRAIN's displayed turnover; without it, overall returns and margin miss their tolerances.
 
 Drawdown: the extra session moves the overall drawdown on none of the 20 alphas, so both series reproduce BRAIN;
 it uses ``pnl_extended``, the series BRAIN's IS totals cover. The no-zero-anchor running max reproduces all 20 overall
-and 100 yearly drawdowns; anchoring at zero at the year start misses yearly ones. Turnover and margin stay in-window
-(project decision, left to calibration); given BRAIN's displayed turnover, BRAIN's displayed margin matches Σpnl over
-the extended series instead (``test_brain_margin_in_window`` is a strict xfail).
+and 100 yearly drawdowns; anchoring at zero at the year start misses yearly ones. Margin's numerator is the
+extended PnL (given BRAIN's displayed turnover, an in-window numerator misses BRAIN's margin); its denominator and
+turnover stay on in-window traded (an extended-length denominator fits BRAIN's margin marginally better; both are
+within the 0.01 bps check).
 """
 from __future__ import annotations
 
@@ -75,8 +76,8 @@ def compute_metrics(
     annualization: int,
     pnl_extended: pl.DataFrame | None = None,
 ) -> Metrics:
-    """BRAIN metrics of the aligned in-window daily series; ``pnl`` and ``pnl_extended`` (sharpe, returns, fitness
-    and drawdown; defaults to ``pnl``) have a ``pnl`` column of daily (not cumulative) dollars."""
+    """BRAIN metrics of the aligned in-window daily series; ``pnl`` and ``pnl_extended`` (sharpe, returns, fitness,
+    drawdown and margin's numerator; defaults to ``pnl``) have a ``pnl`` column of daily (not cumulative) dollars."""
     x = pnl["pnl"].cast(pl.Float64).to_numpy()
     e = x if pnl_extended is None else pnl_extended["pnl"].cast(pl.Float64).to_numpy()
     t = traded.cast(pl.Float64).to_numpy()
@@ -103,11 +104,18 @@ def compute_metrics(
         turnover=turnover,
         fitness=sharpe * math.sqrt(abs(returns) / max(turnover, FITNESS_TURNOVER_FLOOR)),
         drawdown=float((np.maximum.accumulate(cum) - cum).max()) / half,
-        margin_bps=float(x.sum()) / total_traded * 1e4 if total_traded > 0 else 0.0,
+        margin_bps=float(e.sum()) / total_traded * 1e4 if total_traded > 0 else 0.0,
         long_count=float(long_count.cast(pl.Float64).mean()),
         short_count=float(short_count.cast(pl.Float64).mean()),
         days=n,
     )
+
+
+def metrics(result: SimResult) -> Metrics:
+    """Overall BRAIN metrics of a simulation: ``compute_metrics`` with its extended PnL and conventions."""
+    c = result.conventions
+    return compute_metrics(result.pnl, result.traded, result.long_count, result.short_count, c.booksize,
+                           c.annualization, pnl_extended=result.pnl_extended)
 
 
 def yearly(result: SimResult) -> pl.DataFrame:
