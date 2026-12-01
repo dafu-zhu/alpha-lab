@@ -10,7 +10,6 @@ __pycache__/
 .Python
 build/
 !src/alphalab/build/
-!tests/unit/build/
 develop-eggs/
 dist/
 downloads/
