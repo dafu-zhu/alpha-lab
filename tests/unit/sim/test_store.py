@@ -3,41 +3,17 @@ from datetime import date
 import polars as pl
 import pytest
 
-from alphalab.build.features_pv1 import write_wide
 from alphalab.sim.store import FeatureStore
+from tests.unit.sim.conftest import put_field as _put
+from tests.unit.sim.conftest import put_universe as _universe
+from tests.unit.sim.conftest import write_calendar
 
 D = [date(2020, 12, 30), date(2020, 12, 31), date(2021, 1, 4), date(2021, 1, 5)]
 
 
-def _long(field, rows):
-    return pl.DataFrame(
-        {"date": [r[0] for r in rows], "sec_id": [r[1] for r in rows], field: [r[2] for r in rows]},
-        schema={"date": pl.Date, "sec_id": pl.Int64, field: pl.Float64},
-    )
-
-
-def _put(root, field, rows):
-    df = _long(field, rows)
-    for y in sorted(df["date"].dt.year().unique().to_list()):
-        write_wide(df.filter(pl.col("date").dt.year() == y), field, root / "features")
-
-
-def _universe(root, name, rows):
-    df = pl.DataFrame(
-        {"date": [r[0] for r in rows], "sec_id": [r[1] for r in rows]},
-        schema={"date": pl.Date, "sec_id": pl.Int64},
-    )
-    for y in sorted(df["date"].dt.year().unique().to_list()):
-        p = root / "universe" / name / f"year={y}.parquet"
-        p.parent.mkdir(parents=True, exist_ok=True)
-        df.filter(pl.col("date").dt.year() == y).write_parquet(p)
-
-
 @pytest.fixture
 def root(tmp_path):
-    cal = tmp_path / "master" / "calendar.parquet"
-    cal.parent.mkdir(parents=True)
-    pl.DataFrame({"date": D, "source": "x"}).write_parquet(cal)
+    write_calendar(tmp_path, D)
     _put(tmp_path, "close", [(d, s, 10.0 * s + i) for i, d in enumerate(D) for s in (1, 2) if not (s == 2 and d == D[0])])
     _universe(tmp_path, "top3000", [(d, 1) for d in D] + [(d, 2) for d in D[1:]] + [(D[3], 3)])
     _universe(tmp_path, "top1000", [(d, 1) for d in D])

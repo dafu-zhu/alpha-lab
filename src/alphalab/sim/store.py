@@ -160,6 +160,10 @@ class FeatureStore:
         return body.insert_column(0, date_s)
 
     # --- public ---
+    def sessions(self, start: date, end: date) -> np.ndarray:
+        """Master-calendar sessions in [start, end], ascending ``datetime64[D]`` (the rows of every frame)."""
+        return self._sessions(start, end).copy()
+
     def columns(self, start: date, end: date) -> list[str]:
         return [str(c) for c in self._window(start, end)[1]]
 

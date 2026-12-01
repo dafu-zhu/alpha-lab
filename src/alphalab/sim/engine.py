@@ -1,0 +1,214 @@
+"""BRAIN-style simulation of one FASTEXPR expression on the local FeatureStore.
+
+Steps 4-12 run as numpy operations on the aligned sessions × sec_id matrix (the store's window columns):
+
+ 1. Load the referenced fields for [start - 300 sessions, end], clipped at the first calendar session, with
+    ``conv.price_adjustment``; ``vwap`` is read from ``_vwap_all`` when ``conv.vwap_source == "all"``.
+ 2. Shift every input by ``settings.delay`` sessions (rows). The neutralization group field is an input too and is
+    shifted; the universe mask is not (membership on a session is already point-in-time for that session).
+ 3. Evaluate ``prepare(expr)`` with the DSL.
+ 4. +-inf -> null.
+ 5. Pasteurization ON: null outside the universe mask (``universe_override`` or ``settings.universe``).
+ 6. Linear decay ``n = settings.decay > 0`` at ``conv.decay_stage``: weights n, n-1, ..., 1 over today and the
+    previous n-1 values, renormalised over the non-null ones; a null today stays null (no carried position).
+    Stages: "before_neutralize" (on the alpha), "after_neutralize", "after_scale" (on the booksize-scaled
+    weights, which are then scaled again).
+ 7. Neutralize: MARKET subtracts the row mean of non-null values; SECTOR/INDUSTRY/SUBINDUSTRY subtract the group
+    mean using the group field (a null group code -> null); NONE does nothing.
+ 8. Scale each row to sum|w| = booksize; an all-null or all-zero row gets weights 0. Null -> weight 0 from here
+    on (nanHandling OFF).
+ 9. Truncate at cap = truncation × booksize (truncation <= 0: off). "clip_rescale_iter" clips and rescales to
+    booksize until max|w| <= cap + 1e-9, at most 50 times; when the cap cannot be met (fewer than 1/truncation
+    names) the row is left clipped (max|w| <= cap) with sum|w| < booksize. "clip_once" clips without rescaling.
+10. pnl_t = sum_i w_{t-pnl_lag,i} · returns_{t,i}, ``returns`` unshifted and unadjusted, null returns -> 0.
+11. traded_t = sum|w_t - w_{t-1}|.
+12. Trim to [startDate, endDate] and drop ``conv.excluded_windows`` (inclusive): rows removed, PnL not carried.
+
+unitHandling is not checked (warn-only in the spec); nanHandling ON is not implemented.
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+from datetime import date
+
+import numpy as np
+import polars as pl
+
+from alphalab.dsl import compute
+from alphalab.sim.expr import prepare, referenced_fields
+from alphalab.sim.settings import Conventions, SimSettings
+from alphalab.sim.store import FeatureStore
+
+WARMUP_SESSIONS = 300
+MAX_TRUNCATION_ITER = 50
+CAP_TOL = 1e-9
+GROUP_FIELDS = {"SECTOR": "sector", "INDUSTRY": "industry", "SUBINDUSTRY": "subindustry"}
+NEUTRALIZATIONS = ("NONE", "MARKET", *GROUP_FIELDS)
+DECAY_STAGES = ("before_neutralize", "after_neutralize", "after_scale")
+TRUNCATION_MODES = ("clip_rescale_iter", "clip_once")
+VWAP_SOURCES = ("rth", "all")
+
+
+@dataclass(frozen=True, eq=False)
+class SimResult:
+    """Daily series over [startDate, endDate] minus the excluded windows, all aligned with ``dates``."""
+
+    dates: list[date]
+    weights: pl.DataFrame  # date + str(sec_id) columns, dollars; 0.0 where there is no position
+    pnl: pl.DataFrame  # date, pnl (daily dollars, not cumulative)
+    traded: pl.Series  # dollars traded
+    long_count: pl.Series
+    short_count: pl.Series
+    settings: SimSettings
+    conventions: Conventions
+
+
+def _validate(s: SimSettings, c: Conventions) -> None:
+    for name, val, ok in [
+        ("neutralization", s.neutralization, NEUTRALIZATIONS),
+        ("pasteurization", s.pasteurization, ("ON", "OFF")),
+        ("decay_stage", c.decay_stage, DECAY_STAGES),
+        ("truncation_mode", c.truncation_mode, TRUNCATION_MODES),
+        ("vwap_source", c.vwap_source, VWAP_SOURCES),
+        ("region", s.region, ("USA",)),
+    ]:
+        if val not in ok:
+            raise ValueError(f"{name} must be one of {ok}, got {val!r}")
+    if s.nanHandling != "OFF":
+        raise NotImplementedError(f"nanHandling {s.nanHandling!r} is not implemented (OFF only)")
+    if min(s.delay, s.decay, c.pnl_lag) < 0:
+        raise ValueError("delay, decay and pnl_lag must be >= 0")
+
+
+def _shift(df: pl.DataFrame, n: int) -> pl.DataFrame:
+    return df if n == 0 else df.select(pl.col("date"), pl.exclude("date").shift(n))
+
+
+def _matrix(df: pl.DataFrame, cols: list[str]) -> np.ndarray:
+    """Fresh writable float64 sessions × cols array (null -> NaN); never a view of a cached store frame."""
+    return np.array(df.select(pl.col(cols).cast(pl.Float64)).to_numpy(), dtype=np.float64, order="C")
+
+
+def _decay(a: np.ndarray, n: int) -> np.ndarray:
+    if n <= 0:
+        return a
+    ok = ~np.isnan(a)
+    v = np.where(ok, a, 0.0)
+    num, den = n * v, n * ok.astype(np.float64)
+    for k in range(1, n):
+        num[k:] += (n - k) * v[:-k]
+        den[k:] += (n - k) * ok[:-k]
+    return np.divide(num, den, out=np.full_like(a, np.nan), where=ok)
+
+
+def _neutralize(a: np.ndarray, groups: np.ndarray | None) -> np.ndarray:
+    """Subtract the mean of the non-null values of each row, or of each (row, group) when ``groups`` is given."""
+    ok = ~np.isnan(a)
+    if groups is None:
+        cnt = ok.sum(axis=1)
+        mean = np.divide(np.where(ok, a, 0.0).sum(axis=1), cnt, out=np.full(len(a), np.nan), where=cnt > 0)
+        return a - mean[:, None]
+    ok &= ~np.isnan(groups)
+    vals, codes = a[ok], groups[ok]
+    uniq = np.unique(codes)
+    key = np.nonzero(ok)[0] * len(uniq) + np.searchsorted(uniq, codes)  # (row, group) cell id
+    size = len(a) * len(uniq)
+    mean = np.bincount(key, weights=vals, minlength=size) / np.maximum(np.bincount(key, minlength=size), 1)
+    out = np.full_like(a, np.nan)
+    out[ok] = vals - mean[key]
+    return out
+
+
+def _scale(a: np.ndarray, booksize: float) -> np.ndarray:
+    gross = np.nansum(np.abs(a), axis=1)
+    return a * np.divide(booksize, gross, out=np.zeros_like(gross), where=gross > 0)[:, None]
+
+
+def _truncate(w: np.ndarray, cap: float, booksize: float, mode: str) -> np.ndarray:
+    """Cap |w| in place (``w`` has no NaN); see module docstring step 9."""
+    if cap <= 0:
+        return w
+    if mode == "clip_once":
+        return np.clip(w, -cap, cap, out=w)
+    idx = np.flatnonzero(np.abs(w).max(axis=1, initial=0.0) > cap + CAP_TOL)
+    for _ in range(MAX_TRUNCATION_ITER):
+        if idx.size == 0:
+            return w
+        sub = np.clip(w[idx], -cap, cap)
+        sub *= (booksize / np.abs(sub).sum(axis=1))[:, None]  # > 0: each active row holds a name at the cap
+        w[idx] = sub
+        idx = idx[np.abs(sub).max(axis=1) > cap + CAP_TOL]
+    w[idx] = np.clip(w[idx], -cap, cap)  # cap unreachable: leave clipped, sum|w| < booksize
+    return w
+
+
+def simulate(
+    expr: str,
+    settings: SimSettings,
+    store: FeatureStore,
+    conv: Conventions | None = None,
+    universe_override: str | None = None,
+) -> SimResult:
+    """Simulate ``expr`` (BRAIN FASTEXPR) under ``settings``; the steps are in the module docstring.
+
+    ``conv`` defaults to ``Conventions.load()`` (configs/sim_conventions.yaml). ``universe_override`` replaces
+    ``settings.universe`` for the pasteurization mask (sub-universe runs).
+    """
+    conv = Conventions.load() if conv is None else conv
+    _validate(settings, conv)
+    start, end = date.fromisoformat(settings.startDate), date.fromisoformat(settings.endDate)
+    cal = store.sessions(date.min, end)
+    i0 = int(np.searchsorted(cal, np.datetime64(start, "D")))
+    if i0 >= len(cal):
+        raise ValueError(f"no sessions in [{start}, {end}]")
+    sess = cal[max(0, i0 - WARMUP_SESSIONS):]  # warm-up rows, clipped at the first calendar session
+    lo, delay, book = sess[0].item(), settings.delay, conv.booksize
+    cols = store.columns(lo, end)
+
+    def field(name: str) -> pl.DataFrame:
+        src = "_vwap_all" if name == "vwap" and conv.vwap_source == "all" else name
+        return _shift(store.load(src, lo, end, adjust=conv.price_adjustment), delay)
+
+    out = compute(prepare(expr), **{f: field(f) for f in sorted(referenced_fields(expr, store.fields()))})
+    if out.height != len(sess) or out.columns[1:] != cols:
+        raise ValueError(f"expression output {out.shape} is not aligned with the store window ({len(sess)} rows)")
+    a = _matrix(out, cols)
+    a[~np.isfinite(a)] = np.nan
+    if settings.pasteurization == "ON":
+        a[~store.universe(universe_override or settings.universe, lo, end).select(cols).to_numpy()] = np.nan
+
+    n, stage, neut = settings.decay, conv.decay_stage, settings.neutralization
+    if stage == "before_neutralize":
+        a = _decay(a, n)
+    if neut != "NONE":
+        groups = _matrix(_shift(store.load(GROUP_FIELDS[neut], lo, end), delay), cols) if neut in GROUP_FIELDS else None
+        a = _neutralize(a, groups)
+    if stage == "after_neutralize":
+        a = _decay(a, n)
+    w = _scale(a, book)
+    if stage == "after_scale" and n > 0:
+        w = _scale(_decay(w, n), book)
+    w = _truncate(np.nan_to_num(w, copy=False, nan=0.0), settings.truncation * book, book, conv.truncation_mode)
+
+    ret = np.nan_to_num(_matrix(store.load("returns", lo, end), cols), copy=False, nan=0.0)
+    held, lag = np.zeros_like(w), conv.pnl_lag
+    if lag < len(w):
+        held[lag:] = w[: len(w) - lag]
+    pnl = np.einsum("ij,ij->i", held, ret)
+    traded = np.abs(np.diff(w, axis=0, prepend=0.0)).sum(axis=1)
+
+    keep = sess >= np.datetime64(start, "D")
+    for a0, b0 in conv.excluded_windows:
+        keep &= ~((sess >= np.datetime64(a0, "D")) & (sess <= np.datetime64(b0, "D")))
+    w, days = w[keep], pl.Series("date", sess[keep])
+    return SimResult(
+        dates=sess[keep].tolist(),
+        weights=pl.DataFrame(w, schema=cols, orient="row").insert_column(0, days),
+        pnl=pl.DataFrame({"date": days, "pnl": pnl[keep]}),
+        traded=pl.Series("traded", traded[keep]),
+        long_count=pl.Series("long_count", (w > 0).sum(axis=1)),
+        short_count=pl.Series("short_count", (w < 0).sum(axis=1)),
+        settings=settings,
+        conventions=conv,
+    )
