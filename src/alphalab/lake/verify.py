@@ -27,6 +27,8 @@ CRSP_START, CRSP_END = date(2010, 1, 4), date(2026, 10, 30)
 THETA_START, THETA_END = date(2025, 10, 1), date(2026, 12, 8)
 THETA_TABLES = ("greeks_eod", "open_interest")
 THETA_TIERS = (1, 2, 3)
+# NYSE full-day closures after the last known session (2026-11-27 is a half-day, so it trades).
+NYSE_HOLIDAYS_TAIL = frozenset({date(2026, 11, 26), date(2026, 12, 25)})
 SPOT_SYMBOLS = ("AAPL", "MSFT", "XOM", "JPM", "KO")
 
 TAQ_MANIFEST_PREFIX = "data/equity/taq/bars_1m/_manifests/"
@@ -88,6 +90,19 @@ def check_taq(sessions: list[date], manifest_dates: set[date]) -> list[Check]:
         return [Check("taq:bars_1m", "FAIL",
                       f"{len(missing)}/{len(ordered)} sessions missing: {_ranges(missing, ordered)}")]
     return [Check("taq:bars_1m", "PASS", f"{len(ordered)} sessions have manifests")]
+
+
+def extend_sessions(
+    known: list[date], end: date = THETA_END, holidays: frozenset[date] = NYSE_HOLIDAYS_TAIL
+) -> list[date]:
+    """Known sessions plus weekdays after the last one up to ``end``, minus ``holidays``."""
+    out = sorted(set(known))
+    day = out[-1] + dt.timedelta(days=1) if out else end + dt.timedelta(days=1)
+    while day <= end:
+        if day.weekday() < 5 and day not in holidays:
+            out.append(day)
+        day += dt.timedelta(days=1)
+    return out
 
 
 def check_theta(sessions: list[date], units: set[tuple[str, date, int]]) -> list[Check]:
@@ -229,7 +244,7 @@ def run_verify(client: LakeClient) -> tuple[list[Check], str]:
         m = re.search(r"_manifests/(\w+)/date=(\d{4}-\d\d-\d\d)/tier=(\d)\.json$", k.key)
         if m:
             units.add((m.group(1), _parse_date(m.group(2)), int(m.group(3))))
-    checks += check_theta([d for d in sessions if THETA_START <= d <= THETA_END], units)
+    checks += check_theta([d for d in extend_sessions(sessions) if THETA_START <= d <= THETA_END], units)
 
     days = _first_sessions_by_year(sessions)
     try:

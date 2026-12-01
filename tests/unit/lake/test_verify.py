@@ -4,6 +4,7 @@ from alphalab.lake.verify import (
     check_taq,
     check_theta,
     check_wrds,
+    extend_sessions,
     spot_check_volume,
 )
 
@@ -73,3 +74,13 @@ def test_spot_check_missing_taq_daily_warns():
     checks = spot_check_volume({}, {("AAPL", d): 1})
     assert [c.status for c in checks] == ["WARN"]
     assert "taq_daily not built" in checks[0].detail
+
+
+def test_extend_sessions_tail_skips_holidays():
+    out = extend_sessions([date(2026, 11, 19), date(2026, 11, 20)])
+    tail = [d for d in out if d > date(2026, 11, 20)]
+    expected = [date(2026, 11, d) for d in (23, 24, 25, 27, 30)] + [
+        date(2026, 12, d) for d in (1, 2, 3, 4, 7, 8)
+    ]
+    assert tail == expected
+    assert date(2026, 11, 26) not in out
