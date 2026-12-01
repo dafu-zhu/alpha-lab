@@ -1,0 +1,16 @@
+pnl_lag: 1
+decay_stage: before_neutralize
+truncation_mode: clip_rescale_iter
+price_adjustment: backadjusted
+vwap_source: rth
+annualization: 252
+booksize: 20000000.0
+excluded_windows:
+- - '2020-03-02'
+  - '2020-03-31'
+universe_rule:
+  metric: adv20_dollar
+  lookback: 20
+  rebalance: monthly
+  eligible_subtypes:
+  - COM

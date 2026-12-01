@@ -1,0 +1,38 @@
+from alphalab.build.universe import UniverseRule
+from alphalab.sim.settings import Conventions, SimSettings
+
+BRAIN = {"instrumentType": "EQUITY", "region": "USA", "universe": "TOP3000", "delay": 1, "decay": 0,
+         "neutralization": "MARKET", "truncation": 0.08, "pasteurization": "ON", "unitHandling": "VERIFY",
+         "nanHandling": "OFF", "maxTrade": "OFF", "maxPosition": "OFF", "language": "FASTEXPR",
+         "visualization": False, "startDate": "2019-01-01", "endDate": "2023-12-31", "simulationMode": "FULL"}
+
+
+def test_roundtrip_brain_json():
+    s = SimSettings.from_brain(BRAIN)
+    out = s.to_brain()
+    assert set(out) == {"region", "universe", "delay", "decay", "neutralization", "truncation", "pasteurization",
+                        "nanHandling", "unitHandling", "startDate", "endDate"}
+    assert all(out[k] == BRAIN[k] for k in out)
+    assert SimSettings.from_brain(out) == s
+    assert s.key() == SimSettings.from_brain(out).key()
+    assert s.key() != SimSettings(decay=3).key()
+
+
+def test_ui_block_exact():
+    assert SimSettings().ui_block() == (
+        "Region: USA\nUniverse: TOP3000\nDelay: 1\nDecay: 0\nNeutralization: Market\nTruncation: 0.08\n"
+        "Pasteurization: On\nNaN Handling: Off\nUnit Handling: Verify"
+    )
+    assert "Neutralization: Subindustry" in SimSettings(neutralization="SUBINDUSTRY").ui_block()
+    assert "Neutralization: None" in SimSettings(neutralization="NONE").ui_block()
+
+
+def test_conventions_yaml_roundtrip(tmp_path):
+    c = Conventions(pnl_lag=2, universe_rule=UniverseRule(metric="cap", eligible_subtypes=frozenset({"COM", "ETF"})))
+    p = tmp_path / "c.yaml"
+    c.dump(p)
+    assert Conventions.load(p) == c
+    d = Conventions()
+    d.dump(p)
+    assert Conventions.load(p) == d
+    assert Conventions().excluded_windows == (("2020-03-02", "2020-03-31"),)

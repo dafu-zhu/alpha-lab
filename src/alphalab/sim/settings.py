@@ -1,0 +1,85 @@
+"""BRAIN simulation settings (JSON-key attribute names) and the simulator's calibratable conventions."""
+
+from __future__ import annotations
+
+import hashlib
+import json
+from dataclasses import asdict, dataclass, field, fields
+from pathlib import Path
+
+import yaml
+
+from alphalab.build.universe import UniverseRule
+
+_NEUT_LABELS = {"MARKET": "Market", "SECTOR": "Sector", "INDUSTRY": "Industry",
+                "SUBINDUSTRY": "Subindustry", "NONE": "None"}
+
+
+@dataclass(frozen=True)
+class SimSettings:
+    region: str = "USA"
+    universe: str = "TOP3000"
+    delay: int = 1
+    decay: int = 0
+    neutralization: str = "MARKET"
+    truncation: float = 0.08
+    pasteurization: str = "ON"
+    nanHandling: str = "OFF"
+    unitHandling: str = "VERIFY"
+    startDate: str = "2014-01-01"
+    endDate: str = "2023-12-31"
+
+    @classmethod
+    def from_brain(cls, d: dict) -> SimSettings:
+        names = {f.name for f in fields(cls)}
+        return cls(**{k: v for k, v in d.items() if k in names})
+
+    def to_brain(self) -> dict:
+        return asdict(self)
+
+    def ui_block(self) -> str:
+        return "\n".join([
+            f"Region: {self.region}",
+            f"Universe: {self.universe}",
+            f"Delay: {self.delay}",
+            f"Decay: {self.decay}",
+            f"Neutralization: {_NEUT_LABELS.get(self.neutralization, self.neutralization.title())}",
+            f"Truncation: {self.truncation}",
+            f"Pasteurization: {self.pasteurization.title()}",
+            f"NaN Handling: {self.nanHandling.title()}",
+            f"Unit Handling: {self.unitHandling.title()}",
+        ])
+
+    def key(self) -> str:
+        return hashlib.sha1(json.dumps(self.to_brain(), sort_keys=True).encode()).hexdigest()
+
+
+@dataclass(frozen=True)
+class Conventions:
+    pnl_lag: int = 1
+    decay_stage: str = "before_neutralize"
+    truncation_mode: str = "clip_rescale_iter"
+    price_adjustment: str = "backadjusted"
+    vwap_source: str = "rth"
+    annualization: int = 252
+    booksize: float = 20_000_000.0
+    excluded_windows: tuple[tuple[str, str], ...] = (("2020-03-02", "2020-03-31"),)
+    universe_rule: UniverseRule = field(default_factory=UniverseRule)
+
+    @classmethod
+    def load(cls, path: str | Path = "configs/sim_conventions.yaml") -> Conventions:
+        d = yaml.safe_load(Path(path).read_text(encoding="utf-8")) or {}
+        if "excluded_windows" in d:
+            d["excluded_windows"] = tuple((a, b) for a, b in d["excluded_windows"])
+        if "universe_rule" in d:
+            u = dict(d["universe_rule"])
+            if "eligible_subtypes" in u:
+                u["eligible_subtypes"] = frozenset(u["eligible_subtypes"])
+            d["universe_rule"] = UniverseRule(**u)
+        return cls(**d)
+
+    def dump(self, path: str | Path) -> None:
+        d = asdict(self)
+        d["excluded_windows"] = [list(w) for w in self.excluded_windows]
+        d["universe_rule"]["eligible_subtypes"] = sorted(self.universe_rule.eligible_subtypes)
+        Path(path).write_text(yaml.safe_dump(d, sort_keys=False), encoding="utf-8")
