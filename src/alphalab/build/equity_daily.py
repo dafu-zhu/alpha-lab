@@ -53,42 +53,96 @@ def _permno_sec(rows: pl.DataFrame, id_map: pl.DataFrame) -> pl.DataFrame:
     return rows.join(hit, on="_rid", how="left").drop("_rid")
 
 
-def _taq_vwap(taq: pl.LazyFrame, id_map: pl.DataFrame) -> pl.LazyFrame:
-    """(sec_id, date, vwap_rth, vwap_all); unambiguous TAQ rows only."""
-    ts = id_map.filter(pl.col("id_type") == "taq_symbol").select(
-        pl.col("id_value").alias("symbol"), "sec_id", "valid_from", "valid_to"
+def _symbol_candidates(id_map: pl.DataFrame, listings: pl.DataFrame | None) -> pl.DataFrame:
+    """TAQ symbol -> sec_id ranges: link-table taq_symbol rows (priority 1), listings tickers (priority 2)."""
+    cols = ["symbol", "sec_id", "valid_from", "valid_to", "priority"]
+    link = id_map.filter(pl.col("id_type") == "taq_symbol").select(
+        pl.col("id_value").alias("symbol"), "sec_id", "valid_from", "valid_to", pl.lit(1).alias("priority")
     )
+    if listings is None:
+        return link.select(cols)
+    lst = listings.select(
+        pl.col("ticker").alias("symbol"), "sec_id", "valid_from", "valid_to", pl.lit(2).alias("priority")
+    )
+    return pl.concat([link.select(cols), lst.select(cols)])
+
+
+def _taq_vwap(taq: pl.LazyFrame, id_map: pl.DataFrame, listings: pl.DataFrame | None = None) -> pl.LazyFrame:
+    """(sec_id, date, vwap_rth, vwap_all); unambiguous TAQ rows only.
+
+    Per (symbol, date) only the best priority present is used; if that still maps to several
+    sec_ids the symbol is ambiguous. A (sec_id, date) fed by several TAQ rows is ambiguous too.
+    """
     mapped = (
         taq.select("date", symbol_expr().alias("symbol"), _f("vwap_rth"), _f("vwap_all"))
-        .join(ts.lazy(), on="symbol")
+        .with_row_index("_tid")
+        .join(_symbol_candidates(id_map, listings).lazy(), on="symbol")
         .filter(_in_range())
+        .filter(pl.col("priority") == pl.col("priority").min().over("symbol", "date"))
     )
-    # a (symbol, date) that resolves to several sec_ids is ambiguous, as is a (sec_id, date) with several rows
     ambiguous_symbol = (
         mapped.group_by("symbol", "date").agg(pl.col("sec_id").n_unique().alias("_n")).filter(pl.col("_n") > 1)
     )
     ok = mapped.join(ambiguous_symbol.select("symbol", "date"), on=["symbol", "date"], how="anti")
     return (
         ok.group_by("sec_id", "date")
-        .agg(pl.len().alias("_n"), pl.col("vwap_rth").first(), pl.col("vwap_all").first())
+        .agg(pl.col("_tid").n_unique().alias("_n"), pl.col("vwap_rth").first(), pl.col("vwap_all").first())
         .filter(pl.col("_n") == 1)
         .select("sec_id", "date", "vwap_rth", "vwap_all")
     )
 
 
+def _handoff_returns(unmapped: pl.DataFrame, mapped: pl.DataFrame, id_map: pl.DataFrame) -> pl.DataFrame:
+    """Returns of predecessor rows that sit one session past their permno's id_map range.
+
+    The CIZ delisting row of a predecessor permno falls on the successor's first date, after the
+    predecessor's range ended. Returns (sec_id, date, pred_returns) for those rows when the same
+    sec_id has a row from another permno on that date.
+    """
+    pm = id_map.filter(pl.col("id_type") == "permno").select(
+        pl.col("id_value").cast(pl.Int64).alias("permno"), "sec_id", "valid_to"
+    )
+    dates = mapped.select("date").unique().sort("date").with_columns(_prev=pl.col("date"))
+    cand = (
+        unmapped.select("permno", "date", pl.col("returns").alias("pred_returns"))
+        .with_row_index("_rid")
+        .join(pm.filter(pl.col("valid_to").is_not_null()), on="permno")
+        .filter(pl.col("valid_to") < pl.col("date"))
+        .sort("_rid", "valid_to")
+        .unique("_rid", keep="last")
+        .sort("date")
+        .join_asof(dates, on="date", strategy="backward", allow_exact_matches=False)
+        .filter(pl.col("_prev").is_null() | (pl.col("valid_to") >= pl.col("_prev")))
+    )
+    return (
+        cand.join(mapped.select("sec_id", "date").unique(), on=["sec_id", "date"])
+        .sort("sec_id", "date", "permno")
+        .unique(["sec_id", "date"], keep="first")
+        .select("sec_id", "date", "pred_returns")
+    )
+
+
 def build_year(
-    dsf: pl.LazyFrame, id_map: pl.DataFrame, taq: pl.LazyFrame | None
+    dsf: pl.LazyFrame,
+    id_map: pl.DataFrame,
+    taq: pl.LazyFrame | None,
+    listings: pl.DataFrame | None = None,
 ) -> tuple[pl.DataFrame, dict[str, int]]:
     """Panel rows for the CRSP rows in ``dsf`` (one year). Returns (panel, stats)."""
     # Normalize first: decimals become float64 up front. Polars segfaults (Windows) when sorting,
     # de-duplicating or joining year-sized frames that still carry the Decimal columns.
+    # close: dlyclose; only a positive bid/ask midpoint (dlyprcflg 'BA') stands in when it is null.
+    # Delisting pseudo-rows (DA/DP: dlyprc 0) keep close null; their return stays.
     base = dsf.select(
         pl.col("permno").cast(pl.Int64),
         pl.col("dlycaldt").alias("date"),
         _f("dlyopen").alias("open"),
         _f("dlyhigh").alias("high"),
         _f("dlylow").alias("low"),
-        pl.coalesce(_f("dlyclose"), _f("dlyprc").abs()).alias("close"),
+        pl.coalesce(
+            _f("dlyclose"),
+            pl.when((pl.col("dlyprcflg") == "BA") & (_f("dlyprc") > 0)).then(_f("dlyprc")),
+        ).alias("close"),
         _f("dlyvol").alias("volume"),
         _f("dlyret").alias("returns"),
         (_f("shrout") / 1000).alias("sharesout"),
@@ -100,16 +154,27 @@ def build_year(
         pl.col("primaryexch").alias("exchange"),
         pl.col("securitytype").alias("security_type"),
         pl.col("securitysubtype").alias("security_subtype"),
+        pl.col("dlyprcflg").is_in(["DA", "DP"]).fill_null(False).alias("_pseudo"),
     ).collect()
-    mapped = _permno_sec(base, id_map)
-    n_in = mapped.height
-    mapped = mapped.filter(pl.col("sec_id").is_not_null())
-    dropped_unmapped = n_in - mapped.height
-    deduped = mapped.sort("sec_id", "date", "permno").unique(["sec_id", "date"], keep="first", maintain_order=True)
+    all_rows = _permno_sec(base, id_map)
+    mapped = all_rows.filter(pl.col("sec_id").is_not_null())
+    unmapped = all_rows.filter(pl.col("sec_id").is_null())
+    handoff = _handoff_returns(unmapped, mapped, id_map)
+    merged = handoff.height
+    dropped_unmapped = unmapped.height - merged
+    # a delisting pseudo-row never wins over a real trading row
+    deduped = mapped.sort("sec_id", "date", "_pseudo", "permno").unique(
+        ["sec_id", "date"], keep="first", maintain_order=True
+    )
     dup = mapped.height - deduped.height
-    out = deduped.drop("permno").lazy()
+    out = (
+        deduped.join(handoff, on=["sec_id", "date"], how="left")
+        .with_columns(returns=pl.coalesce("returns", "pred_returns"))
+        .drop("permno", "_pseudo", "pred_returns")
+        .lazy()
+    )
     if taq is not None:
-        out = out.join(_taq_vwap(taq, id_map), on=["sec_id", "date"], how="left")
+        out = out.join(_taq_vwap(taq, id_map, listings), on=["sec_id", "date"], how="left")
     else:
         out = out.with_columns(**{k: pl.lit(None, dtype=v) for k, v in NO_VWAP.items()})
     out = out.with_columns(
@@ -127,7 +192,12 @@ def build_year(
         "security_subtype", "source", "available_at",
     )
     df = out.sort("sec_id", "date").collect()
-    return df, {"dropped_unmapped": dropped_unmapped, "duplicate_keys_dropped": dup, "rows": df.height}
+    return df, {
+        "dropped_unmapped": dropped_unmapped,
+        "handoff_merged": merged,
+        "duplicate_keys_dropped": dup,
+        "rows": df.height,
+    }
 
 
 def build_equity_daily(
@@ -136,7 +206,9 @@ def build_equity_daily(
     """Build the yearly panels locally, then upload all of them (never a half-updated prefix)."""
     out_root = Path(out_root) if out_root is not None else client.local_path(UPLOAD_PREFIX.rstrip("/"))
     out_root.mkdir(parents=True, exist_ok=True)
-    id_map = pl.read_parquet(Path(client.mirror(MASTER_PREFIX)) / "id_map.parquet")
+    master_dir = Path(client.mirror(MASTER_PREFIX))
+    id_map = pl.read_parquet(master_dir / "id_map.parquet")
+    listings = pl.read_parquet(master_dir / "listings.parquet")
     dsf_dir = client.mirror(DSF_KEY)
     taq_dir = Path(client.mirror(TAQ_PREFIX))
     have_taq = taq_dir.is_dir() and any(taq_dir.glob("year=*.parquet"))
@@ -151,13 +223,13 @@ def build_equity_daily(
         taq_file = taq_dir / f"year={year}.parquet"
         taq = pl.scan_parquet(taq_file) if have_taq and taq_file.exists() else None
         year_rows = dsf.filter(pl.col("dlycaldt").is_between(dt.date(year, 1, 1), dt.date(year, 12, 31)))
-        df, stats = build_year(year_rows, id_map, taq)
+        df, stats = build_year(year_rows, id_map, taq, listings)
         if df.is_empty():
             log.info("%d: no rows, skipped", year)
             continue
         log.info(
-            "%d: %s rows, dropped_unmapped=%d, duplicate_keys_dropped=%d, taq=%s",
-            year, f"{df.height:,}", stats["dropped_unmapped"], stats["duplicate_keys_dropped"], taq is not None,
+            "%d: %s rows, dropped_unmapped=%d, handoff_merged=%d, duplicate_keys_dropped=%d, taq=%s",
+            year, f"{df.height:,}", stats["dropped_unmapped"], stats["handoff_merged"], stats["duplicate_keys_dropped"], taq is not None,
         )
         path = out_root / f"year={year}.parquet"
         df.write_parquet(path)
@@ -168,7 +240,7 @@ def build_equity_daily(
                     "year": year,
                     "inputs": {
                         "dsf": DSF_KEY,
-                        "master": MASTER_PREFIX + "id_map.parquet",
+                        "master": [MASTER_PREFIX + "id_map.parquet", MASTER_PREFIX + "listings.parquet"],
                         "taq_daily": taq_file.name if taq is not None else None,
                     },
                     **stats,

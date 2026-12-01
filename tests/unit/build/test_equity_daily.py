@@ -9,7 +9,7 @@ D = dt.date
 
 def dsf(**over):
     base = dict(
-        permno=10, dlycaldt=D(2015, 3, 2), dlyopen=9.0, dlyhigh=11.0, dlylow=8.5, dlyclose=10.0, dlyprc=10.0,
+        permno=10, dlycaldt=D(2015, 3, 2), dlyopen=9.0, dlyhigh=11.0, dlylow=8.5, dlyclose=10.0, dlyprc=10.0, dlyprcflg="TR",
         dlyvol=1000, dlyret=0.01, shrout=5000, dlycap=50000.0, dlycumfacpr=1.0, dlycumfacshr=1.0,
         dlyorddivamt=0.0, dlyfacprc=1.0, primaryexch="Q", securitytype="EQTY", securitysubtype="COM",
     )
@@ -52,8 +52,8 @@ def taq(*rs):
 PERMNO = idm((7, "permno", "10", D(2009, 1, 1), None))
 
 
-def build(d, ids=PERMNO, t=None):
-    out, stats = ed.build_year(d.lazy(), ids, None if t is None else t.lazy())
+def build(d, ids=PERMNO, t=None, listings=None):
+    out, stats = ed.build_year(d.lazy(), ids, None if t is None else t.lazy(), listings)
     return out, stats
 
 
@@ -131,13 +131,99 @@ def test_delisting_return_kept():
     assert out.sort("date")["returns"].to_list() == [0.01, -0.35]
 
 
-def test_negative_price_abs():
-    out, _ = build(dsf(dlyclose=None, dlyprc=-12.5))
+def test_close_fallback_only_for_positive_bid_ask_midpoint():
+    out, _ = build(dsf(dlyclose=None, dlyprc=12.5, dlyprcflg="BA"))
     assert out["close"][0] == 12.5
-    out2, _ = build(dsf(dlyclose=10.0, dlyprc=-12.5))
+    out2, _ = build(dsf(dlyclose=10.0, dlyprc=12.5, dlyprcflg="BA"))
     assert out2["close"][0] == 10.0
-    out3, _ = build(dsf(dlyclose=None, dlyprc=None))
+    out3, _ = build(dsf(dlyclose=None, dlyprc=None, dlyprcflg="BA"))
     assert out3["close"][0] is None
+
+
+def test_delisting_pseudo_row_close_null_returns_kept():
+    out, _ = build(dsf(dlyclose=None, dlyprc=0.0, dlyprcflg="DA", dlyret=-0.4))
+    assert out["close"][0] is None and out["returns"][0] == -0.4
+
+
+def test_pseudo_row_never_beats_real_row_in_dedup():
+    ids = idm((7, "permno", "10", D(2009, 1, 1), None), (7, "permno", "11", D(2009, 1, 1), None))
+    d = rows({"dlyclose": None, "dlyprc": 0.0, "dlyprcflg": "DA", "dlyret": -0.9}, {"permno": 11})
+    out, stats = build(d, ids)
+    assert out.height == 1 and out["close"][0] == 10.0 and out["returns"][0] == 0.01
+    assert stats["duplicate_keys_dropped"] == 1
+
+
+def test_predecessor_handoff_merges_delisting_return():
+    # predecessor permno 10 range ends 03-02; its delisting row lands on 03-03, the successor's
+    # first date, where the successor (permno 11) has no return
+    ids = idm(
+        (7, "permno", "10", D(2009, 1, 1), D(2015, 3, 2)),
+        (7, "permno", "11", D(2015, 3, 3), None),
+    )
+    d = rows(
+        {},
+        {"dlycaldt": D(2015, 3, 3), "dlyclose": None, "dlyprc": 0.0, "dlyprcflg": "DA", "dlyret": -0.35},
+        {"permno": 11, "dlycaldt": D(2015, 3, 3), "dlyret": None, "dlyclose": 8.0},
+    )
+    out, stats = build(d, ids)
+    out = out.sort("date")
+    assert out["returns"].to_list() == [0.01, -0.35]
+    assert out["close"].to_list() == [10.0, 8.0]
+    assert stats["handoff_merged"] == 1 and stats["dropped_unmapped"] == 0
+
+
+def test_successor_return_wins_over_predecessor():
+    ids = idm((7, "permno", "10", D(2009, 1, 1), D(2015, 3, 2)), (7, "permno", "11", D(2015, 3, 3), None))
+    d = rows(
+        {},
+        {"dlycaldt": D(2015, 3, 3), "dlyprcflg": "DA", "dlyret": -0.35},
+        {"permno": 11, "dlycaldt": D(2015, 3, 3), "dlyret": 0.02},
+    )
+    out, _ = build(d, ids)
+    assert out.sort("date")["returns"].to_list() == [0.01, 0.02]
+
+
+def test_unmapped_not_adjacent_to_range_end_is_dropped():
+    # range ended 03-02 but a session (03-03) lies between it and the unmapped row on 03-04
+    ids = idm((7, "permno", "10", D(2009, 1, 1), D(2015, 3, 2)), (7, "permno", "11", D(2015, 3, 3), None))
+    d = rows({}, {"permno": 11, "dlycaldt": D(2015, 3, 3)}, {"dlycaldt": D(2015, 3, 4), "dlyret": -0.5},
+             {"permno": 11, "dlycaldt": D(2015, 3, 4), "dlyret": 0.02})
+    out, stats = build(d, ids)
+    assert stats["handoff_merged"] == 0 and stats["dropped_unmapped"] == 1
+    assert out.sort("date")["returns"].to_list() == [0.01, 0.01, 0.02]
+
+
+def _vwap_setup():
+    d = dsf()
+    t = taq((D(2015, 3, 2), "AB", None, 5.0, 6.0))
+    return d, t
+
+
+def test_listings_fallback_fills_symbol_without_link_row():
+    d, t = _vwap_setup()
+    lst = pl.DataFrame({"sec_id": [7], "ticker": ["AB"], "valid_from": [D(2009, 1, 1)], "valid_to": [None]},
+                       schema={"sec_id": pl.Int64, "ticker": pl.String, "valid_from": pl.Date, "valid_to": pl.Date})
+    out, _ = build(d, PERMNO, t, lst)
+    assert out["vwap_rth"][0] == 5.0 and out["source"][0] == "crsp_ciz+taq"
+    out2, _ = build(d, PERMNO, t, None)
+    assert out2["vwap_rth"][0] is None
+
+
+def test_link_row_beats_conflicting_listings_row():
+    d, t = _vwap_setup()
+    ids = idm((7, "permno", "10", D(2009, 1, 1), None), (7, "taq_symbol", "AB", D(2009, 1, 1), None))
+    lst = pl.DataFrame({"sec_id": [9], "ticker": ["AB"], "valid_from": [D(2009, 1, 1)], "valid_to": [None]},
+                       schema={"sec_id": pl.Int64, "ticker": pl.String, "valid_from": pl.Date, "valid_to": pl.Date})
+    out, _ = build(d, ids, t, lst)
+    assert out["vwap_all"][0] == 6.0
+
+
+def test_ambiguity_within_chosen_priority_gives_null():
+    d, t = _vwap_setup()
+    lst = pl.DataFrame({"sec_id": [7, 9], "ticker": ["AB", "AB"], "valid_from": [D(2009, 1, 1)] * 2, "valid_to": [None, None]},
+                       schema={"sec_id": pl.Int64, "ticker": pl.String, "valid_from": pl.Date, "valid_to": pl.Date})
+    out, _ = build(d, PERMNO, t, lst)
+    assert out["vwap_rth"][0] is None
 
 
 def test_unmapped_permno_dropped_and_counted():
