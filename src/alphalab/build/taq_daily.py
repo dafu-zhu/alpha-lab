@@ -11,6 +11,12 @@ RTH_OPEN, RTH_CLOSE = 570, 959  # mod = minute of day ET: 09:30 .. 15:59 inclusi
 KEYS = ["sym_root", "sym_suffix"]
 
 
+def _vwap(dv: pa.ChunkedArray, vol: pa.ChunkedArray) -> pa.ChunkedArray:
+    """dv/vol, null (not NaN/inf) when volume is 0 or null."""
+    ratio = pc.divide(dv, pc.cast(vol, pa.float64()))
+    return pc.if_else(pc.fill_null(pc.equal(vol, 0), True), pa.scalar(None, pa.float64()), ratio)
+
+
 def aggregate_day(bars: pa.Table) -> pa.Table:
     """Aggregate one session's 1-minute bars (columns as in taq_bars_server.py) to per-symbol daily stats.
 
@@ -38,8 +44,8 @@ def aggregate_day(bars: pa.Table) -> pa.Table:
     suffix = pc.if_else(pc.equal(out["sym_suffix"], ""), pa.scalar(None, pa.string()), out["sym_suffix"])
     out = out.set_column(out.schema.get_field_index("sym_suffix"), "sym_suffix", suffix)
     out = out.append_column("date", pa.array([dates[0].as_py()] * n, pa.date32()))
-    out = out.append_column("vwap_rth", pc.divide(out["dv_rth"], pc.cast(out["vol_rth"], pa.float64())))
-    out = out.append_column("vwap_all", pc.divide(out["dv_all"], pc.cast(out["vol_all"], pa.float64())))
+    out = out.append_column("vwap_rth", _vwap(out["dv_rth"], out["vol_rth"]))
+    out = out.append_column("vwap_all", _vwap(out["dv_all"], out["vol_all"]))
     return out.select(["date", "sym_root", "sym_suffix", "vol_all", "dv_all", "n_all", "vol_rth", "dv_rth", "n_rth",
                        "open_rth", "close_rth", "vwap_rth", "vwap_all"])
 

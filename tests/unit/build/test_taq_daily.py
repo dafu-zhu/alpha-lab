@@ -74,3 +74,9 @@ def test_years_to_build():
     # 2015 identical -> skip; 2016 differs; 2017 missing manifest -> build; 2018 no TAQ dates -> skip
     assert years_to_build(taq, recorded) == [2016, 2017]
     assert years_to_build({2015: {d(2015, 1), d(2015, 2), d(2015, 3)}}, {2015: {d(2015, 1), d(2015, 2)}}) == [2015]
+
+
+def test_zero_volume_gives_null_vwap_not_nan():
+    r = one(aggregate_day(bars([("AAA", None, 600, 1, 0, 0.0, 1.0, 1.0), ("AAA", None, 500, 1, 0, 5.0, 1.0, 1.0)])))
+    assert r["vol_rth"] == 0 and r["vol_all"] == 0
+    assert r["vwap_rth"] is None and r["vwap_all"] is None
