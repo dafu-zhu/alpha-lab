@@ -19,6 +19,7 @@ dependencies = [
     "scipy>=1.12.0",
     "rich>=14.3.2",
     "numba>=0.64.0",
+    "boto3>=1.44.17",
 ]
 
 [project.scripts]

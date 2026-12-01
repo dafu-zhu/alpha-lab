@@ -1,0 +1,76 @@
+"""Unit tests for the S3 lake client (boto3 stubbed)."""
+
+from unittest.mock import MagicMock
+
+import pytest
+from botocore.exceptions import ClientError
+
+from alphalab.lake.client import KeyInfo, LakeClient, LakeWriteError
+
+
+@pytest.fixture
+def s3(mocker):
+    stub = MagicMock()
+    mocker.patch("alphalab.lake.client.boto3.Session").return_value.client.return_value = stub
+    return stub
+
+
+@pytest.fixture
+def lake(s3, tmp_path):
+    return LakeClient(bucket="b", profile="p", endpoint="http://e", mirror_root=tmp_path)
+
+
+def test_put_outside_alphalab_raises(lake, s3, tmp_path):
+    p = tmp_path / "x.parquet"
+    p.write_bytes(b"x")
+    with pytest.raises(LakeWriteError):
+        lake.put_file(p, "data/x.parquet")
+    with pytest.raises(LakeWriteError):
+        lake.put_bytes(b"x", "data/x.parquet")
+    s3.upload_file.assert_not_called()
+    s3.put_object.assert_not_called()
+    lake.put_file(p, "alphalab/x.parquet")
+    s3.upload_file.assert_called_once()
+    lake.put_bytes(b"x", "alphalab/y.json")
+    s3.put_object.assert_called_once()
+
+
+def test_list_keys_paginates(lake, s3):
+    s3.get_paginator.return_value.paginate.return_value = [
+        {"Contents": [{"Key": "a/1", "Size": 1, "ETag": '"e1"'}, {"Key": "a/2", "Size": 2, "ETag": '"e2"'}]},
+        {"Contents": [{"Key": "a/3", "Size": 3, "ETag": '"e3"'}]},
+    ]
+    keys = lake.list_keys("a/")
+    assert keys == [KeyInfo("a/1", 1, "e1"), KeyInfo("a/2", 2, "e2"), KeyInfo("a/3", 3, "e3")]
+
+
+def test_mirror_skips_unchanged(lake, s3, tmp_path):
+    s3.get_paginator.return_value.paginate.return_value = [
+        {"Contents": [
+            {"Key": "a/1.parquet", "Size": 1, "ETag": '"e1"'},
+            {"Key": "a/skip.txt", "Size": 1, "ETag": '"e2"'},
+        ]},
+    ]
+
+    def fake_download(bucket, key, filename):
+        open(filename, "wb").write(b"d")
+
+    s3.download_file.side_effect = fake_download
+    out = lake.mirror("a/")
+    assert out == tmp_path / "a"
+    assert (tmp_path / "a" / "1.parquet").exists()
+    assert not (tmp_path / "a" / "skip.txt").exists()
+    assert s3.download_file.call_count == 1
+    lake.mirror("a/")
+    assert s3.download_file.call_count == 1
+
+
+def test_get_bytes_missing_returns_none(lake, s3):
+    s3.get_object.side_effect = ClientError({"Error": {"Code": "NoSuchKey"}}, "GetObject")
+    assert lake.get_bytes("nope") is None
+    assert lake.read_json("nope") is None
+
+
+def test_read_json(lake, s3):
+    s3.get_object.return_value = {"Body": MagicMock(read=lambda: b'{"a": 1}')}
+    assert lake.read_json("k.json") == {"a": 1}

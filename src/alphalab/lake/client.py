@@ -1,0 +1,118 @@
+"""Thin boto3 client for the Hetzner S3 data lake.
+
+Reads are allowed everywhere; writes are restricted to the ``alphalab/`` prefix.
+Raw lake files are mirrored byte-for-byte to ``$LOCAL_STORAGE_PATH/lake/<key>``.
+"""
+
+from __future__ import annotations
+
+import json
+import os
+from dataclasses import dataclass
+from pathlib import Path
+
+import boto3
+from botocore.exceptions import ClientError
+
+DEFAULT_BUCKET = "qr-data-2026"
+DEFAULT_PROFILE = "hetzner-fsn1"
+DEFAULT_ENDPOINT = "https://fsn1.your-objectstorage.com"
+WRITE_PREFIX = "alphalab/"
+
+
+class LakeWriteError(Exception):
+    """Raised on a write outside the ``alphalab/`` prefix."""
+
+
+@dataclass(frozen=True)
+class KeyInfo:
+    key: str
+    size: int
+    etag: str
+
+
+class LakeClient:
+    def __init__(
+        self,
+        bucket: str | None = None,
+        profile: str | None = None,
+        endpoint: str | None = None,
+        mirror_root: Path | None = None,
+    ) -> None:
+        self.bucket = bucket or os.getenv("ALPHALAB_S3_BUCKET") or DEFAULT_BUCKET
+        self.profile = profile or os.getenv("ALPHALAB_S3_PROFILE") or DEFAULT_PROFILE
+        self.endpoint = endpoint or os.getenv("ALPHALAB_S3_ENDPOINT") or DEFAULT_ENDPOINT
+        if mirror_root is None:
+            base = os.getenv("LOCAL_STORAGE_PATH", "")
+            if not base:
+                raise ValueError("LOCAL_STORAGE_PATH environment variable required")
+            mirror_root = Path(os.path.expanduser(base)) / "lake"
+        self.mirror_root = Path(mirror_root)
+        self._s3 = boto3.Session(profile_name=self.profile).client(
+            "s3", endpoint_url=self.endpoint
+        )
+
+    @classmethod
+    def from_env(cls) -> LakeClient:
+        try:
+            from dotenv import load_dotenv
+
+            load_dotenv()
+        except ImportError:
+            pass
+        return cls()
+
+    def list_keys(self, prefix: str) -> list[KeyInfo]:
+        out: list[KeyInfo] = []
+        pages = self._s3.get_paginator("list_objects_v2").paginate(
+            Bucket=self.bucket, Prefix=prefix
+        )
+        for page in pages:
+            for obj in page.get("Contents", []):
+                out.append(KeyInfo(obj["Key"], obj["Size"], obj["ETag"].strip('"')))
+        return out
+
+    def get_bytes(self, key: str) -> bytes | None:
+        try:
+            return self._s3.get_object(Bucket=self.bucket, Key=key)["Body"].read()
+        except ClientError as e:
+            if e.response.get("Error", {}).get("Code") in ("NoSuchKey", "404"):
+                return None
+            raise
+
+    def read_json(self, key: str) -> dict | None:
+        data = self.get_bytes(key)
+        return None if data is None else json.loads(data)
+
+    def local_path(self, key: str) -> Path:
+        return self.mirror_root / key
+
+    def mirror(self, prefix: str, suffixes: tuple[str, ...] = (".parquet", ".json")) -> Path:
+        for info in self.list_keys(prefix):
+            if not info.key.endswith(suffixes):
+                continue
+            dest = self.local_path(info.key)
+            sidecar = dest.with_name(dest.name + ".etag")
+            if (
+                dest.exists()
+                and sidecar.exists()
+                and sidecar.read_text().strip() == info.etag
+            ):
+                continue
+            dest.parent.mkdir(parents=True, exist_ok=True)
+            self._s3.download_file(self.bucket, info.key, str(dest))
+            sidecar.write_text(info.etag)
+        return self.local_path(prefix)
+
+    @staticmethod
+    def _check_writable(key: str) -> None:
+        if not key.startswith(WRITE_PREFIX):
+            raise LakeWriteError(f"writes allowed only under {WRITE_PREFIX!r}, got {key!r}")
+
+    def put_file(self, local: Path, key: str) -> None:
+        self._check_writable(key)
+        self._s3.upload_file(str(local), self.bucket, key)
+
+    def put_bytes(self, data: bytes, key: str) -> None:
+        self._check_writable(key)
+        self._s3.put_object(Bucket=self.bucket, Key=key, Body=data)
