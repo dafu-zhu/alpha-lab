@@ -7,12 +7,14 @@ Commands:
     alab --fundamental          Download fundamentals only
     alab --top-3000             Download top 3000 universe only
     alab --features             Build feature wide tables only
+    alab lake verify            Check raw data pulls in the lake (exit 1 on FAIL)
 """
 
 import argparse
 import datetime as dt
 import os
 import shutil
+import sys
 import time
 from pathlib import Path
 
@@ -130,7 +132,41 @@ def _download(args, logger) -> None:
         app.close()
 
 
+def _cmd_lake_verify(args) -> int:
+    from alphalab.lake import verify
+
+    return verify.cli_verify()
+
+
+# Subcommand groups. To add `alab <group> <name>`: add a handler above and one
+# entry here: {group: {name: (help, handler(args) -> int | None)}}.
+SUBCOMMANDS = {
+    "lake": {"verify": ("Check raw data pulls in the lake", _cmd_lake_verify)},
+    "build": {},
+    "sim": {},
+    "pool": {},
+}
+
+
+def _run_subcommand(argv: list[str]) -> int:
+    parser = argparse.ArgumentParser(prog="alab", description="AlphaLab CLI")
+    groups = parser.add_subparsers(dest="group", required=True)
+    for group, commands in SUBCOMMANDS.items():
+        if not commands:
+            continue
+        gp = groups.add_parser(group)
+        cmds = gp.add_subparsers(dest="command", required=True)
+        for name, (help_text, handler) in commands.items():
+            cp = cmds.add_parser(name, help=help_text)
+            cp.set_defaults(handler=handler)
+    args = parser.parse_args(argv)
+    return args.handler(args) or 0
+
+
 def main():
+    if len(sys.argv) > 1 and sys.argv[1] in SUBCOMMANDS:
+        return _run_subcommand(sys.argv[1:])
+
     parser = argparse.ArgumentParser(
         description="AlphaLab CLI",
         formatter_class=argparse.RawDescriptionHelpFormatter,
@@ -193,4 +229,4 @@ def main():
 
 
 if __name__ == "__main__":
-    main()
+    sys.exit(main())
