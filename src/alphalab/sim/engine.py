@@ -8,9 +8,11 @@ Steps 4-12 run as numpy operations on the aligned sessions × sec_id matrix (the
     shifted; the universe mask is not (membership on a session is already point-in-time for that session).
  3. Evaluate ``prepare(expr)`` with the DSL. With pasteurization ON and ``conv.pasteurize_inputs``, every
     non-group input (not in ``GROUP_INPUTS``) is first nulled outside the universe mask of its (shifted) row, so
-    cross-sectional operators see only members; group fields are never masked.
+    cross-sectional operators see only members; group fields are never masked. This input mask is the only thing
+    ``settings.pasteurization`` controls.
  4. +-inf -> null.
- 5. Pasteurization ON: null outside the universe mask (``universe_override`` or ``settings.universe``).
+ 5. Universe mask, always applied: null outside ``universe_override`` or else ``settings.universe``, so positions
+    exist only in universe members (also with pasteurization OFF and in sub-universe runs).
  6. Linear decay ``n = settings.decay > 0`` at ``conv.decay_stage``: weights n, n-1, ..., 1 over today and the
     previous n-1 values, renormalised over the non-null ones; a null today stays null (no carried position).
     Stages: "before_neutralize" (on the alpha), "after_neutralize", "after_scale" (on the booksize-scaled
@@ -162,7 +164,7 @@ def simulate(
     """Simulate ``expr`` (BRAIN FASTEXPR) under ``settings``; the steps are in the module docstring.
 
     ``conv`` defaults to ``Conventions.load()`` (configs/sim_conventions.yaml). ``universe_override`` replaces
-    ``settings.universe`` for the pasteurization mask (sub-universe runs).
+    ``settings.universe`` for both universe masks (sub-universe runs).
     """
     conv = Conventions.load() if conv is None else conv
     _validate(settings, conv)
@@ -175,20 +177,19 @@ def simulate(
     lo, delay, book = sess[0].item(), settings.delay, conv.booksize
     cols = store.columns(lo, end)
     member = store.universe(universe_override or settings.universe, lo, end)
-    pasteurize = settings.pasteurization == "ON"
+    mask_inputs = settings.pasteurization == "ON" and conv.pasteurize_inputs
 
     def field(name: str) -> pl.DataFrame:
         src = "_vwap_all" if name == "vwap" and conv.vwap_source == "all" else name
         df = _shift(store.load(src, lo, end, adjust=conv.price_adjustment), delay)
-        return _mask(df, member) if pasteurize and conv.pasteurize_inputs and name not in GROUP_INPUTS else df
+        return _mask(df, member) if mask_inputs and name not in GROUP_INPUTS else df
 
     out = compute(prepare(expr), **{f: field(f) for f in sorted(referenced_fields(expr, store.fields()))})
     if out.height != len(sess) or out.columns[1:] != cols:
         raise ValueError(f"expression output {out.shape} is not aligned with the store window ({len(sess)} rows)")
     a = _matrix(out, cols)
     a[~np.isfinite(a)] = np.nan
-    if pasteurize:
-        a[~member.select(cols).to_numpy()] = np.nan
+    a[~member.select(cols).to_numpy()] = np.nan  # positions only in universe members, whatever pasteurization
 
     n, stage, neut = settings.decay, conv.decay_stage, settings.neutralization
     if stage == "before_neutralize":

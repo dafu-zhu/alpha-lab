@@ -21,14 +21,23 @@ _RANK_MAX_WORKERS = 8
 
 
 def _rank_rows(values: np.ndarray) -> np.ndarray:
-    """Exact ordinal rank of each row scaled to [0, 1]: rank / (n_valid - 1).
+    """Exact rank of each row scaled to [0, 1]: rank / (n_valid - 1), tied values sharing their average rank.
 
-    NaN stays NaN; a row with one valid value gets 0. Ties are ordered by column position (stable sort), so the
-    output is a pure function of the input.
+    NaN stays NaN; a row with one valid value gets 0; a constant row gets 0.5. The result depends on the values
+    only, not on column order.
     """
+    n = values.shape[1]
     order = np.argsort(values, axis=1, kind="stable")  # NaN sorts last, after every valid value
+    srt = np.take_along_axis(values, order, axis=1)
+    pos = np.arange(n)
+    starts = np.ones(srt.shape, dtype=bool)  # first sorted position of each run of equal values
+    starts[:, 1:] = srt[:, 1:] != srt[:, :-1]
+    ends = np.ones(srt.shape, dtype=bool)  # last sorted position of each run
+    ends[:, :-1] = starts[:, 1:]
+    first = np.maximum.accumulate(np.where(starts, pos, 0), axis=1)
+    last = np.minimum.accumulate(np.where(ends, pos, n - 1)[:, ::-1], axis=1)[:, ::-1]
     ranks = np.empty(values.shape, dtype=np.float64)
-    np.put_along_axis(ranks, order, np.arange(values.shape[1], dtype=np.float64)[None, :], axis=1)
+    np.put_along_axis(ranks, order, (first + last) / 2.0, axis=1)
     valid = ~np.isnan(values)
     n_valid = valid.sum(axis=1)
     ranks /= np.maximum(n_valid - 1, 1)[:, None]
@@ -88,8 +97,9 @@ def _quantile_transform(values: np.ndarray, driver: str, sigma: float) -> np.nda
 def rank(x: pl.DataFrame, rate: int = 2) -> pl.DataFrame:
     """Cross-sectional rank within each row (date).
 
-    Ranks values across symbols and returns floats in [0.0, 1.0]: exact ordinal rank / (n_valid - 1), NaN for
-    null inputs, 0.0 for a lone valid value. Deterministic (no sampling).
+    Ranks values across symbols and returns floats in [0.0, 1.0]: exact rank / (n_valid - 1) with ties sharing
+    their average rank, NaN for null inputs, 0.0 for a lone valid value. Deterministic (no sampling) and
+    independent of column order.
 
     This operator may help reduce outliers and drawdown while improving Sharpe.
 

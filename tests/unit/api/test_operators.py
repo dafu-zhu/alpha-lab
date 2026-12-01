@@ -2059,6 +2059,25 @@ class TestRankLargeUniverse:
                     assert 0.0 <= val <= 1.0
 
 
+    def test_rank_ties_get_average_rank(self) -> None:
+        """Tied values share their average rank, independent of column order; NaN stays NaN; scale unchanged."""
+        import numpy as np
+
+        dates = pl.date_range(date(2024, 1, 1), date(2024, 1, 3), eager=True)
+        df = pl.DataFrame({
+            "Date": dates,
+            "A": [1.0, 5.0, 0.0], "B": [2.0, 5.0, -0.0], "C": [2.0, 5.0, 1.0], "D": [3.0, 5.0, None],
+            "E": [None, 5.0, 1.0],
+        })
+        out = rank(df)
+        assert out.row(0)[1:4] == (0.0, 0.5, 0.5) and out.row(0)[4] == 1.0 and np.isnan(out["E"][0])
+        assert out.row(1)[1:] == (0.5,) * 5  # constant row: one tie block
+        # row 2 valid (0, -0, 1, 1): 0.0 == -0.0 tie -> (0+1)/2, 1.0 tie -> (2+3)/2, over n-1 = 3
+        assert out.row(2)[1:4] == pytest.approx((1 / 6, 1 / 6, 5 / 6)) and out["E"][2] == pytest.approx(5 / 6)
+        assert np.isnan(out["D"][2])
+        reordered = rank(df.select("Date", "E", "D", "C", "B", "A"))
+        assert reordered.select(df.columns).equals(out)  # column order does not matter
+
     def test_rank_exact_and_deterministic_for_any_rate(self) -> None:
         """rank ignores rate for precision: exact ordinal rank / (n_valid - 1), identical across calls."""
         import numpy as np

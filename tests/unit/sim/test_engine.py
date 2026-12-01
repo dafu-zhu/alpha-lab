@@ -178,7 +178,7 @@ def test_pasteurize_masks_non_members(make):
     assert W(on, 0) == approx([-50, 0, 50, 0])  # sec4 not a member -> null -> mean of (1,2,3)
     assert W(on, 3) == approx([-37.5, -12.5, 12.5, 37.5])
     off = simulate("sig", S(neutralization="MARKET", pasteurization="OFF"), store, CONV)
-    assert W(off, 0) == approx([-37.5, -12.5, 12.5, 37.5])
+    assert W(off, 0) == approx([-50, 0, 50, 0])  # the universe mask on positions applies whatever pasteurization says
 
 
 def test_pasteurize_inputs_rank_sees_members_only(make):
@@ -190,7 +190,7 @@ def test_pasteurize_inputs_rank_sees_members_only(make):
     off = simulate("rank(sig)", S(), store, replace(CONV, pasteurize_inputs=False))
     assert W(off, 0) == approx([0, 0, 40, 60])  # rank over all four = [0, 1/3, 2/3, 1], sec2 masked after
     unpasteurized = simulate("rank(sig)", S(pasteurization="OFF"), store, CONV)
-    assert W(unpasteurized, 0) == approx([0, 50 / 3, 100 / 3, 50])  # knob needs pasteurization ON
+    assert W(unpasteurized, 0) == approx([0, 0, 40, 60])  # OFF: inputs unmasked, positions still members only
 
 
 def test_pasteurize_inputs_never_masks_group_fields(make):
@@ -202,6 +202,31 @@ def test_pasteurize_inputs_never_masks_group_fields(make):
     off = replace(CONV, pasteurize_inputs=False)
     assert W(simulate("ts_delay(sig, 1)", S(), store, off), 1) == approx([25] * 4)
     assert W(simulate("ts_delay(sector, 1)", S(), store, CONV), 1) == approx([50 / 3, 50 / 3, 100 / 3, 100 / 3])
+
+
+def test_universe_override_applies_without_pasteurization(make):
+    store = make({"sig": [[1, 2, 3, 4]] * 6}, universe={"top1000": [(d, s) for d in D for s in (1, 2)]})
+    s_off = S(neutralization="MARKET", pasteurization="OFF")
+    sub = simulate("sig", s_off, store, CONV, universe_override="TOP1000")
+    assert all(W(sub, i) == approx([-50, 50, 0, 0]) for i in range(6))  # positions only in TOP1000 members
+    full = simulate("sig", s_off, store, CONV)
+    assert W(full, 0) == approx([-37.5, -12.5, 12.5, 37.5])
+
+
+def test_non_member_never_weighted_without_pasteurization(make):
+    uni = {"top3000": [(d, s) for d in D for s in (1, 2, 3)] + [(d, 4) for d in D[3:]]}  # sec4 joins on day 3
+    store = make({"sig": [[1, 2, 3, 4]] * 6}, universe=uni)
+    for expr in ("sig", "rank(sig)", "ts_mean(sig, 3)"):
+        res = simulate(expr, S(pasteurization="OFF"), store, CONV)
+        assert res.weights["4"].to_list()[:3] == [0.0] * 3, expr
+        assert all(x > 0 for x in res.weights["4"].to_list()[3:]), expr
+
+
+def test_rank_ties_flat_book_under_market(make):
+    store = make({"sig": [[7, 7, 7, 7]] * 3 + [[1, 2, 2, 3]] * 3})
+    res = simulate("rank(sig)", S(neutralization="MARKET"), store, CONV)
+    assert all(W(res, i) == [0.0] * 4 for i in range(3))  # rank(constant) = 0.5 everywhere -> no book
+    assert W(res, 3) == approx([-50, 0, 0, 50])  # ranks [0, .5, .5, 1]: the tied pair sits at the mean
 
 
 def test_universe_override(make):
