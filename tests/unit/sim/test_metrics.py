@@ -18,16 +18,21 @@ YEARLY_COLS = ["year", "sharpe", "turnover_pct", "fitness", "returns_pct", "draw
 AFTER_END = date(2024, 1, 2)  # first session after the calibration endDate (2023-12-31)
 
 
-def M(pnl, traded=None, longs=None, shorts=None, booksize=100.0, annualization=4) -> Metrics:
+def _frame(pnl) -> pl.DataFrame:
+    days = pl.Series([date(2021, 1, 1) + timedelta(days=i) for i in range(len(pnl))], dtype=pl.Date)
+    return pl.DataFrame({"date": days, "pnl": [float(v) for v in pnl]})
+
+
+def M(pnl, traded=None, longs=None, shorts=None, booksize=100.0, annualization=4, ext=None) -> Metrics:
     n = len(pnl)
-    days = pl.Series([date(2021, 1, 1) + timedelta(days=i) for i in range(n)], dtype=pl.Date)
     return compute_metrics(
-        pl.DataFrame({"date": days, "pnl": [float(v) for v in pnl]}),
+        _frame(pnl),
         pl.Series("traded", [float(v) for v in (traded or [0.0] * n)]),
         pl.Series("long_count", longs or [0] * n),
         pl.Series("short_count", shorts or [0] * n),
         booksize,
         annualization,
+        pnl_extended=None if ext is None else _frame(ext),
     )
 
 
@@ -67,6 +72,19 @@ def test_counts_days_flat_and_pct():
         M([])
     with pytest.raises(ValueError, match="lengths differ"):
         M([1, 2], traded=[1])
+    with pytest.raises(ValueError, match="shorter"):
+        M([1, 2], ext=[1])
+
+
+def test_overall_on_extended_series():
+    # in-window [1, 3]; extended [1, 3, -1]: mean 1, std 2 -> sharpe √4·1/2 = 1, returns 1·4/50 = 0.08
+    m = M([1, 3], traded=[5, 5], longs=[1, 3], shorts=[2, 2], ext=[1, 3, -1])
+    assert m.sharpe == pytest.approx(1.0) and m.returns == pytest.approx(0.08)
+    assert m.fitness == pytest.approx(0.8)  # turnover 0.05 floored: 1·√(0.08/0.125)
+    assert m.drawdown == pytest.approx(0.02)  # cum 1, 4, 3 -> 1/50 (in-window alone: 0)
+    assert m.turnover == pytest.approx(0.05) and m.margin_bps == pytest.approx(4000.0)  # in-window: 4/10·1e4
+    assert (m.long_count, m.short_count, m.days) == (2.0, 2.0, 2)
+    assert M([1, 3], traded=[5, 5], ext=[1, 3]) == M([1, 3], traded=[5, 5])
 
 
 def test_brain_annualization_is_250():
@@ -78,6 +96,7 @@ def _result(days: list[date], pnl: list[float], traded: list[float], longs, shor
     d = pl.Series("date", days, dtype=pl.Date)
     return SimResult(
         dates=days, weights=pl.DataFrame({"date": d}), pnl=pl.DataFrame({"date": d, "pnl": pnl}),
+        pnl_extended=pl.DataFrame({"date": d, "pnl": pnl}),
         traded=pl.Series("traded", traded), long_count=pl.Series("long_count", longs),
         short_count=pl.Series("short_count", shorts), settings=SimSettings(), conventions=conv,
     )
@@ -125,10 +144,14 @@ def _brain():
     return out
 
 
-def _overall(daily: pl.DataFrame, turnover_pct: float, conv: Conventions) -> Metrics:
+def _overall(daily: pl.DataFrame, last_cum: float, is_pnl: float, turnover_pct: float, conv: Conventions) -> Metrics:
+    """In-window = the recordset; extended = the recordset plus the session after endDate, whose PnL is BRAIN's IS
+    total (raw alpha JSON ``is.pnl``) minus the recordset's last cumulative value."""
     n = daily.height
+    ext = pl.concat([daily, pl.DataFrame({"date": [AFTER_END], "pnl": [float(is_pnl - last_cum)]})])
     traded = pl.Series("traded", [turnover_pct / 100 * conv.booksize] * n)
-    return compute_metrics(daily, traded, pl.Series([0] * n), pl.Series([0] * n), conv.booksize, conv.annualization)
+    return compute_metrics(daily, traded, pl.Series([0] * n), pl.Series([0] * n), conv.booksize, conv.annualization,
+                           pnl_extended=ext)
 
 
 def _assert_close(m: Metrics, s: dict):
@@ -138,15 +161,12 @@ def _assert_close(m: Metrics, s: dict):
 
 
 def test_brain_series_reproduced():
-    """BRAIN's IS aggregate covers the recordset's sessions plus the session after endDate, whose PnL is BRAIN's IS
-    total (raw alpha JSON ``is.pnl``) minus the recordset's last cumulative value; the yearly table excludes it."""
+    """Overall: BRAIN's IS stats cover the recordset plus the session after endDate. Yearly: the recordset only."""
     conv = Conventions.load()
     for aid, daily, last_cum, is_pnl, s, by_year in _brain():
-        full = pl.concat([daily, pl.DataFrame({"date": [AFTER_END], "pnl": [float(is_pnl - last_cum)]})])
-        m = _overall(full, s["turnover_pct"], conv)
+        m = _overall(daily, last_cum, is_pnl, s["turnover_pct"], conv)
         _assert_close(m, s)
         assert abs(m.fitness - s["fitness"]) <= 0.02, aid
-        assert abs(m.margin_bps - s["margin_bps"]) <= 0.01, aid
 
         turnover = dict(zip(by_year["year"], by_year["turnover_pct"], strict=True))
         traded = [turnover[d.year] / 100 * conv.booksize for d in daily["date"]]
@@ -161,9 +181,9 @@ def test_brain_series_reproduced():
             assert abs(g["margin_bps"] - b["margin_bps"]) <= 0.01, (aid, b["year"])
 
 
-@pytest.mark.xfail(strict=True, reason="the recordset lacks the session after endDate that BRAIN's IS aggregate "
-                                       "includes; without it overall returns miss the 0.10pp tolerance")
-def test_brain_recordset_alone_reproduces_overall():
+@pytest.mark.xfail(strict=True, reason="ruling keeps margin in-window; BRAIN's margin numerator includes the "
+                                       "next-session PnL, so in-window margin misses the 0.01 bps check")
+def test_brain_margin_in_window():
     conv = Conventions.load()
-    for _aid, daily, _last_cum, _is_pnl, s, _by_year in _brain():
-        _assert_close(_overall(daily, s["turnover_pct"], conv), s)
+    for aid, daily, last_cum, is_pnl, s, _by_year in _brain():
+        assert abs(_overall(daily, last_cum, is_pnl, s["turnover_pct"], conv).margin_bps - s["margin_bps"]) <= 0.01, aid

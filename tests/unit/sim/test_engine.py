@@ -161,6 +161,47 @@ def test_excluded_window_dropped(make):
     assert res.long_count.to_list() == [1, 2, 1, 2] and res.short_count.to_list() == [1, 0, 1, 0]
 
 
+def test_pnl_extended_adds_next_session(make):
+    store = make({"sig": ALT, "returns": ALT_RET})
+    full = simulate("sig", S(), store, CONV)  # endDate 01-11 is the calendar's last session: nothing to add
+    assert full.pnl_extended.equals(full.pnl)
+    res = simulate("sig", S(endDate="2021-01-08"), store, CONV)
+    assert res.dates == D[:5] and res.pnl["date"].to_list() == D[:5]
+    assert res.pnl_extended["date"].to_list() == D and res.pnl_extended.head(5).equals(res.pnl)
+    assert res.pnl_extended["pnl"][5] == approx(-0.5)  # w(01-08) = [50, -50] earns r(01-11) = [.01, .02]
+    assert res.weights.equals(full.weights.head(5)) and res.traded.equals(full.traded.head(5))
+    assert res.long_count.equals(full.long_count.head(5)) and res.short_count.equals(full.short_count.head(5))
+    no_next = replace(CONV, excluded_windows=(("2021-01-11", "2021-01-11"),))
+    skip = simulate("sig", S(endDate="2021-01-08"), store, no_next)
+    assert skip.pnl_extended.equals(skip.pnl)  # the next session is excluded: nothing to add
+
+
+def test_pnl_extended_lag0_uses_next_session_weights(make):
+    store = make({"sig": ALT, "returns": ALT_RET})
+    lag0 = replace(CONV, pnl_lag=0)
+    res = simulate("sig", S(endDate="2021-01-08"), store, lag0)
+    assert res.pnl_extended["pnl"][5] == approx(1.5)  # w(01-11) = [50, 50] earns r(01-11) = [.01, .02]
+    assert res.pnl_extended["pnl"][5] == approx(simulate("sig", S(), store, lag0).pnl["pnl"][5])
+
+
+def test_split_on_next_session_leaves_window_unchanged(make):
+    # sec1 2-for-1 split on 01-11 (after endDate): back-adjustment must stay anchored at endDate for the window
+    close, adj = [[100, 100, N, N]] * 5 + [[50, 100, N, N]], [[2, 1, N, N]] * 5 + [[1, 1, N, N]]
+    store = make({"close": close, "adjfactor": adj})
+    res = simulate("close", S(endDate="2021-01-08"), store, CONV)
+    assert all(W(res, i) == approx([50, 50, 0, 0]) for i in range(5))  # anchored at 01-11 it would be [33.3, 66.7]
+    assert res.pnl_extended.height == 6
+
+
+def test_next_session_joiner_stays_out_of_window(make):
+    # sec4 joins TOP3000 only on 01-11, the session after endDate: it must not enter the unpasteurized rank
+    uni = [(d, s) for d in D[:5] for s in (1, 2, 3)] + [(D[5], s) for s in SECS]
+    store = make({"sig": [[1, 2, 3, 0]] * 6}, universe={"top3000": uni})
+    res = simulate("rank(sig)", S(endDate="2021-01-08", pasteurization="OFF"), store, CONV)
+    assert res.weights.columns == ["date", "1", "2", "3"] and res.pnl_extended.height == res.pnl.height + 1
+    assert W(res, 0) == approx([0, 100 / 3, 200 / 3])  # rank over (1, 2, 3); with sec4's 0: [1/3, 2/3, 1] -> 50 max
+
+
 def test_trim_uses_warmup_history(make):
     store = make({"sig": ALT, "returns": ALT_RET})
     s = S(startDate="2021-01-05", endDate="2021-01-08")

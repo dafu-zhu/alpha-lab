@@ -1,28 +1,34 @@
 """WorldQuant BRAIN's metric set from daily PnL, traded dollars and position counts.
 
-Over the n daily rows (A = ``annualization``, B = ``booksize``; returns and drawdown are measured on B/2):
+Over the n in-window daily rows and the ``pnl_extended`` rows (= in-window plus the first session after endDate,
+``SimResult.pnl_extended``; the in-window series when not given). A = ``annualization``, B = ``booksize``; returns
+and drawdown are measured on B/2:
 
-    sharpe     = √A · mean(pnl) / std(pnl, ddof 1)          (0 when std is 0)
-    returns    = mean(pnl) · A / (B/2)
-    turnover   = mean(traded) / B
+    sharpe     = √A · mean(ext) / std(ext, ddof 1)          (0 when std is 0)
+    returns    = mean(ext) · A / (B/2)
     fitness    = sharpe · √(|returns| / max(turnover, 0.125))
-    drawdown   = max_t(running max of cum pnl − cum pnl_t) / (B/2)   (running max starts at day 1, no zero anchor)
-    margin_bps = Σpnl / Σtraded · 1e4                      (0 when nothing is traded)
-    long_count, short_count = daily means; days = n
+    drawdown   = max_t(running max of cum ext − cum ext_t) / (B/2)   (running max starts at day 1, no zero anchor)
+    turnover   = mean(traded) / B                         (in-window)
+    margin_bps = Σpnl / Σtraded · 1e4                      (in-window; 0 when nothing is traded)
+    long_count, short_count = in-window daily means; days = n
 
-``yearly`` applies the same formulas to each calendar year's rows (cumulative PnL restarts each year).
+``yearly`` applies the same formulas to each calendar year's in-window rows (cumulative PnL restarts each year); no
+year gets the extra session.
 
 Calibration (local BRAIN data, ``tests/unit/sim/test_metrics.py::test_brain_series_reproduced``): of the candidates
 tried in order, (a) A = 250 is the first that reproduces BRAIN on all 20 calibration alphas, overall and per year;
 (b) counting the 22 omitted March-2020 sessions as zero-PnL days breaks the 2020 yearly row and overall returns, and
-(c) averaging the yearly values misses overall Sharpe and returns by far.
-Sharpe, returns and drawdown then agree with BRAIN to its display rounding (half a unit in the last shown digit);
-fitness and margin agree within the propagated rounding of BRAIN's displayed turnover. BRAIN's overall IS numbers
-cover the recordset's sessions plus one more, the session after endDate (its PnL is BRAIN's IS total minus the
-recordset's last cumulative value); the yearly table and the PnL recordset leave it out. On the recordset alone, A = 250
-still meets the Sharpe and drawdown tolerances, but overall returns miss the 0.10pp one.
-"""
+(c) averaging the yearly values misses overall Sharpe and returns by far. BRAIN's overall IS numbers cover one session
+more than its PnL recordset and yearly table: the session after endDate. With it, Sharpe, returns and drawdown agree
+with BRAIN to its display rounding (half a unit in the last shown digit) and fitness within the propagated rounding
+of BRAIN's displayed turnover; without it, overall returns miss the 0.10pp tolerance.
 
+Drawdown: the extra session moves the overall drawdown on none of the 20 alphas, so both series reproduce BRAIN;
+it uses ``pnl_extended``, the series BRAIN's IS totals cover. The no-zero-anchor running max reproduces all 20 overall
+and 100 yearly drawdowns; anchoring at zero at the year start misses yearly ones. Turnover and margin stay in-window
+(project decision, left to calibration); given BRAIN's displayed turnover, BRAIN's displayed margin matches Σpnl over
+the extended series instead (``test_brain_margin_in_window`` is a strict xfail).
+"""
 from __future__ import annotations
 
 import math
@@ -67,9 +73,12 @@ def compute_metrics(
     short_count: pl.Series,
     booksize: float,
     annualization: int,
+    pnl_extended: pl.DataFrame | None = None,
 ) -> Metrics:
-    """BRAIN metrics of the aligned daily series; ``pnl`` has a ``pnl`` column of daily (not cumulative) dollars."""
+    """BRAIN metrics of the aligned in-window daily series; ``pnl`` and ``pnl_extended`` (sharpe, returns, fitness
+    and drawdown; defaults to ``pnl``) have a ``pnl`` column of daily (not cumulative) dollars."""
     x = pnl["pnl"].cast(pl.Float64).to_numpy()
+    e = x if pnl_extended is None else pnl_extended["pnl"].cast(pl.Float64).to_numpy()
     t = traded.cast(pl.Float64).to_numpy()
     n = len(x)
     if n == 0:
@@ -78,13 +87,15 @@ def compute_metrics(
         raise ValueError(
             f"series lengths differ: pnl {n}, traded {len(t)}, counts {len(long_count)}/{len(short_count)}"
         )
+    if len(e) < n:
+        raise ValueError(f"pnl_extended ({len(e)} rows) is shorter than pnl ({n} rows)")
     half = booksize / 2
-    mean = float(x.mean())
-    sd = float(x.std(ddof=1)) if n > 1 else 0.0
+    mean = float(e.mean())
+    sd = float(e.std(ddof=1)) if len(e) > 1 else 0.0
     sharpe = math.sqrt(annualization) * mean / sd if sd > 0 else 0.0
     returns = mean * annualization / half
     turnover = float(t.mean()) / booksize
-    cum = np.cumsum(x)
+    cum = np.cumsum(e)
     total_traded = float(t.sum())
     return Metrics(
         sharpe=sharpe,

@@ -27,6 +27,11 @@ Steps 4-12 run as numpy operations on the aligned sessions × sec_id matrix (the
 10. pnl_t = sum_i w_{t-pnl_lag,i} · returns_{t,i}, ``returns`` unshifted and unadjusted, null returns -> 0.
 11. traded_t = sum|w_t - w_{t-1}|.
 12. Trim to [startDate, endDate] and drop ``conv.excluded_windows`` (inclusive): rows removed, PnL not carried.
+13. ``pnl_extended`` = ``pnl`` plus the first calendar session after endDate (BRAIN's overall IS stats include
+    it), unless that session is excluded or the calendar ends at endDate. Its PnL is the held weights times that
+    session's returns: the in-window weights row ``pnl_lag`` sessions back, or for ``pnl_lag = 0`` the session's own
+    weights from a second pass of steps 1-9 through it. Inputs for the in-window rows are still loaded through
+    endDate only (back-adjustment anchors at the window end), so every in-window row is exactly what it was.
 
 unitHandling is not checked (warn-only in the spec); nanHandling ON is not implemented.
 """
@@ -34,7 +39,7 @@ unitHandling is not checked (warn-only in the spec); nanHandling ON is not imple
 from __future__ import annotations
 
 from dataclasses import dataclass
-from datetime import date
+from datetime import date, timedelta
 
 import numpy as np
 import polars as pl
@@ -63,6 +68,7 @@ class SimResult:
     dates: list[date]
     weights: pl.DataFrame  # date + str(sec_id) columns, dollars; 0.0 where there is no position
     pnl: pl.DataFrame  # date, pnl (daily dollars, not cumulative)
+    pnl_extended: pl.DataFrame  # pnl plus the first session after endDate, when the calendar has it
     traded: pl.Series  # dollars traded
     long_count: pl.Series
     short_count: pl.Series
@@ -154,6 +160,49 @@ def _truncate(w: np.ndarray, cap: float, booksize: float, mode: str) -> np.ndarr
     return w
 
 
+def _kept(days: np.ndarray, start: date, windows: tuple[tuple[str, str], ...]) -> np.ndarray:
+    ok = days >= np.datetime64(start, "D")
+    for a0, b0 in windows:
+        ok &= ~((days >= np.datetime64(a0, "D")) & (days <= np.datetime64(b0, "D")))
+    return ok
+
+
+def _weights(
+    expr: str, settings: SimSettings, store: FeatureStore, conv: Conventions, universe: str, lo: date, hi: date
+) -> tuple[list[str], np.ndarray]:
+    """Steps 1-9 on the store window [lo, hi]: its columns and the truncated dollar weights (NaN-free)."""
+    rows, delay, book = len(store.sessions(lo, hi)), settings.delay, conv.booksize
+    cols = store.columns(lo, hi)
+    member = store.universe(universe, lo, hi)
+    mask_inputs = settings.pasteurization == "ON" and conv.pasteurize_inputs
+
+    def field(name: str) -> pl.DataFrame:
+        src = "_vwap_all" if name == "vwap" and conv.vwap_source == "all" else name
+        df = _shift(store.load(src, lo, hi, adjust=conv.price_adjustment), delay)
+        return _mask(df, member) if mask_inputs and name not in GROUP_INPUTS else df
+
+    out = compute(prepare(expr), **{f: field(f) for f in sorted(referenced_fields(expr, store.fields()))})
+    if out.height != rows or out.columns[1:] != cols:
+        raise ValueError(f"expression output {out.shape} is not aligned with the store window ({rows} rows)")
+    a = _matrix(out, cols)
+    a[~np.isfinite(a)] = np.nan
+    a[~member.select(cols).to_numpy()] = np.nan  # positions only in universe members, whatever pasteurization
+
+    n, stage, neut = settings.decay, conv.decay_stage, settings.neutralization
+    if stage == "before_neutralize":
+        a = _decay(a, n)
+    if neut != "NONE":
+        group = GROUP_FIELDS.get(neut)
+        a = _neutralize(a, _matrix(_shift(store.load(group, lo, hi), delay), cols) if group else None)
+    if stage == "after_neutralize":
+        a = _decay(a, n)
+    w = _scale(a, book)
+    if stage == "after_scale" and n > 0:
+        w = _scale(_decay(w, n), book)
+    w = np.nan_to_num(w, copy=False, nan=0.0)
+    return cols, _truncate(w, settings.truncation * book, book, conv.truncation_mode)
+
+
 def simulate(
     expr: str,
     settings: SimSettings,
@@ -174,51 +223,33 @@ def simulate(
     if i0 >= len(cal):
         raise ValueError(f"no sessions in [{start}, {end}]")
     sess = cal[max(0, i0 - WARMUP_SESSIONS):]  # warm-up rows, clipped at the first calendar session
-    lo, delay, book = sess[0].item(), settings.delay, conv.booksize
-    cols = store.columns(lo, end)
-    member = store.universe(universe_override or settings.universe, lo, end)
-    mask_inputs = settings.pasteurization == "ON" and conv.pasteurize_inputs
+    lo, universe, lag = sess[0].item(), universe_override or settings.universe, conv.pnl_lag
+    cols, w = _weights(expr, settings, store, conv, universe, lo, end)
 
-    def field(name: str) -> pl.DataFrame:
-        src = "_vwap_all" if name == "vwap" and conv.vwap_source == "all" else name
-        df = _shift(store.load(src, lo, end, adjust=conv.price_adjustment), delay)
-        return _mask(df, member) if mask_inputs and name not in GROUP_INPUTS else df
-
-    out = compute(prepare(expr), **{f: field(f) for f in sorted(referenced_fields(expr, store.fields()))})
-    if out.height != len(sess) or out.columns[1:] != cols:
-        raise ValueError(f"expression output {out.shape} is not aligned with the store window ({len(sess)} rows)")
-    a = _matrix(out, cols)
-    a[~np.isfinite(a)] = np.nan
-    a[~member.select(cols).to_numpy()] = np.nan  # positions only in universe members, whatever pasteurization
-
-    n, stage, neut = settings.decay, conv.decay_stage, settings.neutralization
-    if stage == "before_neutralize":
-        a = _decay(a, n)
-    if neut != "NONE":
-        groups = _matrix(_shift(store.load(GROUP_FIELDS[neut], lo, end), delay), cols) if neut in GROUP_FIELDS else None
-        a = _neutralize(a, groups)
-    if stage == "after_neutralize":
-        a = _decay(a, n)
-    w = _scale(a, book)
-    if stage == "after_scale" and n > 0:
-        w = _scale(_decay(w, n), book)
-    w = _truncate(np.nan_to_num(w, copy=False, nan=0.0), settings.truncation * book, book, conv.truncation_mode)
-
-    ret = np.nan_to_num(_matrix(store.load("returns", lo, end), cols), copy=False, nan=0.0)
-    held, lag = np.zeros_like(w), conv.pnl_lag
+    nxt = store.sessions(end + timedelta(days=1), date.max)[:1]  # first session after endDate, if any
+    rets = store.load("returns", lo, nxt[0].item() if len(nxt) else end)  # unadjusted: in-window rows as through end
+    ret = np.nan_to_num(_matrix(rets, cols), copy=False, nan=0.0)
+    held = np.zeros_like(w)
     if lag < len(w):
         held[lag:] = w[: len(w) - lag]
-    pnl = np.einsum("ij,ij->i", held, ret)
+    pnl = np.einsum("ij,ij->i", held, ret[: len(sess)])
     traded = np.abs(np.diff(w, axis=0, prepend=0.0)).sum(axis=1)
 
-    keep = sess >= np.datetime64(start, "D")
-    for a0, b0 in conv.excluded_windows:
-        keep &= ~((sess >= np.datetime64(a0, "D")) & (sess <= np.datetime64(b0, "D")))
+    keep = _kept(sess, start, conv.excluded_windows)
+    ext_days, ext_pnl = sess[keep], pnl[keep]
+    if len(nxt) and _kept(nxt, start, conv.excluded_windows)[0]:
+        if lag == 0:  # the next session's own weights: steps 1-9 through it
+            cols_n, w_n = _weights(expr, settings, store, conv, universe, lo, nxt[0].item())
+            extra = float(w_n[-1] @ np.nan_to_num(_matrix(rets, cols_n)[-1], nan=0.0))
+        else:
+            extra = float(w[len(w) - lag] @ ret[-1]) if lag <= len(w) else 0.0
+        ext_days, ext_pnl = np.append(ext_days, nxt), np.append(ext_pnl, extra)
     w, days = w[keep], pl.Series("date", sess[keep])
     return SimResult(
         dates=sess[keep].tolist(),
         weights=pl.DataFrame(w, schema=cols, orient="row").insert_column(0, days),
         pnl=pl.DataFrame({"date": days, "pnl": pnl[keep]}),
+        pnl_extended=pl.DataFrame({"date": pl.Series("date", ext_days), "pnl": ext_pnl}),
         traded=pl.Series("traded", traded[keep]),
         long_count=pl.Series("long_count", (w > 0).sum(axis=1)),
         short_count=pl.Series("short_count", (w < 0).sum(axis=1)),
