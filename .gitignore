@@ -231,3 +231,8 @@ tmp.py
 
 # Git worktrees
 .worktrees/plans/
+
+# BRAIN-derived data and personal paths: never commit (repo is public)
+configs/brain_calibration/
+configs/brain_fields/
+scripts/wrds_cloud/
