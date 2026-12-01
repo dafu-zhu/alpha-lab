@@ -53,7 +53,8 @@ def test_mirror_skips_unchanged(lake, s3, tmp_path):
     ]
 
     def fake_download(bucket, key, filename):
-        open(filename, "wb").write(b"d")
+        with open(filename, "wb") as f:
+            f.write(b"d")
 
     s3.download_file.side_effect = fake_download
     out = lake.mirror("a/")
@@ -63,6 +64,48 @@ def test_mirror_skips_unchanged(lake, s3, tmp_path):
     assert s3.download_file.call_count == 1
     lake.mirror("a/")
     assert s3.download_file.call_count == 1
+    s3.get_paginator.return_value.paginate.return_value[0]["Contents"][0]["ETag"] = '"e9"'
+    lake.mirror("a/")
+    assert s3.download_file.call_count == 2
+
+
+def test_mirror_redownloads_on_size_mismatch(lake, s3, tmp_path):
+    s3.get_paginator.return_value.paginate.return_value = [
+        {"Contents": [{"Key": "a/1.parquet", "Size": 5, "ETag": '"e1"'}]},
+    ]
+
+    def fake_download(bucket, key, filename):
+        with open(filename, "wb") as f:
+            f.write(b"d")
+
+    s3.download_file.side_effect = fake_download
+    lake.mirror("a/")
+    lake.mirror("a/")
+    assert s3.download_file.call_count == 2
+
+
+def test_mirror_rejects_traversal(lake, s3):
+    s3.get_paginator.return_value.paginate.return_value = [
+        {"Contents": [{"Key": "a/../../evil.json", "Size": 1, "ETag": '"e"'}]},
+    ]
+    with pytest.raises(ValueError):
+        lake.mirror("a/")
+    s3.download_file.assert_not_called()
+
+
+@pytest.mark.parametrize(
+    "key",
+    ["alphalab/../data/x", "alphalab//x", "/alphalab/x", "alphalab_x/y", "alphalab/a/../../b"],
+)
+def test_put_rejects_bypass_keys(lake, s3, tmp_path, key):
+    p = tmp_path / "x"
+    p.write_bytes(b"x")
+    with pytest.raises(LakeWriteError):
+        lake.put_file(p, key)
+    with pytest.raises(LakeWriteError):
+        lake.put_bytes(b"x", key)
+    s3.upload_file.assert_not_called()
+    s3.put_object.assert_not_called()
 
 
 def test_get_bytes_missing_returns_none(lake, s3):

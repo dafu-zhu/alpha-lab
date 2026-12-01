@@ -12,6 +12,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 import boto3
+from dotenv import load_dotenv
 from botocore.exceptions import ClientError
 
 DEFAULT_BUCKET = "qr-data-2026"
@@ -54,12 +55,7 @@ class LakeClient:
 
     @classmethod
     def from_env(cls) -> LakeClient:
-        try:
-            from dotenv import load_dotenv
-
-            load_dotenv()
-        except ImportError:
-            pass
+        load_dotenv()
         return cls()
 
     def list_keys(self, prefix: str) -> list[KeyInfo]:
@@ -85,6 +81,10 @@ class LakeClient:
         return None if data is None else json.loads(data)
 
     def local_path(self, key: str) -> Path:
+        root = self.mirror_root.resolve()
+        path = (root / key).resolve()
+        if not path.is_relative_to(root):
+            raise ValueError(f"key escapes mirror root: {key!r}")
         return self.mirror_root / key
 
     def mirror(self, prefix: str, suffixes: tuple[str, ...] = (".parquet", ".json")) -> Path:
@@ -97,16 +97,22 @@ class LakeClient:
                 dest.exists()
                 and sidecar.exists()
                 and sidecar.read_text().strip() == info.etag
+                and dest.stat().st_size == info.size
             ):
                 continue
             dest.parent.mkdir(parents=True, exist_ok=True)
+            sidecar.unlink(missing_ok=True)
             self._s3.download_file(self.bucket, info.key, str(dest))
             sidecar.write_text(info.etag)
         return self.local_path(prefix)
 
     @staticmethod
     def _check_writable(key: str) -> None:
-        if not key.startswith(WRITE_PREFIX):
+        if (
+            not key.startswith(WRITE_PREFIX)
+            or "//" in key
+            or ".." in key.split("/")
+        ):
             raise LakeWriteError(f"writes allowed only under {WRITE_PREFIX!r}, got {key!r}")
 
     def put_file(self, local: Path, key: str) -> None:
