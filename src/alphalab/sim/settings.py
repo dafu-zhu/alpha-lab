@@ -61,6 +61,7 @@ class Conventions:
     truncation_mode: str = "clip_rescale_iter"
     price_adjustment: str = "backadjusted"
     vwap_source: str = "rth"
+    pasteurize_inputs: bool = True  # pasteurization ON also masks non-group inputs to the universe before the DSL
     annualization: int = 252
     booksize: float = 20_000_000.0
     excluded_windows: tuple[tuple[str, str], ...] = (("2020-03-02", "2020-03-31"),)

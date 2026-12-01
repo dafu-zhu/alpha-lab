@@ -14,8 +14,6 @@ KNOWN = {"open", "high", "low", "close", "volume", "vwap", "_vwap_all", "returns
          "adjfactor", "_cumfacshr", "dividend", "split", "sector", "industry", "subindustry", "exchange", "market",
          "country", "currency"}
 DSL_OPS = set(operators.__all__)
-# if_else needs a Boolean condition but the DSL's comparison operators return Float64 0/1 (polars SchemaError).
-IF_ELSE_GAP = {"A007", "A009"}
 
 
 def _dsl_parse(src: str) -> ast.AST:
@@ -58,12 +56,7 @@ def test_calibration_expressions_prepare_and_parse(aid):
     assert unsupported_operators(CALIB_EXPRESSIONS[aid], DSL_OPS) == []
 
 
-@pytest.mark.parametrize(
-    "aid",
-    [pytest.param(a, marks=pytest.mark.xfail(strict=True, raises=pl.exceptions.SchemaError,
-                                             reason="DSL if_else rejects Float64 conditions"))
-     if a in IF_ELSE_GAP else a for a in sorted(CALIB_EXPRESSIONS)],
-)
+@pytest.mark.parametrize("aid", sorted(CALIB_EXPRESSIONS))
 def test_calibration_expressions_evaluate(aid):
     expr = CALIB_EXPRESSIONS[aid]
     panel = _panel()

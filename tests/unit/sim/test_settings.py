@@ -1,3 +1,6 @@
+from dataclasses import fields
+from pathlib import Path
+
 from alphalab.build.universe import UniverseRule
 from alphalab.sim.settings import Conventions, SimSettings
 
@@ -28,7 +31,8 @@ def test_ui_block_exact():
 
 
 def test_conventions_yaml_roundtrip(tmp_path):
-    c = Conventions(pnl_lag=2, universe_rule=UniverseRule(metric="cap", eligible_subtypes=frozenset({"COM", "ETF"})))
+    c = Conventions(pnl_lag=2, pasteurize_inputs=False,
+                    universe_rule=UniverseRule(metric="cap", eligible_subtypes=frozenset({"COM", "ETF"})))
     p = tmp_path / "c.yaml"
     c.dump(p)
     assert Conventions.load(p) == c
@@ -36,3 +40,11 @@ def test_conventions_yaml_roundtrip(tmp_path):
     d.dump(p)
     assert Conventions.load(p) == d
     assert Conventions().excluded_windows == (("2020-03-02", "2020-03-31"),)
+
+
+def test_committed_yaml_has_every_convention():
+    import yaml
+
+    committed = yaml.safe_load(Path("configs/sim_conventions.yaml").read_text(encoding="utf-8"))
+    assert set(committed) == {f.name for f in fields(Conventions)}
+    assert Conventions.load().pasteurize_inputs is True

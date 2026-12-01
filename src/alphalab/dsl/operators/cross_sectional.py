@@ -16,78 +16,24 @@ def _get_value_cols(df: pl.DataFrame) -> list[str]:
     return df.columns[1:]
 
 
-# Module-level RNG for reproducibility
-_bucket_rank_rng = np.random.default_rng(seed=42)
-
 # Thread pool for row-parallel operations
 _RANK_MAX_WORKERS = 8
 
 
-def _rank_row(row: np.ndarray) -> np.ndarray:
-    """Rank a single row using argsort (faster than scipy.stats.rankdata).
+def _rank_rows(values: np.ndarray) -> np.ndarray:
+    """Exact ordinal rank of each row scaled to [0, 1]: rank / (n_valid - 1).
 
-    Args:
-        row: 1D array of values
-
-    Returns:
-        Array of rank values in [0, 1], NaN for invalid inputs
+    NaN stays NaN; a row with one valid value gets 0. Ties are ordered by column position (stable sort), so the
+    output is a pure function of the input.
     """
-    mask = ~np.isnan(row)
-    n_valid = mask.sum()
-    result = np.full_like(row, np.nan)
-
-    if n_valid == 0:
-        return result
-    if n_valid == 1:
-        result[mask] = 0.0
-        return result
-
-    valid_vals = row[mask]
-    order = np.argsort(valid_vals)
-    ranks = np.empty(n_valid)
-    ranks[order] = np.arange(n_valid)
-    result[mask] = ranks / (n_valid - 1)
-    return result
-
-
-def _bucket_rank(values: np.ndarray, rate: int) -> np.ndarray:
-    """Compute approximate rank using bucket-based method.
-
-    Args:
-        values: Array of values to rank
-        rate: Controls number of buckets (n_buckets ≈ n_valid / 2^rate)
-
-    Returns:
-        Array of rank values in [0, 1], NaN for invalid inputs
-    """
-    valid_mask = ~np.isnan(values)
-    n_valid = valid_mask.sum()
-
-    if n_valid <= 1:
-        result = np.zeros(len(values), dtype=np.float64)
-        result[~valid_mask] = np.nan
-        return result
-
-    # Number of buckets based on rate
-    n_buckets = max(2, int(n_valid / (2 ** rate)))
-
-    valid_vals = values[valid_mask]
-
-    # Random sample for pivot selection (unbiased quantile estimation)
-    sample_size = min(n_buckets, n_valid)
-    sample_idx = _bucket_rank_rng.choice(n_valid, size=sample_size, replace=False)
-    sorted_sample = np.sort(valid_vals[sample_idx])
-    thresholds = sorted_sample
-
-    # Assign each value to a bucket via searchsorted
-    bucket_indices = np.searchsorted(thresholds, valid_vals, side="right")
-
-    # Normalize to [0, 1]
-    result = np.zeros(len(values), dtype=np.float64)
-    result[valid_mask] = bucket_indices / n_buckets
-    result[~valid_mask] = np.nan
-
-    return result
+    order = np.argsort(values, axis=1, kind="stable")  # NaN sorts last, after every valid value
+    ranks = np.empty(values.shape, dtype=np.float64)
+    np.put_along_axis(ranks, order, np.arange(values.shape[1], dtype=np.float64)[None, :], axis=1)
+    valid = ~np.isnan(values)
+    n_valid = valid.sum(axis=1)
+    ranks /= np.maximum(n_valid - 1, 1)[:, None]
+    ranks[~valid] = np.nan
+    return ranks
 
 
 def _quantile_transform(values: np.ndarray, driver: str, sigma: float) -> np.ndarray:
@@ -142,102 +88,40 @@ def _quantile_transform(values: np.ndarray, driver: str, sigma: float) -> np.nda
 def rank(x: pl.DataFrame, rate: int = 2) -> pl.DataFrame:
     """Cross-sectional rank within each row (date).
 
-    Ranks values across symbols and returns floats in [0.0, 1.0].
-    When rate=0, uses precise sorting. Higher rate values use bucket-based
-    approximate ranking for better performance on large datasets.
+    Ranks values across symbols and returns floats in [0.0, 1.0]: exact ordinal rank / (n_valid - 1), NaN for
+    null inputs, 0.0 for a lone valid value. Deterministic (no sampling).
 
     This operator may help reduce outliers and drawdown while improving Sharpe.
 
     Args:
         x: Wide DataFrame with date + symbol columns
-        rate: Controls ranking precision (default: 2).
-            rate=0: Precise sorting O(N log N)
-            rate>0: Bucket-based approx ranking O(N log B) where B ≈ N/2^rate
+        rate: Accepted for BRAIN compatibility (BRAIN's approximate-sort knob) and ignored: ranking is always
+            exact.
 
     Returns:
         Wide DataFrame with rank values in [0.0, 1.0]
 
     Examples:
-        >>> rank(close)  # Default approximate ranking
-        >>> rank(close, rate=0)  # Precise ranking
+        >>> rank(close)
         >>> # X = (4,3,6,10,2) => rank(x) = (0.5, 0.25, 0.75, 1.0, 0.0)
     """
     date_col = x.columns[0]
     value_cols = _get_value_cols(x)
-    n_symbols = len(value_cols)
 
     # Extract values as numpy array (rows × symbols)
     values = x.select(value_cols).to_numpy().astype(np.float64)
 
-    # Choose ranking method
-    use_precise = rate == 0 or n_symbols < 32
-
-    if use_precise:
-        # Parallel precise ranking using ThreadPoolExecutor
+    # Row chunks are independent, so the parallel result is identical to the serial one
+    if len(values):
+        chunks = np.array_split(values, min(_RANK_MAX_WORKERS, len(values)))
         with ThreadPoolExecutor(max_workers=_RANK_MAX_WORKERS) as executor:
-            results = list(executor.map(_rank_row, values))
-        result = np.array(results)
-    else:
-        # Parallel bucket ranking
-        result = _bucket_rank_2d(values, rate)
+            values = np.vstack(list(executor.map(_rank_rows, chunks)))
 
     # Rebuild DataFrame efficiently
     return pl.DataFrame({
         date_col: x[date_col],
-        **{col: result[:, j] for j, col in enumerate(value_cols)}
+        **{col: values[:, j] for j, col in enumerate(value_cols)}
     })
-
-
-def _bucket_rank_row(row: np.ndarray, rate: int) -> np.ndarray:
-    """Bucket rank a single row.
-
-    Args:
-        row: 1D array of values
-        rate: Controls number of buckets (n_buckets ≈ n_valid / 2^rate)
-
-    Returns:
-        Array of rank values in [0, 1], NaN for invalid inputs
-    """
-    mask = ~np.isnan(row)
-    n_valid = mask.sum()
-    result = np.full_like(row, np.nan)
-
-    if n_valid == 0:
-        return result
-    if n_valid <= 1:
-        result[mask] = 0.0
-        return result
-
-    # Number of buckets based on rate
-    n_buckets = max(2, int(n_valid / (2 ** rate)))
-
-    valid_vals = row[mask]
-
-    # Random sample for pivot selection (use thread-local RNG)
-    rng = np.random.default_rng()
-    sample_size = min(n_buckets, n_valid)
-    sample_idx = rng.choice(n_valid, size=sample_size, replace=False)
-    thresholds = np.sort(valid_vals[sample_idx])
-
-    # Assign each value to a bucket via searchsorted
-    bucket_indices = np.searchsorted(thresholds, valid_vals, side="right")
-    result[mask] = bucket_indices / n_buckets
-
-    return result
-
-
-def _bucket_rank_2d(values: np.ndarray, rate: int) -> np.ndarray:
-    """Parallel bucket ranking for 2D array (rows x cols).
-
-    Processes rows in parallel using ThreadPoolExecutor.
-    """
-    def rank_with_rate(row: np.ndarray) -> np.ndarray:
-        return _bucket_rank_row(row, rate)
-
-    with ThreadPoolExecutor(max_workers=_RANK_MAX_WORKERS) as executor:
-        results = list(executor.map(rank_with_rate, values))
-
-    return np.array(results)
 
 
 def zscore(x: pl.DataFrame) -> pl.DataFrame:

@@ -6,7 +6,9 @@ Steps 4-12 run as numpy operations on the aligned sessions × sec_id matrix (the
     ``conv.price_adjustment``; ``vwap`` is read from ``_vwap_all`` when ``conv.vwap_source == "all"``.
  2. Shift every input by ``settings.delay`` sessions (rows). The neutralization group field is an input too and is
     shifted; the universe mask is not (membership on a session is already point-in-time for that session).
- 3. Evaluate ``prepare(expr)`` with the DSL.
+ 3. Evaluate ``prepare(expr)`` with the DSL. With pasteurization ON and ``conv.pasteurize_inputs``, every
+    non-group input (not in ``GROUP_INPUTS``) is first nulled outside the universe mask of its (shifted) row, so
+    cross-sectional operators see only members; group fields are never masked.
  4. +-inf -> null.
  5. Pasteurization ON: null outside the universe mask (``universe_override`` or ``settings.universe``).
  6. Linear decay ``n = settings.decay > 0`` at ``conv.decay_stage``: weights n, n-1, ..., 1 over today and the
@@ -44,6 +46,8 @@ WARMUP_SESSIONS = 300
 MAX_TRUNCATION_ITER = 50
 CAP_TOL = 1e-9
 GROUP_FIELDS = {"SECTOR": "sector", "INDUSTRY": "industry", "SUBINDUSTRY": "subindustry"}
+# group-code fields (features_pv1 GROUPS + exchange + CONSTANTS): never pasteurized as inputs
+GROUP_INPUTS = frozenset({"sector", "industry", "subindustry", "exchange", "market", "country", "currency"})
 NEUTRALIZATIONS = ("NONE", "MARKET", *GROUP_FIELDS)
 DECAY_STAGES = ("before_neutralize", "after_neutralize", "after_scale")
 TRUNCATION_MODES = ("clip_rescale_iter", "clip_once")
@@ -83,6 +87,11 @@ def _validate(s: SimSettings, c: Conventions) -> None:
 
 def _shift(df: pl.DataFrame, n: int) -> pl.DataFrame:
     return df if n == 0 else df.select(pl.col("date"), pl.exclude("date").shift(n))
+
+
+def _mask(df: pl.DataFrame, member: pl.DataFrame) -> pl.DataFrame:
+    """Null ``df`` (out of place) where the aligned Boolean ``member`` frame is False."""
+    return df.select(pl.col("date"), *[pl.when(member[c]).then(pl.col(c)).alias(c) for c in df.columns[1:]])
 
 
 def _matrix(df: pl.DataFrame, cols: list[str]) -> np.ndarray:
@@ -165,18 +174,21 @@ def simulate(
     sess = cal[max(0, i0 - WARMUP_SESSIONS):]  # warm-up rows, clipped at the first calendar session
     lo, delay, book = sess[0].item(), settings.delay, conv.booksize
     cols = store.columns(lo, end)
+    member = store.universe(universe_override or settings.universe, lo, end)
+    pasteurize = settings.pasteurization == "ON"
 
     def field(name: str) -> pl.DataFrame:
         src = "_vwap_all" if name == "vwap" and conv.vwap_source == "all" else name
-        return _shift(store.load(src, lo, end, adjust=conv.price_adjustment), delay)
+        df = _shift(store.load(src, lo, end, adjust=conv.price_adjustment), delay)
+        return _mask(df, member) if pasteurize and conv.pasteurize_inputs and name not in GROUP_INPUTS else df
 
     out = compute(prepare(expr), **{f: field(f) for f in sorted(referenced_fields(expr, store.fields()))})
     if out.height != len(sess) or out.columns[1:] != cols:
         raise ValueError(f"expression output {out.shape} is not aligned with the store window ({len(sess)} rows)")
     a = _matrix(out, cols)
     a[~np.isfinite(a)] = np.nan
-    if settings.pasteurization == "ON":
-        a[~store.universe(universe_override or settings.universe, lo, end).select(cols).to_numpy()] = np.nan
+    if pasteurize:
+        a[~member.select(cols).to_numpy()] = np.nan
 
     n, stage, neut = settings.decay, conv.decay_stage, settings.neutralization
     if stage == "before_neutralize":

@@ -181,6 +181,29 @@ def test_pasteurize_masks_non_members(make):
     assert W(off, 0) == approx([-37.5, -12.5, 12.5, 37.5])
 
 
+def test_pasteurize_inputs_rank_sees_members_only(make):
+    uni = {"top3000": [(d, s) for d in D for s in (1, 3, 4)] + [(D[5], 2)]}  # sec2 joins on the last day
+    store = make({"sig": [[1, 2, 3, 4]] * 6}, universe=uni)
+    on = simulate("rank(sig)", S(), store, CONV)
+    assert CONV.pasteurize_inputs is True
+    assert W(on, 0) == approx([0, 0, 100 / 3, 200 / 3])  # rank over (1, 3, 4) = [0, .5, 1]
+    off = simulate("rank(sig)", S(), store, replace(CONV, pasteurize_inputs=False))
+    assert W(off, 0) == approx([0, 0, 40, 60])  # rank over all four = [0, 1/3, 2/3, 1], sec2 masked after
+    unpasteurized = simulate("rank(sig)", S(pasteurization="OFF"), store, CONV)
+    assert W(unpasteurized, 0) == approx([0, 50 / 3, 100 / 3, 50])  # knob needs pasteurization ON
+
+
+def test_pasteurize_inputs_never_masks_group_fields(make):
+    uni = {"top3000": [(d, s) for d in D for s in (1, 2, 3)] + [(d, 4) for d in D[1:]]}  # sec4 joins on day 1
+    store = make({"sig": [[1, 1, 1, 1]] * 6, "sector": [[10, 10, 20, 20]] * 6}, universe=uni,
+                 dtypes={"sector": pl.Int64})
+    # day 1 reads day 0's inputs: sec4's sig was masked (non-member), its sector was not
+    assert W(simulate("ts_delay(sig, 1)", S(), store, CONV), 1) == approx([100 / 3] * 3 + [0])
+    off = replace(CONV, pasteurize_inputs=False)
+    assert W(simulate("ts_delay(sig, 1)", S(), store, off), 1) == approx([25] * 4)
+    assert W(simulate("ts_delay(sector, 1)", S(), store, CONV), 1) == approx([50 / 3, 50 / 3, 100 / 3, 100 / 3])
+
+
 def test_universe_override(make):
     store = make({"sig": [[1, 2, 3, 4]] * 6}, universe={"top1000": [(d, s) for d in D for s in (1, 2)]})
     res = simulate("sig", S(neutralization="MARKET"), store, CONV, universe_override="TOP1000")

@@ -88,10 +88,14 @@ def if_else(
     then_: pl.DataFrame | float | int,
     else_: pl.DataFrame | float | int,
 ) -> pl.DataFrame:
-    """Conditional selection based on boolean DataFrame.
+    """Conditional selection.
+
+    A Boolean condition selects as is. A non-Boolean condition (e.g. the Float64 0/1 that comparisons return) is
+    true where non-null and != 0. A null or NaN condition counts as false, so the else branch is taken (IEEE NaN
+    comparison semantics).
 
     Args:
-        cond: Wide DataFrame with boolean values
+        cond: Wide DataFrame with boolean or numeric values
         then_: Value(s) when condition is True (DataFrame or scalar)
         else_: Value(s) when condition is False (DataFrame or scalar)
 
@@ -103,13 +107,22 @@ def if_else(
 
     date_col = cond.columns[0]
     value_cols = _get_value_cols(cond)
+    schema = cond.schema  # built once: per-column lookups would rebuild it for every column
     return cond.select(
         pl.col(date_col),
         *[
-            pl.when(pl.col(c)).then(then_df[c]).otherwise(else_df[c]).alias(c)
+            pl.when(_truthy(c, schema[c])).then(then_df[c]).otherwise(else_df[c]).alias(c)
             for c in value_cols
         ],
     )
+
+
+def _truthy(col: str, dtype: pl.DataType) -> pl.Expr:
+    """Boolean predicate for ``if_else``: null/NaN -> False, numeric non-zero -> True."""
+    if dtype == pl.Boolean:
+        return pl.col(col).fill_null(False)
+    e = pl.col(col).fill_nan(None) if dtype.is_float() else pl.col(col)
+    return (e != 0).fill_null(False)
 
 
 def is_nan(x: pl.DataFrame) -> pl.DataFrame:
