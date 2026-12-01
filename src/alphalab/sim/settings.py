@@ -62,7 +62,7 @@ class Conventions:
     price_adjustment: str = "backadjusted"
     vwap_source: str = "rth"
     pasteurize_inputs: bool = True  # pasteurization ON also masks non-group inputs to the universe before the DSL
-    annualization: int = 252
+    annualization: int = 250  # BRAIN (calibrated: sim/metrics.py)
     booksize: float = 20_000_000.0
     excluded_windows: tuple[tuple[str, str], ...] = (("2020-03-02", "2020-03-31"),)
     universe_rule: UniverseRule = field(default_factory=UniverseRule)
