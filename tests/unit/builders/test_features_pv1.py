@@ -1,0 +1,199 @@
+import datetime as dt
+import json
+
+import polars as pl
+import pytest
+
+from alphalab.build import features_pv1 as f
+
+D = dt.date
+
+NUMERIC = [
+    "open", "high", "low", "close", "volume", "vwap_rth", "vwap_all", "returns", "sharesout", "cap",
+    "cumfacpr", "cumfacshr", "dividend", "split",
+]
+DEFAULTS = {
+    "open": 10.0, "high": 11.0, "low": 9.0, "close": 10.0, "volume": 100.0, "vwap_rth": 10.5, "vwap_all": 10.4,
+    "returns": 0.01, "sharesout": 5.0, "cap": 50.0, "cumfacpr": 1.0, "cumfacshr": 1.0, "dividend": 0.0,
+    "split": 1.0, "exchange": "N",
+}
+
+
+def sessions(start: dt.date, n: int) -> list[dt.date]:
+    out, d = [], start
+    while len(out) < n:
+        if d.weekday() < 5:
+            out.append(d)
+        d += dt.timedelta(days=1)
+    return out
+
+
+CAL = sessions(D(2019, 12, 2), 60)  # spans the 2019/2020 boundary
+
+
+def make_panel(rows_by_sec: dict, dates_by_sec: dict | None = None) -> pl.LazyFrame:
+    """rows_by_sec: sec_id -> {column: scalar | callable(i, date)}. One row per session."""
+    rows = []
+    for sec, spec in rows_by_sec.items():
+        for i, d in enumerate((dates_by_sec or {}).get(sec, CAL)):
+            row = {"date": d, "sec_id": sec, "security_type": "STK", "security_subtype": "COM"}
+            for name, default in DEFAULTS.items():
+                x = spec.get(name, default)
+                row[name] = x(i, d) if callable(x) else x
+            rows.append(row)
+    schema = {c: pl.Float64 for c in NUMERIC} | {
+        "date": pl.Date, "sec_id": pl.Int64, "exchange": pl.String,
+        "security_type": pl.String, "security_subtype": pl.String,
+    }
+    return pl.DataFrame(rows, schema=schema).lazy()
+
+
+def make_class(rows: list[tuple]) -> pl.DataFrame:
+    return pl.DataFrame(
+        rows, schema=["sec_id", "date_from", "date_to", "sector", "industry", "subindustry"], orient="row",
+        schema_overrides={"sec_id": pl.Int64, "date_from": pl.Date, "date_to": pl.Date},
+    )
+
+
+CLS = make_class([
+    (30, D(2009, 1, 1), None, "45", "451020", "45102010"),
+    (4, D(2009, 1, 1), D(2020, 1, 15), "40", "401010", "40101010"),
+    (4, D(2020, 1, 16), None, "35", "351010", "35101010"),
+])
+
+
+def build(tmp_path, panel, years=range(2020, 2021), cls=CLS):
+    return f.build_pv1(panel, cls, tmp_path, years)
+
+
+def read(tmp_path, field, year=2020):
+    return pl.read_parquet(tmp_path / field / f"year={year}.parquet")
+
+
+def test_wide_layout_and_column_order(tmp_path):
+    panel = make_panel({30: {}, 4: {}, 200: {}}, {200: CAL[40:]})
+    names = build(tmp_path, panel)
+    assert {"close", "adv20", "sector", "_vwap_all", "_cumfacshr", "market", "country", "currency"} <= set(names)
+    w = read(tmp_path, "close")
+    assert w.columns == ["date", "4", "30", "200"]
+    assert w.schema["date"] == pl.Date
+    assert all(w.schema[c] == pl.Float64 for c in w.columns[1:])
+    assert w["date"].dt.year().unique().to_list() == [2020]
+    assert w["date"].is_sorted()
+    assert not (tmp_path / "close" / "year=2019.parquet").exists()  # only requested years are written
+
+
+def test_columns_only_secs_with_rows_in_year(tmp_path):
+    panel = make_panel({1: {}, 2: {}}, {1: CAL, 2: CAL[:10]})  # sec 2 only trades in 2019
+    build(tmp_path, panel, years=range(2019, 2021))
+    assert read(tmp_path, "close", 2019).columns == ["date", "1", "2"]
+    assert read(tmp_path, "close", 2020).columns == ["date", "1"]
+
+
+def test_adv20_window(tmp_path):
+    panel = make_panel({1: {"volume": lambda i, d: float(i + 1)}})
+    build(tmp_path, panel, years=range(2019, 2021))
+    s = pl.concat([read(tmp_path, "adv20", 2019), read(tmp_path, "adv20", 2020)]).sort("date")["1"].to_list()
+    assert all(x is None for x in s[:19])
+    assert s[19] == pytest.approx(10.5)  # mean(1..20), includes the current day
+    assert s[20] == pytest.approx(11.5)  # mean(2..21)
+    assert s[59] == pytest.approx(sum(range(41, 61)) / 20)
+
+
+def test_adv20_uses_prior_year_warmup(tmp_path):
+    panel = make_panel({1: {"volume": lambda i, d: float(i + 1)}})
+    build(tmp_path, panel, years=range(2020, 2021))  # 2019 rows only as warm-up
+    i = CAL.index(D(2020, 1, 2))
+    first = read(tmp_path, "adv20").filter(pl.col("date") == D(2020, 1, 2))["1"].item()
+    assert first == pytest.approx(sum(range(i - 18, i + 2)) / 20)
+    assert not (tmp_path / "adv20" / "year=2019.parquet").exists()
+
+
+def test_group_codes_stable_across_years(tmp_path):
+    build(tmp_path, make_panel({30: {}, 4: {}}), years=range(2019, 2021))
+    for fld, code in [("sector", 45), ("industry", 451020), ("subindustry", 45102010)]:
+        a, b = read(tmp_path, fld, 2019), read(tmp_path, fld, 2020)
+        assert a.schema["30"] == pl.Int64 and b.schema["30"] == pl.Int64
+        assert set(a["30"]) == {code} and set(b["30"]) == {code}
+
+
+def test_group_codes_as_of_date(tmp_path):
+    build(tmp_path, make_panel({4: {}}))
+    s = read(tmp_path, "sector")
+    assert s.filter(pl.col("date") == D(2020, 1, 15))["4"].item() == 40
+    assert s.filter(pl.col("date") == D(2020, 1, 16))["4"].item() == 35
+
+
+def test_group_null_without_classification(tmp_path):
+    build(tmp_path, make_panel({999: {}}))
+    w = read(tmp_path, "sector")
+    assert w["999"].null_count() == w.height
+
+
+def test_adjfactor_and_cumfacshr_match_panel(tmp_path):
+    panel = make_panel({1: {"cumfacpr": lambda i, d: 2.0 if i < 30 else 1.0, "cumfacshr": lambda i, d: 3.0 + i}})
+    build(tmp_path, panel)
+    src = panel.filter(pl.col("date").dt.year() == 2020).collect().sort("date")
+    assert read(tmp_path, "adjfactor")["1"].to_list() == src["cumfacpr"].to_list()
+    assert read(tmp_path, "_cumfacshr")["1"].to_list() == src["cumfacshr"].to_list()
+
+
+def test_passthrough_fields_and_constants(tmp_path):
+    panel = make_panel({1: {"exchange": "Q"}, 2: {"exchange": "X"}})
+    build(tmp_path, panel)
+    src = panel.filter(pl.col("date").dt.year() == 2020).collect().sort("date")
+    one = src.filter(pl.col("sec_id") == 1)
+    for fld, col in [("vwap", "vwap_rth"), ("_vwap_all", "vwap_all"), ("open", "open"), ("returns", "returns"),
+                     ("cap", "cap"), ("sharesout", "sharesout"), ("dividend", "dividend"), ("split", "split")]:
+        assert read(tmp_path, fld)["1"].to_list() == one[col].to_list(), fld
+    for fld in ("market", "country", "currency"):
+        w = read(tmp_path, fld)
+        assert w.schema["1"] == pl.Int64 and set(w["1"]) == {1}
+    ex = read(tmp_path, "exchange")
+    assert ex.schema["1"] == pl.Int64
+    assert set(ex["1"]) == {f.EXCHANGE_CODES["Q"]} and set(ex["2"]) == {f.EXCHANGE_OTHER}
+
+
+def test_exchange_codes_distinct():
+    assert len(set(f.EXCHANGE_CODES.values())) == len(f.EXCHANGE_CODES)
+    assert f.EXCHANGE_OTHER not in f.EXCHANGE_CODES.values()
+
+
+def test_null_close_stays_null(tmp_path):
+    build(tmp_path, make_panel({1: {"close": lambda i, d: None if i == 50 else 10.0}}))
+    assert read(tmp_path, "close").filter(pl.col("date") == CAL[50])["1"].item() is None
+
+
+def test_meta_written(tmp_path):
+    build(tmp_path, make_panel({1: {}, 2: {}}))
+    meta = json.loads((tmp_path / "close" / "year=2020.meta.json").read_text())
+    assert meta["field"] == "close" and meta["year"] == 2020
+    assert meta["columns"] == 2 and meta["rows"] == read(tmp_path, "close").height
+    assert {"rule", "git_commit", "built_at", "inputs"} <= set(meta)
+    ex = json.loads((tmp_path / "exchange" / "year=2020.meta.json").read_text())
+    assert ex["codes"]["N"] == f.EXCHANGE_CODES["N"]
+
+
+def test_write_wide_public(tmp_path):
+    long = pl.DataFrame(
+        {"date": [D(2021, 1, 4), D(2021, 1, 4), D(2021, 1, 5)], "sec_id": [20, 3, 3], "x": [1.0, 2.0, 3.0]}
+    )
+    p = f.write_wide(long, "x", tmp_path)
+    assert p == tmp_path / "x" / "year=2021.parquet"
+    w = pl.read_parquet(p)
+    assert w.columns == ["date", "3", "20"]
+    assert w["3"].to_list() == [2.0, 3.0] and w["20"].to_list() == [1.0, None]
+    f.write_wide(long, "x", tmp_path, columns=[3, 7, 20])
+    assert pl.read_parquet(p).columns == ["date", "3", "7", "20"]
+
+
+def test_cli_configure_hook():
+    from alphalab import cli
+
+    entry = cli.SUBCOMMANDS["build"]["features"]
+    assert len(entry) == 3
+    args = cli._build_parser().parse_args(["build", "features", "--dataset", "pv1", "--years", "2010-2012"])
+    assert args.dataset == "pv1" and args.years == "2010-2012" and args.handler is entry[1]
+    assert cli._build_parser().parse_args(["build", "master"]).handler is cli._cmd_build_master  # 2-tuples work
+    with pytest.raises(SystemExit):
+        cli._build_parser().parse_args(["build", "features", "--dataset", "nope"])

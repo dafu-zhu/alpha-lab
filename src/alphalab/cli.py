@@ -11,6 +11,7 @@ Commands:
     alab build master           Build alphalab master from lake + CRSP, upload to alphalab/master/
     alab build equity-daily     Build equity_daily panel (CRSP CIZ + TAQ vwap), upload to alphalab/panel/
     alab build universe         Build TOPN universes from equity_daily, upload to alphalab/universe/
+    alab build features         Build BRAIN pv1 wide features (--dataset pv1 [--years 2009-2026]), upload to alphalab/features/
 """
 
 import argparse
@@ -187,21 +188,44 @@ def _cmd_build_universe(args) -> int:
     return 0
 
 
-# Subcommand groups. To add `alab <group> <name>`: add a handler above and one
-# entry here: {group: {name: (help, handler(args) -> int | None)}}.
+def _parse_years(text: str) -> range:
+    lo, _, hi = text.partition("-")
+    return range(int(lo), int(hi or lo) + 1)
+
+
+def _configure_build_features(parser) -> None:
+    parser.add_argument("--dataset", required=True, choices=["pv1"], help="Feature dataset to build")
+    parser.add_argument("--years", default="2009-2026", help="Year or inclusive range, e.g. 2009-2026")
+
+
+def _cmd_build_features(args) -> int:
+    import logging
+
+    logging.basicConfig(level=logging.INFO, format="%(message)s")
+    from alphalab.build.features_pv1 import build_features_pv1
+    from alphalab.lake.client import LakeClient
+
+    names = build_features_pv1(LakeClient.from_env(), _parse_years(args.years))
+    print(f"{len(names)} fields written: {', '.join(names)}")
+    return 0
+
+
+# Subcommand groups. To add `alab <group> <name>`: add a handler above and one entry here:
+# {group: {name: (help, handler(args) -> int | None)}} or (help, handler, configure(parser)) to add arguments.
 SUBCOMMANDS = {
     "lake": {"verify": ("Check raw data pulls in the lake", _cmd_lake_verify)},
     "build": {
         "master": ("Build alphalab security master + calendar", _cmd_build_master),
         "equity-daily": ("Build equity_daily panel (CRSP CIZ + TAQ vwap)", _cmd_build_equity_daily),
         "universe": ("Build TOP3000/2000/1000/500/200 universes", _cmd_build_universe),
+        "features": ("Build BRAIN pv1 wide features", _cmd_build_features, _configure_build_features),
     },
     "sim": {},
     "pool": {},
 }
 
 
-def _run_subcommand(argv: list[str]) -> int:
+def _build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="alab", description="AlphaLab CLI")
     groups = parser.add_subparsers(dest="group", required=True)
     for group, commands in SUBCOMMANDS.items():
@@ -209,10 +233,16 @@ def _run_subcommand(argv: list[str]) -> int:
             continue
         gp = groups.add_parser(group)
         cmds = gp.add_subparsers(dest="command", required=True)
-        for name, (help_text, handler) in commands.items():
+        for name, (help_text, handler, *configure) in commands.items():
             cp = cmds.add_parser(name, help=help_text)
             cp.set_defaults(handler=handler)
-    args = parser.parse_args(argv)
+            for fn in configure:
+                fn(cp)
+    return parser
+
+
+def _run_subcommand(argv: list[str]) -> int:
+    args = _build_parser().parse_args(argv)
     return args.handler(args) or 0
 
 
