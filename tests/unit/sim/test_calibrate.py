@@ -1,0 +1,307 @@
+"""Calibration against BRAIN: acceptance thresholds, the grid, evaluation on a synthetic store, outputs."""
+
+import math
+import os
+from dataclasses import replace
+from datetime import date
+from pathlib import Path
+
+import numpy as np
+import polars as pl
+import pytest
+
+from alphalab.build.universe import UniverseRule
+from alphalab.sim import calibrate
+from alphalab.sim.calibrate import AlphaFit, accept, evaluate, finish, grid, load_brain, rank
+from alphalab.sim.engine import simulate
+from alphalab.sim.metrics import metrics, yearly
+from alphalab.sim.settings import Conventions, SimSettings
+from alphalab.sim.store import FeatureStore
+from tests.unit.sim.calib_expressions import CALIB_EXPRESSIONS
+from tests.unit.sim.conftest import put_field, put_matrix, put_universe, write_calendar
+
+CALIB = Path("configs/brain_calibration")
+NAN = math.nan
+
+
+def F(aid, corr=0.9, s=0.0, t=0.0, f=0.0, y=5, missing=()) -> AlphaFit:
+    return AlphaFit(aid, corr, s, t, f, y, missing)
+
+
+SH = {"A": 1.0, "B": -0.8, "C": 0.5, "L": 0.3, "V": 1.7}  # C sits on the |Sharpe| = 0.5 edge; L is below it
+BASE = [F("A", 0.9), F("B", 0.85), F("C", 0.70), F("L", 0.1)]  # median over A, B, C = 0.85; C = 0.70
+
+
+def _with(aid, **kw) -> list[AlphaFit]:
+    return [replace(f, **kw) if f.id == aid else f for f in BASE]
+
+
+def test_accept_thresholds():
+    assert accept(BASE, SH) == (True, [])  # every value on its bound passes; L's corr is not checked
+    passing = [
+        _with("A", sharpe_err=0.2), _with("A", sharpe_err=-0.2), _with("L", sharpe_err=0.2),
+        _with("A", turnover_rel_err=0.15), _with("A", turnover_rel_err=-0.15),
+        _with("A", fitness_err=0.2), _with("A", fitness_err=-0.2),
+        _with("A", yearly_sign_match=4),
+    ]
+    for fits in passing:
+        assert accept(fits, SH) == (True, []), fits
+    failing = [
+        (_with("C", pnl_corr=0.69), "C: pnl_corr 0.690"),  # median stays 0.85
+        (_with("B", pnl_corr=0.84), "median pnl_corr 0.840"),  # each >= 0.70 still holds
+        (_with("A", sharpe_err=0.21), "A: sharpe_err +0.210"),
+        (_with("A", sharpe_err=-0.21), "A: sharpe_err -0.210"),
+        (_with("L", sharpe_err=0.3), "L: sharpe_err +0.300"),  # Sharpe check covers every alpha
+        (_with("A", turnover_rel_err=0.16), "A: turnover_rel_err +16.0%"),
+        (_with("A", turnover_rel_err=-0.16), "A: turnover_rel_err -16.0%"),
+        (_with("A", fitness_err=0.21), "A: fitness_err +0.210"),
+        (_with("A", fitness_err=-0.21), "A: fitness_err -0.210"),
+        (_with("A", yearly_sign_match=3), "A: yearly Sharpe sign matches 3"),
+        (_with("A", pnl_corr=NAN), "A: pnl_corr nan"),
+    ]
+    for fits, msg in failing:
+        ok, msgs = accept(fits, SH)
+        assert not ok and any(m.startswith(msg) for m in msgs), (msg, msgs)
+
+
+def test_accept_reports_not_evaluable_and_judges_the_rest():
+    vwap = F("V", NAN, NAN, NAN, NAN, 0, missing=("vwap",))
+    ok, msgs = accept([*BASE, vwap], SH)
+    assert ok and msgs == ["V: not evaluable (missing data: vwap)"]
+    ok, msgs = accept([vwap], SH)
+    assert not ok and msgs[0] == "V: not evaluable (missing data: vwap)"
+    assert any(m.startswith("no evaluable alphas") for m in msgs)
+
+
+def test_grid_size_64():
+    g = grid()
+    assert len(g) == 64 and len(set(g)) == 64
+    assert {c.pnl_lag for c in g} == {0, 1}
+    assert {c.price_adjustment for c in g} == {"raw", "backadjusted"}
+    assert {c.vwap_source for c in g} == {"rth", "all"}
+    assert {c.truncation_mode for c in g} == {"clip_rescale_iter", "clip_once"}
+    assert {c.universe_rule.rebalance for c in g} == {"monthly", "quarterly"}
+    assert {c.pasteurize_inputs for c in g} == {True, False}
+    default = Conventions()
+    assert {replace(c, pnl_lag=1, price_adjustment="backadjusted", vwap_source="rth",
+                    truncation_mode="clip_rescale_iter", universe_rule=UniverseRule(), pasteurize_inputs=True)
+            for c in g} == {default}  # every other convention stays at its default
+
+
+def test_grid_smoke_size_4():
+    g = grid("smoke")
+    assert [(c.pnl_lag, c.price_adjustment) for c in g] == [
+        (0, "raw"), (0, "backadjusted"), (1, "raw"), (1, "backadjusted")]
+    assert {replace(c, pnl_lag=1, price_adjustment="backadjusted") for c in g} == {Conventions()}
+    with pytest.raises(ValueError, match="smoke"):
+        grid("tiny")
+
+
+def test_rank_by_median_corr_over_large_sharpe():
+    ca, cb, cc, cd = (Conventions(pnl_lag=k) for k in range(4))
+    a = [F("A", 0.9), F("B", 0.6), F("L", 0.99)]  # median over A, B = 0.75 (L's 0.99 does not count)
+    b = [F("A", 0.8), F("B", 0.8), F("L", 0.0), F("V", NAN, missing=("vwap",))]  # 0.8; V is not evaluable
+    c = [F("A", NAN), F("B", NAN)]  # a nan correlation counts as -1
+    d = [F("L", 0.99)]  # no alpha with |BRAIN Sharpe| >= 0.5: score nan, last
+    ranked = rank([(cd, d), (ca, a), (cc, c), (cb, b)], SH)
+    assert [r[0] for r in ranked] == [cb, ca, cc, cd]
+    assert [r[2] for r in ranked[:3]] == [pytest.approx(0.8), pytest.approx(0.75), -1.0] and math.isnan(ranked[3][2])
+
+
+# --- evaluate() on a synthetic store against synthetic "BRAIN" files made from our own simulation ---
+
+DAYS = [date(2020, 12, d) for d in (21, 22, 23, 24, 28, 29, 30, 31)] + [date(2021, 1, d) for d in (4, 5, 6, 7, 8, 11)]
+SECS = (1, 2, 3, 4, 5, 6)
+SETTINGS = SimSettings(startDate="2020-12-21", endDate="2021-01-08", truncation=0.3)
+CONV = Conventions(booksize=1e6, excluded_windows=())
+
+
+@pytest.fixture
+def synth(tmp_path):
+    root, calib = tmp_path / "store", tmp_path / "calib"
+    rng = np.random.default_rng(7)
+    write_calendar(root, DAYS)
+    put_matrix(root, "sig", DAYS, rng.normal(size=(len(DAYS), len(SECS))).tolist(), SECS)
+    put_matrix(root, "returns", DAYS, (0.02 * rng.normal(size=(len(DAYS), len(SECS)))).tolist(), SECS)
+    put_field(root, "vwap", [(d, s, None) for d in DAYS for s in SECS])  # all null, like vwap before TAQ
+    put_universe(root, "top3000", [(d, s) for d in DAYS for s in SECS])
+    store = FeatureStore(root)
+    res = simulate("sig", SETTINGS, store, CONV)
+    m, y = metrics(res), yearly(res)
+    cum = res.pnl.select("date", pnl=pl.col("pnl").cum_sum())
+    # A1: BRAIN = us. A2: BRAIN Sharpe +0.3, turnover x1.25, fitness -0.1, PnL and yearly signs flipped.
+    # A3: references the all-null vwap.
+    brain = {
+        "A1": ("sig", m.sharpe, m.turnover, m.fitness, cum, y["sharpe"]),
+        "A2": ("sig", m.sharpe + 0.3, m.turnover * 1.25, m.fitness - 0.1, cum.with_columns(-pl.col("pnl")),
+               -y["sharpe"]),
+        "A3": ("rank(vwap - sig)", 1.0, 0.5, 0.5, cum, y["sharpe"]),
+    }
+    (calib / "pnl").mkdir(parents=True)
+    pl.DataFrame([{"id": k, "expression": v[0], "sharpe": v[1], "turnover_pct": 100 * v[2], "fitness": v[3],
+                   "returns_pct": 1.0} for k, v in brain.items()]).write_csv(calib / "summary.csv")
+    pl.concat([pl.DataFrame({"id": k, "year": y["year"], "sharpe": v[5]}) for k, v in brain.items()]).write_csv(
+        calib / "yearly.csv")
+    settings = {f"settings.{k}": v for k, v in SETTINGS.to_brain().items()}
+    pl.DataFrame([{"id": k, "alpha_id": f"x{k}", **settings} for k in brain]).write_csv(calib / "matched.csv")
+    for k, v in brain.items():
+        v[4].write_csv(calib / "pnl" / f"{k}.csv")
+    return root, calib, res
+
+
+def test_load_brain_synthetic(synth):
+    root, calib, res = synth
+    b = load_brain(calib)
+    assert list(b) == ["A1", "A2", "A3"] and b["A3"].expression == "rank(vwap - sig)"
+    assert b["A1"].settings == SETTINGS
+    assert b["A1"].pnl["pnl"].to_list() == pytest.approx(res.pnl["pnl"].to_list())  # cumulative -> daily
+    assert b["A1"].yearly_sharpe == dict(zip(*yearly(res).select("year", "sharpe")))
+
+
+def test_evaluate_synthetic(synth):
+    root, calib, res = synth
+    fits = {f.id: f for f in evaluate(CONV, FeatureStore(root), calib)}
+    assert list(fits) == ["A1", "A2", "A3"]
+    a1, a2, a3 = fits["A1"], fits["A2"], fits["A3"]
+    assert a1.missing == () and a1.pnl_corr == pytest.approx(1.0)
+    assert (a1.sharpe_err, a1.turnover_rel_err, a1.fitness_err) == (pytest.approx(0, abs=1e-12),) * 3
+    assert a1.yearly_sign_match == 2  # both years (2020, 2021)
+    assert a2.pnl_corr == pytest.approx(-1.0) and a2.sharpe_err == pytest.approx(-0.3)  # ours - BRAIN
+    assert a2.turnover_rel_err == pytest.approx(1 / 1.25 - 1) and a2.fitness_err == pytest.approx(0.1)
+    assert a2.yearly_sign_match == 0
+    assert a3.missing == ("vwap",) and math.isnan(a3.pnl_corr) and a3.yearly_sign_match == 0
+    assert [f.id for f in evaluate(CONV, FeatureStore(root), calib, ids=["A2"])] == ["A2"]
+
+
+def test_worker_task_uses_rule_universe_file(synth, tmp_path):
+    root, calib, _ = synth
+    members = pl.DataFrame({"date": [d for d in DAYS for s in SECS[:4]], "sec_id": [s for _ in DAYS for s in SECS[:4]]},
+                           schema={"date": pl.Date, "sec_id": pl.Int64})
+    path = tmp_path / "top3000.parquet"
+    members.write_parquet(path)
+    rule = UniverseRule(rebalance="quarterly")
+    conv = replace(CONV, universe_rule=rule)
+    calibrate._init_worker(str(root), {rule: {"TOP3000": str(path)}}, str(calib))
+    i, ids, fits, (rss_mb, commit_mb), seconds, pid = calibrate._evaluate_task(5, conv, ["A1"])
+    assert (i, ids, pid) == (5, ["A1"], os.getpid()) and seconds >= 0
+    assert rss_mb is None or rss_mb > 0
+    expected = evaluate(conv, FeatureStore(root).with_universes({"TOP3000": members}), calib, ids=["A1"])
+    assert fits == expected
+    assert fits != evaluate(conv, FeatureStore(root), calib, ids=["A1"])  # 4-name universe differs from the file
+
+
+# --- finish(): ranking, acceptance, conventions yaml (unless dry run), report locally + upload ---
+
+
+class FakeLake:
+    def __init__(self, root: Path):
+        self.root, self.puts = root, []
+
+    def local_path(self, key: str) -> Path:
+        return self.root / key
+
+    def put_file(self, local: Path, key: str) -> None:
+        self.puts.append((Path(local), key))
+
+
+def _brain_stub():
+    s = SimSettings(startDate="2019-01-01", endDate="2023-12-31")
+    return {k: calibrate.BrainAlpha(k, "close", s, v, 0.5, 0.4, {}, pl.DataFrame()) for k, v in SH.items()}
+
+
+@pytest.mark.parametrize("dry_run", [True, False])
+def test_finish_writes_report_and_conventions(tmp_path, dry_run):
+    yaml_path = tmp_path / "sim_conventions.yaml"
+    Conventions().dump(yaml_path)
+    before = yaml_path.read_text(encoding="utf-8")
+    worse, better = Conventions(pnl_lag=1), Conventions(pnl_lag=0, price_adjustment="raw")
+    vwap = F("V", NAN, NAN, NAN, NAN, 0, missing=("vwap",))
+    results = [(worse, [F("A", 0.5), F("B", 0.5), vwap]), (better, [F("A", 0.9), F("B", 0.6, s=0.25), vwap])]
+    lake = FakeLake(tmp_path / "lake")
+    key = "alphalab/reports/calibration/2026-12-01-smoke.md"
+    code = finish(results, _brain_stub(), dry_run=dry_run, conventions_path=yaml_path, client=lake,
+                  report_key=key, meta={"runtime": "1 s"})
+    assert code == 1  # B: corr 0.6 < 0.70 and sharpe_err 0.25
+    if dry_run:
+        assert yaml_path.read_text(encoding="utf-8") == before
+    else:
+        assert Conventions.load(yaml_path) == better
+    report = lake.local_path(key)
+    assert lake.puts == [(report, key)]
+    text = report.read_text(encoding="utf-8")
+    assert "Not evaluable" in text and "V | vwap" in text
+    assert text.index("Not evaluable") < text.index("Per-alpha")  # listed prominently, before the tables
+    assert "B: pnl_corr 0.600" in text and "B: sharpe_err +0.250" in text
+    assert ("dry run" in text) == dry_run and "1 s" in text
+    assert "| pnl_lag | price_adjustment | vwap_source | truncation_mode | rebalance | pasteurize_inputs |" in text
+    assert "| 1 | 0 | raw | rth | clip_rescale_iter | monthly | True | 0.750 | 0.600 | 3 |" in text  # best first
+
+
+# --- local-only checks: BRAIN calibration files and the lake mirror ---
+
+
+def test_load_brain_real():
+    if not (CALIB / "pnl").is_dir():
+        pytest.skip("configs/brain_calibration/ absent (local BRAIN data only)")
+    b = load_brain(CALIB)
+    assert sorted(b) == sorted(CALIB_EXPRESSIONS)
+    assert {k: v.expression for k, v in b.items()} == CALIB_EXPRESSIONS
+    for a in b.values():
+        assert (a.settings.universe, a.settings.delay, a.settings.startDate, a.settings.endDate) == (
+            "TOP3000", 1, "2019-01-01", "2023-12-31")
+        assert a.pnl.height == 1236 and a.pnl["date"].dtype == pl.Date
+        assert a.pnl.filter(pl.col("date").is_between(date(2020, 3, 2), date(2020, 3, 31))).is_empty()
+        assert sorted(a.yearly_sharpe) == [2019, 2020, 2021, 2022, 2023]
+
+
+def _mirror_store() -> FeatureStore:
+    from dotenv import dotenv_values  # read .env without changing os.environ for other tests
+
+    base = os.getenv("LOCAL_STORAGE_PATH") or dotenv_values().get("LOCAL_STORAGE_PATH")
+    if not base:
+        pytest.skip("LOCAL_STORAGE_PATH unset (no lake mirror)")
+    store = FeatureStore(Path(os.path.expanduser(base)) / "lake" / "alphalab")
+    if not {"close", "adjfactor", "returns"} <= store.fields() or not (store.root / "master").is_dir():
+        pytest.skip("lake mirror without features/master")
+    return store
+
+
+@pytest.mark.parametrize("ticker", ["AAPL", "TSLA"])
+def test_real_split_continuity(ticker):
+    store = _mirror_store()
+    before, split = date(2020, 8, 28), date(2020, 8, 31)  # AAPL 4:1 and TSLA 5:1 splits, effective 08-31
+    listings = pl.read_parquet(store.root / "master" / "listings.parquet")
+    sid = listings.filter((pl.col("ticker") == ticker) & (pl.col("valid_from") <= before)
+                          & (pl.col("valid_to").is_null() | (pl.col("valid_to") >= split)))["sec_id"].unique()
+    assert sid.len() == 1, sid
+    col = str(sid[0])
+    lo, hi = date(2020, 8, 3), date(2020, 9, 30)
+    adj = store.load("close", lo, hi, adjust="backadjusted").filter(pl.col("date").is_in([before, split]))[col]
+    raw = store.load("close", lo, hi).filter(pl.col("date").is_in([before, split]))[col]
+    ret = store.load("returns", lo, hi).filter(pl.col("date") == split)[col][0]
+    step = math.log(adj[1] / adj[0])
+    assert abs(math.log(raw[1] / raw[0])) > 1.0  # the raw series jumps by the split ratio
+    assert abs(step - math.log1p(ret)) < 0.01  # back-adjusted step = the day's total return, no split jump
+    if ticker == "AAPL":  # TSLA really rose 12.6% on 08-31 (CRSP return 0.1257): |log ratio| 0.118, so no < 0.1
+        assert abs(step) < 0.1
+
+
+def test_cli_sim_calibrate_args():
+    from alphalab import cli
+
+    args = cli._build_parser().parse_args(["sim", "calibrate", "--grid-size", "smoke", "--dry-run", "--workers", "2"])
+    assert (args.grid_size, args.dry_run, args.workers) == ("smoke", True, 2)
+    assert args.handler is cli.SUBCOMMANDS["sim"]["calibrate"][1]
+    d = cli._build_parser().parse_args(["sim", "calibrate"])
+    assert (d.grid_size, d.dry_run, d.workers) == ("full", False, None)  # None -> calibrate.default_workers()
+    with pytest.raises(SystemExit):
+        cli._build_parser().parse_args(["sim", "calibrate", "--grid-size", "tiny"])
+
+
+@pytest.mark.parametrize("avail_gb, expected", [(100.0, 3), (15.0, 2), (14.5, 2), (14.0, 1), (2.0, 1)])
+def test_default_workers_fit_budget_and_available_memory(monkeypatch, avail_gb, expected):
+    psutil = pytest.importorskip("psutil")
+    monkeypatch.setattr(psutil, "virtual_memory", lambda: type("VM", (), {"available": avail_gb * 2**30})())
+    monkeypatch.setattr(os, "cpu_count", lambda: 16)
+    # min(20 GB budget, available - 1.5 GB reserve) // 6.5 GB per worker, at least 1
+    assert calibrate.default_workers() == expected

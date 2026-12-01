@@ -69,12 +69,30 @@ class FeatureStore:
         self._frames = _LRU(_WINDOW_CACHE)  # (kind, name, start, end, adjust) -> DataFrame
         self._meta = _LRU(32)  # (start, end) -> (sessions, sec_ids)
         self._calendar: np.ndarray | None = None
+        self._memory: dict[str, pl.DataFrame] = {}  # universe name -> long (date, sec_id); see with_universes
 
     @classmethod
     def from_env(cls) -> FeatureStore:
         from alphalab.lake.client import LakeClient
 
         return cls(LakeClient.from_env().local_path("alphalab"))
+
+    def with_universes(self, universes: dict[str, pl.DataFrame]) -> FeatureStore:
+        """A view of this store whose universes ``universes`` (name -> long ``date``, ``sec_id`` membership) are
+        served from memory instead of ``universe/`` files; other names still come from files.
+
+        The view's ``universe()`` and its window columns (``columns()`` and every frame's columns, which follow
+        TOP3000) use them. It shares this store's feature year cache; window caches are its own.
+        """
+        memory = dict(self._memory)
+        for name, df in universes.items():
+            key = name.upper()
+            if key not in UNIVERSES:
+                raise KeyError(f"unknown universe {name!r}; valid: {', '.join(UNIVERSES)}")
+            memory[key] = df.select(pl.col("date").cast(pl.Date), pl.col("sec_id").cast(pl.Int64))
+        view = FeatureStore(self.root)
+        view._years, view._calendar, view._memory = self._years, self._calendar, memory
+        return view
 
     def fields(self) -> set[str]:
         d = self.root / "features"
@@ -103,10 +121,15 @@ class FeatureStore:
 
     def _uyear(self, name: str, year: int):
         def make():
-            p = self.root / "universe" / name.lower() / f"year={year}.parquet"
-            if not p.exists():
-                return None
-            df = pl.read_parquet(p, columns=["date", "sec_id"])
+            if name in self._memory:
+                df = self._memory[name].filter(pl.col("date").dt.year() == year)
+                if df.is_empty():
+                    return None
+            else:
+                p = self.root / "universe" / name.lower() / f"year={year}.parquet"
+                if not p.exists():
+                    return None
+                df = pl.read_parquet(p, columns=["date", "sec_id"])
             return df["date"].to_numpy(), df["sec_id"].to_numpy().astype(np.int64)
 
         return self._uyears.lookup((name, year), make)

@@ -111,3 +111,38 @@ def test_no_factor_in_window_is_unadjusted(root):
 def test_unknown_universe_raises_keyerror(root):
     with pytest.raises(KeyError, match="TOP3000"):
         FeatureStore(root).universe("TOP999", D[0], D[3])
+
+
+def _members(rows) -> pl.DataFrame:
+    return pl.DataFrame({"date": [r[0] for r in rows], "sec_id": [r[1] for r in rows]},
+                        schema={"date": pl.Date, "sec_id": pl.Int64})
+
+
+def test_with_universes_serves_memory_membership_and_columns(root):
+    s = FeatureStore(root)
+    view = s.with_universes({"top3000": _members([(d, 1) for d in D] + [(D[2], 4)])})
+    assert view.columns(D[0], D[3]) == ["1", "4"]  # window columns from the in-memory TOP3000
+    m = view.universe("TOP3000", D[0], D[3])
+    assert m.columns == ["date", "1", "4"]
+    assert m["1"].to_list() == [True] * 4 and m["4"].to_list() == [False, False, True, False]
+    close = view.load("close", D[0], D[3])
+    assert close.columns == ["date", "1", "4"] and close["1"].to_list() == [10.0, 11.0, 12.0, 13.0]
+    assert close["4"].null_count() == 4
+    # names not given come from files; the base store is unchanged
+    assert view.universe("TOP1000", D[0], D[3])["1"].to_list() == [True] * 4
+    assert s.columns(D[0], D[3]) == ["1", "2", "3"]
+    assert s.universe("TOP3000", D[0], D[3]).columns == ["date", "1", "2", "3"]
+
+
+def test_with_universes_shares_feature_year_cache(root):
+    s = FeatureStore(root)
+    s.load("close", D[0], D[3])
+    for p in (root / "features" / "close").glob("*.parquet"):
+        p.unlink()  # from now on only the shared year cache can serve close
+    view = s.with_universes({"TOP3000": _members([(d, 2) for d in D])})
+    assert view.load("close", D[0], D[3])["2"].to_list() == [None, 21.0, 22.0, 23.0]
+
+
+def test_with_universes_rejects_unknown_name(root):
+    with pytest.raises(KeyError, match="TOP3000"):
+        FeatureStore(root).with_universes({"TOP999": _members([(D[0], 1)])})
