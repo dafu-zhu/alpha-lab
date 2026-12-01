@@ -140,8 +140,11 @@ def _cmd_lake_verify(args) -> int:
 
 
 def _cmd_build_master(args) -> int:
+    import logging
+
     import polars as pl
 
+    logging.basicConfig(level=logging.INFO, format="%(message)s")
     from alphalab.build.master import build_master
     from alphalab.lake.client import LakeClient
 

@@ -13,12 +13,15 @@ from __future__ import annotations
 
 import datetime as dt
 import json
+import logging
 import subprocess
 from pathlib import Path
 
 import polars as pl
 
 from alphalab.lake.client import LakeClient
+
+log = logging.getLogger(__name__)
 
 HISTORY_START = dt.date(2009, 1, 1)
 LAKE_START = dt.date(2021, 1, 4)
@@ -33,7 +36,6 @@ RAW_KEYS = {
     "lake_listings": LAKE_MASTER + "listings.parquet",
     "lake_id_map": LAKE_MASTER + "id_map.parquet",
     "stocknames": WRDS + "crsp_m_stock/stocknames_v2/",
-    "stksecurityinfohist": WRDS + "crsp_m_stock/stksecurityinfohist/",
     "dsi": WRDS + "crsp_m_stock/dsi/",
     "ccm": WRDS + "crsp_a_ccm/ccmxpf_lnkhist/",
     "hgic": WRDS + "comp/co_hgic/",
@@ -41,8 +43,8 @@ RAW_KEYS = {
     "opcrsphist": WRDS + "wrdsapps_link_crsp_optionm/opcrsphist/",
     "taqmclink": WRDS + "wrdsapps_link_crsp_taqm/taqmclink/",
 }
-# Mirrored and recorded in .meta, but not read: stksecurityinfohist (ticker history is
-# already covered by stocknames_v2) and lake id_map (ids are re-derived from sources).
+# lake id_map is read only for its permno entries (sec_id resolution); other ids are
+# re-derived from the raw sources.
 
 CRSP_EXCHANGE = {"N": "NYSE", "A": "AMEX", "Q": "NASDAQ", "R": "ARCA", "B": "BATS", "I": "IEX"}
 CRSP_SECURITY_TYPE = {"COM": "common_stock", "ETF": "etf", "CEF": "closed_end_fund"}
@@ -81,21 +83,48 @@ def assert_no_overlap(df: pl.DataFrame, start: str = "valid_from", end: str = "v
         raise MasterBuildError(f"{bad.height} overlapping ranges, e.g. sec_id {bad['sec_id'][0]}")
 
 
-def resolve_sec_ids(lake_securities: pl.DataFrame, crsp_permnos: pl.Series) -> pl.DataFrame:
-    """permno -> sec_id: lake id when the lake knows the permno, else the permno itself."""
-    known = lake_securities.filter(pl.col("permno").is_not_null()).select(
+def resolve_sec_ids(
+    lake_securities: pl.DataFrame, crsp_permnos: pl.Series, lake_id_map: pl.DataFrame | None = None
+) -> pl.DataFrame:
+    """permno -> sec_id, with a ``predecessor`` flag. Rules, in order:
+
+    1. the lake id_map's permno entry;
+    2. the lake security whose ``permno`` equals P;
+    3. a lake sec_id S == P: if that security has a different non-null permno it is the same
+       entity under its predecessor permno (predecessor=True); a null permno is a genuine
+       collision and raises;
+    4. otherwise sec_id = P.
+    """
+    perm = crsp_permnos.cast(pl.Int64).unique().to_frame("permno")
+    by_id_map = (
+        lake_id_map.filter(pl.col("key_type") == "permno").select(
+            pl.col("key").cast(pl.Int64).alias("permno"), pl.col("sec_id").cast(pl.Int64)
+        )
+        if lake_id_map is not None
+        else pl.DataFrame(schema={"permno": pl.Int64, "sec_id": pl.Int64})
+    )
+    by_sec = lake_securities.filter(pl.col("permno").is_not_null()).select(
         pl.col("permno").cast(pl.Int64), pl.col("sec_id").cast(pl.Int64)
     )
-    perm = crsp_permnos.cast(pl.Int64).unique().to_frame("permno")
-    fresh = perm.join(known, on="permno", how="anti")
-    taken = set(lake_securities["sec_id"].to_list())
-    clash = sorted(set(fresh["permno"].to_list()) & taken)
+    known = pl.concat([by_id_map, by_sec]).unique("permno", keep="first", maintain_order=True)
+    rest = perm.join(known, on="permno", how="anti")
+    lake_ids = lake_securities.select(
+        pl.col("sec_id").cast(pl.Int64).alias("permno"), pl.col("permno").alias("lake_permno")
+    )
+    hit = rest.join(lake_ids, on="permno")  # lake sec_id S == P
+    clash = hit.filter(pl.col("lake_permno").is_null())["permno"].sort().to_list()
     if clash:
         raise MasterBuildError(
-            f"{len(clash)} CRSP permnos equal a lake sec_id of a different security: {clash[:20]}"
+            f"{len(clash)} CRSP permnos equal a lake-generated sec_id (null permno): {clash[:20]}"
         )
-    out = pl.concat([known, fresh.with_columns(sec_id=pl.col("permno"))])
-    return out.join(perm, on="permno", how="semi").sort("permno")
+    fresh = rest.with_columns(sec_id=pl.col("permno"))  # rules 3 (predecessor) and 4
+    out = pl.concat([known.join(perm, on="permno", how="semi"), fresh])
+    # predecessor: the resolved sec_id's lake security carries a different permno
+    lake_perm = lake_securities.select(pl.col("sec_id").cast(pl.Int64), pl.col("permno").alias("lake_permno"))
+    out = out.join(lake_perm, on="sec_id", how="left").with_columns(
+        predecessor=pl.col("lake_permno").is_not_null() & (pl.col("lake_permno") != pl.col("permno"))
+    )
+    return out.select("permno", "sec_id", "predecessor").sort("permno")
 
 
 # -------------------------------------------------------------------- listings
@@ -225,8 +254,20 @@ def build_id_map(
     optionm: pl.LazyFrame,
     taq: pl.LazyFrame,
     sec_map: pl.DataFrame,
+    predecessors: pl.DataFrame | None = None,
 ) -> pl.DataFrame:
     smap = sec_map.lazy()
+    pred = (predecessors if predecessors is not None else sec_map.clear()).lazy().select("permno", "sec_id")
+    pred_rows = (
+        crsp_names.with_columns(pl.col("permno").cast(pl.Int64))
+        .join(pred, on="permno")
+        .group_by("sec_id", "permno")
+        .agg(
+            pl.col("namedt").min().clip(lower_bound=HISTORY_START).alias("valid_from"),
+            pl.col("nameenddt").max().alias("valid_to"),
+        )
+        .select("sec_id", pl.col("permno").alias("id_value"), "valid_from", "valid_to")
+    )
 
     def via_permno(lf: pl.LazyFrame, col: str = "permno") -> pl.LazyFrame:
         return lf.with_columns(pl.col(col).cast(pl.Int64).alias("permno")).join(smap, on="permno")
@@ -244,6 +285,7 @@ def build_id_map(
         .select("sec_id", pl.col("cusip8").alias("id_value"), pl.lit(LAKE_START).alias("valid_from"), OPEN.alias("valid_to"))
     )
     parts = [
+        _typed(pred_rows, "permno", "crsp_ciz+lake_predecessor"),
         static(securities, "permno", "permno", "master:securities"),
         static(securities, "permco", "permco", "master:securities"),
         static(lake_first, "cik", "cik", "lake:securities"),
@@ -376,13 +418,18 @@ def build_master(client: LakeClient, out_root: Path) -> dict[str, Path]:
         .unique()
         .collect()["permno"]
     )
-    sec_map = resolve_sec_ids(lake_sec, crsp_permnos)
+    resolved = resolve_sec_ids(lake_sec, crsp_permnos, pl.read_parquet(dirs["lake_id_map"]))
+    sec_map = resolved.select("permno", "sec_id")
+    predecessors = resolved.filter(pl.col("predecessor"))
+    log.info("predecessor permnos mapped to lake sec_ids: %d", predecessors.height)
+    for r in predecessors.head(20).iter_rows(named=True):
+        log.info("  permno %d -> sec_id %d", r["permno"], r["sec_id"])
 
     listings = build_listings(names, lake_lst, sec_map.lazy())
     securities = build_securities(lake_sec, names, sec_map)
     id_map = build_id_map(
         securities, listings, names, lake_sec, ccm,
-        _scan(dirs["ibcrsphist"]), _scan(dirs["opcrsphist"]), _scan(dirs["taqmclink"]), sec_map,
+        _scan(dirs["ibcrsphist"]), _scan(dirs["opcrsphist"]), _scan(dirs["taqmclink"]), sec_map, predecessors,
     )
     classification = build_classification(gics_via_ccm(hgic, ccm, sec_map.lazy()), listings)
     calendar = _scan(dirs["dsi"]).select(pl.col("date").cast(pl.Date)).unique().sort("date").collect()
@@ -396,6 +443,8 @@ def build_master(client: LakeClient, out_root: Path) -> dict[str, Path]:
     }
     meta_base = {
         "raw_keys": RAW_KEYS,
+        "ranges": "inclusive [from, to]; null end = open",
+        "predecessor_permnos": predecessors.height,
         "git_commit": _git_commit(),
         "built_at": dt.datetime.now(dt.timezone.utc).isoformat(),
     }

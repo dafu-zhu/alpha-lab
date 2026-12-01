@@ -8,23 +8,45 @@ from alphalab.build import master as m
 D = dt.date
 
 
+def _perm(*v):
+    return pl.Series(v, dtype=pl.Int64)
+
+
 def test_sec_id_uses_lake_id_when_permno_known():
     lake = pl.DataFrame({"sec_id": [5, 7], "permno": [100, None]}, schema={"sec_id": pl.Int64, "permno": pl.Int64})
-    out = m.resolve_sec_ids(lake, pl.Series([100], dtype=pl.Int64))
-    assert out.to_dicts() == [{"permno": 100, "sec_id": 5}]
+    out = m.resolve_sec_ids(lake, _perm(100))
+    assert out.to_dicts() == [{"permno": 100, "sec_id": 5, "predecessor": False}]
+
+
+def test_sec_id_prefers_lake_id_map():
+    lake = pl.DataFrame({"sec_id": [5], "permno": [100]})
+    idm = pl.DataFrame({"key_type": ["permno", "cusip"], "key": ["150", "x"], "sec_id": [5, 5]})
+    out = m.resolve_sec_ids(lake, _perm(100, 150), idm).sort("permno")
+    assert out["sec_id"].to_list() == [5, 5]
+    assert out["predecessor"].to_list() == [False, True]
 
 
 def test_sec_id_falls_back_to_permno():
     lake = pl.DataFrame({"sec_id": [5], "permno": [100]})
-    out = m.resolve_sec_ids(lake, pl.Series([100, 200], dtype=pl.Int64)).sort("permno")
-    assert out.to_dicts() == [{"permno": 100, "sec_id": 5}, {"permno": 200, "sec_id": 200}]
+    out = m.resolve_sec_ids(lake, _perm(100, 200)).sort("permno")
+    assert out.select("permno", "sec_id").to_dicts() == [{"permno": 100, "sec_id": 5}, {"permno": 200, "sec_id": 200}]
 
 
 def test_sec_id_collision_raises():
-    # lake sec_id 200 belongs to permno 300; CRSP permno 200 is a different security
-    lake = pl.DataFrame({"sec_id": [200], "permno": [300]})
+    # lake-generated sec_id (null permno) equals a CRSP permno of some other security
+    lake = pl.DataFrame({"sec_id": [200], "permno": [None]}, schema={"sec_id": pl.Int64, "permno": pl.Int64})
     with pytest.raises(m.MasterBuildError, match="200"):
-        m.resolve_sec_ids(lake, pl.Series([200, 300], dtype=pl.Int64))
+        m.resolve_sec_ids(lake, _perm(200, 300))
+
+
+def test_predecessor_permno_maps_to_lake_sec_id():
+    # WKEY (CRSP permno 19147) became WQEY (permno 29907); the lake keeps sec_id 19147
+    lake = pl.DataFrame({"sec_id": [19147], "permno": [29907]})
+    out = m.resolve_sec_ids(lake, _perm(19147, 29907)).sort("permno")
+    assert out.to_dicts() == [
+        {"permno": 19147, "sec_id": 19147, "predecessor": True},
+        {"permno": 29907, "sec_id": 19147, "predecessor": False},
+    ]
 
 
 def _crsp_names():
