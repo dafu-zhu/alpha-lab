@@ -37,6 +37,7 @@ RAW_KEYS = {
     "lake_listings": LAKE_MASTER + "listings.parquet",
     "lake_id_map": LAKE_MASTER + "id_map.parquet",
     "stocknames": WRDS + "crsp_m_stock/stocknames_v2/",
+    "dsf_v2": WRDS + "crsp_m_stock/dsf_v2/",
     "ccm": WRDS + "crsp_a_ccm/ccmxpf_lnkhist/",
     "hgic": WRDS + "comp/co_hgic/",
     "ibcrsphist": WRDS + "wrdsapps_link_crsp_ibes/ibcrsphist/",
@@ -50,8 +51,25 @@ CRSP_EXCHANGE = {"N": "NYSE", "A": "AMEX", "Q": "NASDAQ", "R": "ARCA", "B": "BAT
 CRSP_SECURITY_TYPE = {"COM": "common_stock", "ETF": "etf", "CEF": "closed_end_fund"}
 IBES_MAX_SCORE = 5  # ibcrsphist score 1 = best; 6 = weak match
 UTC_US = pl.Datetime("us", "UTC")
-ID_COLS = ["sec_id", "id_type", "id_value", "valid_from", "valid_to", "source"]
+ID_COLS = ["sec_id", "id_type", "id_value", "valid_from", "valid_to", "source", "available_at"]
 OPEN = pl.lit(None, dtype=pl.Date)
+
+
+def avail_at(col: str) -> pl.Expr:
+    """Midnight America/New_York on a date column, in UTC (approximates knowledge time by effective date)."""
+    return (
+        pl.col(col)
+        .cast(pl.Datetime("us"))
+        .dt.replace_time_zone("America/New_York")
+        .dt.convert_time_zone("UTC")
+        .alias("available_at")
+    )
+
+
+def symbol_expr() -> pl.Expr:
+    """Lake ticker format: sym_root, plus " " + sym_suffix when a suffix exists."""
+    has_suffix = pl.col("sym_suffix").is_not_null() & (pl.col("sym_suffix") != "")
+    return pl.when(has_suffix).then(pl.col("sym_root") + " " + pl.col("sym_suffix")).otherwise(pl.col("sym_root"))
 
 
 class MasterBuildError(Exception):
@@ -128,23 +146,60 @@ def resolve_sec_ids(
 
 
 # -------------------------------------------------------------------- listings
-def _crsp_rows(crsp_names: pl.LazyFrame, sec_map: pl.LazyFrame) -> pl.LazyFrame:
-    """CRSP name rows with sec_id, clipped to [HISTORY_START, CRSP_END]."""
+def _crsp_rows(crsp_names: pl.LazyFrame, sec_map: pl.LazyFrame, clip_end: bool = True) -> pl.LazyFrame:
+    """CRSP name rows with sec_id, clipped to [HISTORY_START, CRSP_END] (end clip optional)."""
     return (
         crsp_names.with_columns(pl.col("permno").cast(pl.Int64))
         .join(sec_map.select("permno", "sec_id"), on="permno")
         .with_columns(
             valid_from=pl.col("namedt").clip(lower_bound=HISTORY_START),
-            valid_to=pl.col("nameenddt").clip(upper_bound=CRSP_END),
+            valid_to=pl.col("nameenddt").clip(upper_bound=CRSP_END) if clip_end else pl.col("nameenddt"),
         )
         .filter(pl.col("valid_from") <= pl.col("valid_to"))
     )
 
 
-def build_listings(crsp_names: pl.LazyFrame, lake_listings: pl.LazyFrame, sec_map: pl.LazyFrame) -> pl.DataFrame:
-    crsp = _crsp_rows(crsp_names, sec_map).select(
+def taq_symbol_lookup(taq: pl.LazyFrame) -> pl.LazyFrame:
+    """(permno, ticker) -> lake-format symbol, taking the most recent TAQ spelling."""
+    return (
+        taq.select(
+            pl.col("permno").cast(pl.Int64),
+            "ticker",
+            symbol_expr().alias("symbol"),
+            "date",
+        )
+        .group_by("permno", "ticker", "symbol")
+        .agg(pl.col("date").max().alias("last"))
+        .sort("last")
+        .group_by("permno", "ticker")
+        .agg(pl.col("symbol").last())
+    )
+
+
+def build_listings(
+    crsp_names: pl.LazyFrame,
+    lake_listings: pl.LazyFrame,
+    sec_map: pl.LazyFrame,
+    symbols: pl.LazyFrame | None = None,
+) -> pl.DataFrame:
+    # CRSP marks non-trading periods tradingstatusflg='X' (null ticker); they are not listings
+    trading = crsp_names.filter(pl.col("tradingstatusflg").is_null() | (pl.col("tradingstatusflg") != "X"))
+    rows = _crsp_rows(trading, sec_map)
+    if symbols is not None:
+        rows = rows.join(symbols, on=["permno", "ticker"], how="left", suffix="_taq")
+    else:
+        rows = rows.with_columns(symbol=pl.lit(None, dtype=pl.String))
+    # no TAQ row: reuse the lake's own spelling of the same ticker for this security (CRSP drops the space)
+    spelled = (
+        lake_listings.select("sec_id", pl.col("ticker").alias("lake_ticker"))
+        .filter(pl.col("lake_ticker").str.contains(" "))
+        .unique()
+        .with_columns(ticker=pl.col("lake_ticker").str.replace_all(" ", ""))
+    )
+    rows = rows.join(spelled, on=["sec_id", "ticker"], how="left")
+    crsp = rows.select(
         "sec_id",
-        "ticker",
+        pl.coalesce("symbol", "lake_ticker", "ticker").alias("ticker"),
         pl.col("primaryexch").replace_strict(CRSP_EXCHANGE, default="OTHER").alias("exchange"),
         pl.col("shareclass").alias("share_class"),
         "valid_from",
@@ -215,15 +270,7 @@ def taq_ranges(taq: pl.LazyFrame) -> pl.LazyFrame:
 
     "Consecutive" means consecutive trading days as seen in the table itself.
     """
-    has_suffix = pl.col("sym_suffix").is_not_null() & (pl.col("sym_suffix") != "")
-    t = taq.select(
-        "date",
-        pl.col("permno").cast(pl.Int64),
-        pl.when(has_suffix)
-        .then(pl.col("sym_root") + "." + pl.col("sym_suffix"))
-        .otherwise(pl.col("sym_root"))
-        .alias("id_value"),
-    ).unique()
+    t = taq.select("date", pl.col("permno").cast(pl.Int64), symbol_expr().alias("id_value")).unique()
     days = t.select("date").unique().sort("date").with_row_index("rank")
     keys = ["permno", "id_value"]
     t = t.join(days, on="date").sort([*keys, "rank"])
@@ -241,7 +288,57 @@ def _typed(lf: pl.LazyFrame, id_type: str, source: str) -> pl.LazyFrame:
     lf = lf.filter(pl.col("id_value").is_not_null()).with_columns(
         pl.col("id_value").cast(pl.String), pl.lit(id_type).alias("id_type"), pl.lit(source).alias("source")
     )
-    return collapse_ranges(lf, ["sec_id", "id_type", "id_value", "source"]).select(ID_COLS)
+    out = collapse_ranges(lf, ["sec_id", "id_type", "id_value", "source"])
+    return out.with_columns(avail_at("valid_from")).select(ID_COLS)
+
+
+def cusip8_parts(
+    crsp_names: pl.LazyFrame, sec_map: pl.LazyFrame, lake_securities: pl.DataFrame
+) -> tuple[pl.LazyFrame, pl.LazyFrame]:
+    """Point-in-time cusip8 ranges: (crsp history for permno securities, lake-only securities).
+
+    CRSP history is clipped only at HISTORY_START, so it stays valid after 2021. The lake only
+    knows the current cusip8, so for securities without a permno it is bounded by their trading dates.
+    Lake-only lines that clash with CRSP on the same dates are dropped (CRSP wins).
+    """
+    crsp = _crsp_rows(crsp_names.filter(pl.col("cusip").is_not_null()), sec_map, clip_end=False).select(
+        "sec_id", pl.col("cusip").alias("id_value"), "valid_from", "valid_to"
+    )
+    lake = (
+        lake_securities.lazy()
+        # when-issued lines trade under their parent's CUSIP by design, so they get no cusip8 of their own
+        .filter(pl.col("permno").is_null() & pl.col("cusip8").is_not_null() & (pl.col("security_type") != "when_issued"))
+        .select(
+            "sec_id",
+            pl.col("cusip8").alias("id_value"),
+            pl.max_horizontal(pl.col("first_trading_date").fill_null(LAKE_START), pl.lit(LAKE_START)).alias("valid_from"),
+            pl.when(pl.col("is_active")).then(None).otherwise(pl.col("last_trading_date")).alias("valid_to"),
+        )
+    )
+    # CRSP is authoritative: a lake-only line that shares a cusip8 with a CRSP security on the same dates is dropped
+    ref = crsp.select("id_value", pl.col("valid_from").alias("_f"), pl.col("valid_to").fill_null(FAR_FUTURE).alias("_t"))
+    clash = (
+        lake.join(ref, on="id_value")
+        .filter((pl.col("valid_from") <= pl.col("_t")) & (pl.col("_f") <= pl.col("valid_to").fill_null(FAR_FUTURE)))
+        .select("sec_id", "id_value", "valid_from")
+        .unique()
+    )
+    lake = lake.join(clash, on=["sec_id", "id_value", "valid_from"], how="anti")
+    return crsp, lake
+
+
+def assert_unique_per_date(id_map: pl.DataFrame, id_type: str) -> None:
+    """Raise if one id_value of ``id_type`` maps to two sec_ids on the same date."""
+    d = id_map.filter(pl.col("id_type") == id_type).select(
+        "sec_id", "id_value", "valid_from", pl.col("valid_to").fill_null(FAR_FUTURE)
+    )
+    bad = d.join(d, on="id_value", suffix="_b").filter(
+        (pl.col("sec_id") < pl.col("sec_id_b"))
+        & (pl.col("valid_from") <= pl.col("valid_to_b"))
+        & (pl.col("valid_from_b") <= pl.col("valid_to"))
+    )
+    if bad.height:
+        raise MasterBuildError(f"{bad.height} {id_type} overlaps across sec_ids, e.g. {bad['id_value'][0]}")
 
 
 def build_id_map(
@@ -279,22 +376,16 @@ def build_id_map(
         )
         return _typed(lf, id_type, source)
 
-    lake_first = lake_securities.select("sec_id", "cik", "composite_figi", "cusip8", pl.col("first_trading_date").alias("first_date"))
-    lake_cusip = (
-        lake_first.lazy()
-        .select("sec_id", pl.col("cusip8").alias("id_value"), pl.lit(LAKE_START).alias("valid_from"), OPEN.alias("valid_to"))
-    )
+    lake_first = lake_securities.select("sec_id", "cik", "composite_figi", pl.col("first_trading_date").alias("first_date"))
+    cusip_crsp, cusip_lake = cusip8_parts(crsp_names, smap, lake_securities)
     parts = [
         _typed(pred_rows, "permno", "crsp_ciz+lake_predecessor"),
         static(securities, "permno", "permno", "master:securities"),
         static(securities, "permco", "permco", "master:securities"),
         static(lake_first, "cik", "cik", "lake:securities"),
         static(lake_first, "composite_figi", "figi", "lake:securities"),
-        _typed(
-            _crsp_rows(crsp_names, smap).select("sec_id", pl.col("cusip").alias("id_value"), "valid_from", "valid_to"),
-            "cusip8", "crsp:stocknames_v2",
-        ),
-        _typed(lake_cusip, "cusip8", "lake:securities"),
+        _typed(cusip_crsp, "cusip8", "crsp:stocknames_v2"),
+        _typed(cusip_lake, "cusip8", "lake:securities"),
         _typed(
             listings.lazy().select("sec_id", pl.col("ticker").alias("id_value"), "valid_from", "valid_to"),
             "ticker", "master:listings",
@@ -384,6 +475,7 @@ def build_classification(gics: pl.DataFrame, listings: pl.DataFrame) -> pl.DataF
             "subindustry",
             "exchange",
         )
+        .with_columns(source=pl.lit("wrds:comp.co_hgic+crsp_a_ccm"), **{"available_at": avail_at("date_from")})
         .sort("sec_id", "date_from")
         .collect()
     )
@@ -403,14 +495,18 @@ def _scan(path: Path) -> pl.LazyFrame:
     return pl.scan_parquet(str(Path(path) / "part-*.parquet"))
 
 
-def build_master(client: LakeClient, out_root: Path) -> dict[str, Path]:
-    out_root = Path(out_root)
+def build_master(client: LakeClient, out_root: Path | None = None) -> dict[str, Path]:
+    """Build all master tables, write them locally, then upload.
+
+    Default ``out_root`` is the mirror path of ``alphalab/master/`` so local files match S3 keys.
+    """
+    out_root = Path(out_root) if out_root is not None else client.local_path(UPLOAD_PREFIX.rstrip("/"))
     out_root.mkdir(parents=True, exist_ok=True)
     dirs = {name: client.mirror(key) for name, key in RAW_KEYS.items()}
     lake_sec = pl.read_parquet(dirs["lake_securities"])
     lake_lst = pl.scan_parquet(dirs["lake_listings"])
     names = _scan(dirs["stocknames"])
-    ccm, hgic = _scan(dirs["ccm"]), _scan(dirs["hgic"])
+    ccm, hgic, taq = _scan(dirs["ccm"]), _scan(dirs["hgic"]), _scan(dirs["taqmclink"])
 
     crsp_permnos = (
         names.filter(pl.col("nameenddt") >= HISTORY_START)
@@ -425,14 +521,18 @@ def build_master(client: LakeClient, out_root: Path) -> dict[str, Path]:
     for r in predecessors.head(20).iter_rows(named=True):
         log.info("  permno %d -> sec_id %d", r["permno"], r["sec_id"])
 
-    listings = build_listings(names, lake_lst, sec_map.lazy())
+    listings = build_listings(names, lake_lst, sec_map.lazy(), taq_symbol_lookup(taq))
     securities = build_securities(lake_sec, names, sec_map)
     id_map = build_id_map(
-        securities, listings, names, lake_sec, ccm,
-        _scan(dirs["ibcrsphist"]), _scan(dirs["opcrsphist"]), _scan(dirs["taqmclink"]), sec_map, predecessors,
+        securities, listings, names, lake_sec, ccm, _scan(dirs["ibcrsphist"]), _scan(dirs["opcrsphist"]),
+        taq, sec_map, predecessors,
     )
+    assert_unique_per_date(id_map, "cusip8")
     classification = build_classification(gics_via_ccm(hgic, ccm, sec_map.lazy()), listings)
-    calendar = pl.DataFrame({"date": [d for d in crsp_sessions(client) if d >= HISTORY_START]}, schema={"date": pl.Date})
+    calendar = (
+        pl.DataFrame({"date": [d for d in crsp_sessions(client) if d >= HISTORY_START]}, schema={"date": pl.Date})
+        .with_columns(source=pl.lit("crsp_ciz:dsf_v2"), **{"available_at": avail_at("date")})
+    )
 
     tables = {
         "securities": securities,
@@ -444,17 +544,24 @@ def build_master(client: LakeClient, out_root: Path) -> dict[str, Path]:
     meta_base = {
         "raw_keys": RAW_KEYS,
         "ranges": "inclusive [from, to]; null end = open",
+        "available_at_note": (
+            "id_map, classification and calendar available_at approximate knowledge time by the effective "
+            "date (range start, midnight America/New_York in UTC); co_hgic has no announcement date"
+        ),
         "predecessor_permnos": predecessors.height,
         "git_commit": _git_commit(),
         "built_at": dt.datetime.now(dt.timezone.utc).isoformat(),
     }
+    # write everything first, upload after: a failure never leaves two builds' tables on S3
     paths: dict[str, Path] = {}
+    uploads: list[tuple[Path, str]] = []
     for name, df in tables.items():
         path = out_root / f"{name}.parquet"
         df.write_parquet(path)
         meta = out_root / f"{name}.meta.json"
         meta.write_text(json.dumps({**meta_base, "table": name, "rows": df.height}, indent=2))
-        client.put_file(path, UPLOAD_PREFIX + path.name)
-        client.put_file(meta, UPLOAD_PREFIX + meta.name)
+        uploads += [(path, UPLOAD_PREFIX + path.name), (meta, UPLOAD_PREFIX + meta.name)]
         paths[name] = path
+    for local, key in uploads:
+        client.put_file(local, key)
     return paths

@@ -149,7 +149,7 @@ def _cmd_build_master(args) -> int:
     from alphalab.lake.client import LakeClient
 
     client = LakeClient.from_env()
-    paths = build_master(client, _get_local_storage_path() / "alphalab" / "master")
+    paths = build_master(client)
     for name, path in paths.items():
         print(f"{name}: {pl.scan_parquet(path).select(pl.len()).collect().item():,} rows")
     return 0
