@@ -9,6 +9,7 @@ from __future__ import annotations
 import datetime as dt
 import json
 import re
+from collections.abc import Iterable
 from dataclasses import asdict, dataclass
 from datetime import date
 from typing import Literal
@@ -31,6 +32,8 @@ THETA_TIERS = (1, 2, 3)
 # NYSE full-day closures after the last known session (2026-11-27 is a half-day, so it trades).
 NYSE_HOLIDAYS_TAIL = frozenset({date(2026, 11, 26), date(2026, 12, 25)})
 SPOT_SYMBOLS = ("AAPL", "MSFT", "XOM", "JPM", "KO")
+SPOT_MIN_EVALUABLE = 0.8  # share of the planned spot points that must be comparable
+SPOT_SKIPPED_SHOWN = 10
 
 TAQ_MANIFEST_PREFIX = "data/equity/taq/bars_1m/_manifests/"
 THETA_MANIFEST_PREFIX = "data/option/thetadata/universe_eod/_manifests/"
@@ -130,25 +133,42 @@ def spot_check_volume(
     taq_daily_vol: dict[tuple[str, date], int],
     crsp_vol: dict[tuple[str, date], int],
     tol: float = 0.03,
+    planned: Iterable[tuple[str, date]] | None = None,
+    min_evaluable: float = SPOT_MIN_EVALUABLE,
 ) -> list[Check]:
+    """TAQ vs CRSP daily volume on the ``planned`` (symbol, date) points (default: every point either side has).
+
+    A point is evaluable when TAQ has it and CRSP has a non-zero volume; the others are skipped and named in the
+    detail. FAIL when an evaluable point is off by more than ``tol``, or fewer than ``min_evaluable`` of the planned
+    points were evaluable."""
     name = "spot:taq_vs_crsp_volume"
     if not taq_daily_vol:
         return [Check(name, "WARN", "taq_daily not built")]
+    points = sorted(set(planned) if planned is not None else set(crsp_vol) | set(taq_daily_vol))
+    if not points:
+        return [Check(name, "WARN", "no planned (symbol, date) points")]
     bad: list[str] = []
+    skipped: list[str] = []
     n = 0
-    for key, cv in sorted(crsp_vol.items()):
-        tv = taq_daily_vol.get(key)
+    for key in points:
+        tv, cv = taq_daily_vol.get(key), crsp_vol.get(key)
         if tv is None or not cv:
+            why = "no taq" if tv is None else ("no crsp" if cv is None else "crsp volume 0")
+            skipped.append(f"{key[0]} {key[1].isoformat()} ({why})")
             continue
         n += 1
         rel = abs(tv - cv) / cv
         if rel > tol:
             bad.append(f"{key[0]} {key[1].isoformat()} taq={tv} crsp={cv} ({rel:.1%})")
+    counts = f"{n}/{len(points)} planned points evaluated, {len(skipped)} skipped"
+    if skipped:
+        more = len(skipped) - SPOT_SKIPPED_SHOWN
+        counts += ": " + "; ".join(skipped[:SPOT_SKIPPED_SHOWN]) + (f"; ... {more} more" if more > 0 else "")
     if bad:
-        return [Check(name, "FAIL", f"{len(bad)}/{n} outside {tol:.0%}: " + "; ".join(bad))]
-    if n == 0:
-        return [Check(name, "WARN", "no overlapping (symbol, date) points")]
-    return [Check(name, "PASS", f"{n} points within {tol:.0%}")]
+        return [Check(name, "FAIL", f"{len(bad)}/{n} outside {tol:.0%}: " + "; ".join(bad) + f" [{counts}]")]
+    if n < min_evaluable * len(points):
+        return [Check(name, "FAIL", f"fewer than {min_evaluable:.0%} of the planned points evaluable: {counts}")]
+    return [Check(name, "PASS", f"{n} points within {tol:.0%} [{counts}]")]
 
 
 # ---------------------------------------------------------------- S3 side
@@ -255,7 +275,7 @@ def run_verify(client: LakeClient) -> tuple[list[Check], str]:
     except Exception as e:  # advisory; never mask the completeness checks
         checks.append(Check("spot:taq_vs_crsp_volume", "WARN", f"spot check unavailable: {type(e).__name__}: {e}"))
     else:
-        checks += spot_check_volume(taq_vol, crsp_vol)
+        checks += spot_check_volume(taq_vol, crsp_vol, planned=[(s, d) for s in SPOT_SYMBOLS for d in days])
 
     stamp = dt.datetime.now(dt.timezone.utc).strftime("%Y%m%dT%H%M")
     key = f"{REPORT_PREFIX}verify_{stamp}.json"

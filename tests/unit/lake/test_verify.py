@@ -98,3 +98,28 @@ def test_post_crsp_gap_detected_by_taq_tail():
     fails = _fails(check_taq(expected, manifests))
     assert len(fails) == 1
     assert "2026-11-02→2026-11-03" in fails[0].detail
+
+
+def _plan(n: int) -> list:
+    return [("AAPL", date(2010 + i, 1, 4)) for i in range(n)]
+
+
+def test_spot_check_reports_evaluated_and_skipped_counts():
+    plan = _plan(10)
+    crsp = {k: 1_000 for k in plan}
+    taq = {k: 1_000 for k in plan[:9]}  # one point without TAQ: 9/10 = 90% evaluable
+    [c] = spot_check_volume(taq, crsp, planned=plan)
+    assert c.status == "PASS" and "9/10 planned points evaluated, 1 skipped" in c.detail
+    assert "AAPL 2019-01-04" in c.detail  # the skipped point is named
+
+
+def test_spot_check_fails_when_under_80pct_evaluable():
+    plan = _plan(10)
+    crsp = {k: 1_000 for k in plan[:7]}  # CRSP could not resolve 3 points: they are skipped, not ignored
+    taq = {k: 1_000 for k in plan}
+    [c] = spot_check_volume(taq, crsp, planned=plan)
+    assert c.status == "FAIL" and "7/10 planned points evaluated, 3 skipped" in c.detail and "80%" in c.detail
+    [ok] = spot_check_volume(taq, {k: 1_000 for k in plan[:8]}, planned=plan)
+    assert ok.status == "PASS"  # exactly 80% is enough
+    [zero] = spot_check_volume(taq, {k: 0 for k in plan}, planned=plan)  # zero CRSP volume is not evaluable
+    assert zero.status == "FAIL"
