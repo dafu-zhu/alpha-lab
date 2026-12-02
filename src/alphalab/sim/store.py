@@ -14,8 +14,10 @@ from typing import Literal
 import numpy as np
 import polars as pl
 
-PRICE_FIELDS = ("open", "high", "low", "close", "vwap", "_vwap_all")
-VOLUME_FIELDS = ("volume", "adv20")
+# back-adjusted classes: per-share amounts (÷ adjfactor_t × adjfactor_anchor) and share counts
+# (× _cumfacshr_t / _cumfacshr_anchor); every other field (cap, returns, groups, factors) is never adjusted
+PRICE_FIELDS = ("open", "high", "low", "close", "vwap", "_vwap_all", "dividend")
+VOLUME_FIELDS = ("volume", "adv20", "sharesout")
 UNIVERSES = ("TOP3000", "TOP2000", "TOP1000", "TOP500", "TOP200")
 _YEAR_CACHE = 48
 _WINDOW_CACHE = 6

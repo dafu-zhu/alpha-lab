@@ -71,6 +71,28 @@ def test_split_continuity_synthetic(root):
     assert s.load("adjfactor", D[0], D[3], adjust="backadjusted")["1"].to_list() == [2.0, 2.0, 1.0, 1.0]
 
 
+def test_sharesout_and_dividend_follow_split_adjustment(root):
+    # 4:1 split between D[1] and D[2]: close 40 -> 10, sharesout 5 -> 20, volume 100 -> 400, factors 4 -> 1
+    rows = lambda vals: [(d, 1, v) for d, v in zip(D, vals)]  # noqa: E731
+    _put(root, "close", rows([40.0, 40.0, 10.0, 10.0]))
+    _put(root, "sharesout", rows([5.0, 5.0, 20.0, 20.0]))
+    _put(root, "cap", rows([200.0] * 4))
+    _put(root, "volume", rows([100.0, 100.0, 400.0, 400.0]))
+    _put(root, "dividend", rows([0.4, 0.0, 0.1, 0.0]))
+    _put(root, "adjfactor", rows([4.0, 4.0, 1.0, 1.0]))
+    _put(root, "_cumfacshr", rows([4.0, 4.0, 1.0, 1.0]))
+    s = FeatureStore(root)
+    for mode in ("raw", "backadjusted"):
+        get = lambda f: s.load(f, D[0], D[3], adjust=mode)["1"].to_numpy()  # noqa: E731
+        assert (get("close") * get("sharesout")).tolist() == pytest.approx(get("cap").tolist()), mode
+        assert (get("volume") / get("sharesout")).tolist() == pytest.approx([20.0] * 4), mode
+        assert get("cap").tolist() == [200.0] * 4, mode  # cap is never adjusted
+    adj = lambda f: s.load(f, D[0], D[3], adjust="backadjusted")["1"].to_list()  # noqa: E731
+    assert adj("sharesout") == [20.0] * 4  # sharesout * cumfacshr_t / cumfacshr_anchor
+    assert adj("dividend") == pytest.approx([0.1, 0.0, 0.1, 0.0])  # dividend / adjfactor_t * adjfactor_anchor
+    assert s.load("dividend", D[0], D[3])["1"].to_list() == [0.4, 0.0, 0.1, 0.0]  # raw unchanged
+
+
 def test_end_factor_uses_last_non_null_in_window(root):
     # sec 1 delisted after D[1]: its own last factor (2.0) is the end factor
     _put(root, "close", [(D[0], 1, 100.0), (D[1], 1, 100.0), (D[2], 2, 5.0), (D[3], 2, 5.0)])
