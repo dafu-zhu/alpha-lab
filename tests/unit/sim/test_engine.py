@@ -185,11 +185,13 @@ def test_pnl_extended_lag0_uses_next_session_weights(make):
 
 
 def test_split_on_next_session_leaves_window_unchanged(make):
-    # sec1 2-for-1 split on 01-11 (after endDate): back-adjustment must stay anchored at endDate for the window
+    # sec1 2-for-1 split on 01-11 (after endDate). Back-adjustment is anchored at the store's last calendar session
+    # (01-11), not at the window end, so the in-window rows are the same whether the window ends on 01-08 or 01-11
     close, adj = [[100, 100, N, N]] * 5 + [[50, 100, N, N]], [[2, 1, N, N]] * 5 + [[1, 1, N, N]]
     store = make({"close": close, "adjfactor": adj})
     res = simulate("close", S(endDate="2021-01-08"), store, CONV)
-    assert all(W(res, i) == approx([50, 50, 0, 0]) for i in range(5))  # anchored at 01-11 it would be [33.3, 66.7]
+    assert all(W(res, i) == approx([100 / 3, 200 / 3, 0, 0]) for i in range(5))  # sec1 adjusted close 50, sec2 100
+    assert res.weights.equals(simulate("close", S(), store, CONV).weights.head(5))
     assert res.pnl_extended.height == 6
 
 

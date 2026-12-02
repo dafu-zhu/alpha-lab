@@ -3,7 +3,8 @@
 Steps 4-12 run as numpy operations on the aligned sessions × sec_id matrix (the store's window columns):
 
  1. Load the referenced fields for [start - 300 sessions, end], clipped at the first calendar session, with
-    ``conv.price_adjustment``; ``vwap`` is read from ``_vwap_all`` when ``conv.vwap_source == "all"``.
+    ``conv.price_adjustment`` (back-adjusted levels are as of the store's last session: a look-ahead in levels,
+    as in BRAIN); ``vwap`` is read from ``_vwap_all`` when ``conv.vwap_source == "all"``.
  2. Shift every input by ``settings.delay`` sessions (rows). The neutralization group field is an input too and is
     shifted; the universe mask is not (membership on a session is already point-in-time for that session).
  3. Evaluate ``prepare(expr)`` with the DSL. With pasteurization ON and ``conv.pasteurize_inputs``, every
@@ -31,8 +32,9 @@ Steps 4-12 run as numpy operations on the aligned sessions × sec_id matrix (the
     it), unless that session is excluded or the calendar ends at endDate. Its PnL is the held weights times that
     session's returns: the in-window weights row ``pnl_lag`` sessions back, or for ``pnl_lag = 0`` the session's own
     weights from a second pass of steps 1-9 through it (so a ``pnl_lag = 0`` run costs about 2.5x a lag-1 run).
-    Inputs for the in-window rows are still loaded through endDate only (back-adjustment anchors at the window
-    end), so every in-window row is exactly what it was.
+    Inputs for the in-window rows are still loaded through endDate only; back-adjustment is anchored at the
+    store's last calendar session (``FeatureStore`` docstring), not at the window end, so every in-window row is
+    exactly what it was and the same whatever endDate is.
 
 unitHandling is not checked (warn-only in the spec); nanHandling ON is not implemented.
 """

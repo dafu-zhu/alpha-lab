@@ -2,6 +2,18 @@
 
 Year files are cached as numpy 2-D arrays (NaN = null); windows are assembled by numpy indexing and the
 polars frame is built once at the end.
+
+Back-adjustment (``adjust="backadjusted"``) is anchored at a FIXED date, the store's last calendar session
+("as of data end", like BRAIN's adjfactor): on day t, a per-share field (``PRICE_FIELDS``) is
+``raw_t / adjfactor_t × adjfactor_anchor`` and a share count (``VOLUME_FIELDS``) is
+``raw_t × _cumfacshr_t / _cumfacshr_anchor``. The anchor factor of a security is its last non-null factor on or
+before the last calendar session (a security delisted earlier keeps its own last factor). A day's adjusted value
+therefore does not depend on the window's end date, but it does depend on corporate actions after that day: price
+and share LEVELS carry a look-ahead (a 2020 close is scaled by later splits; e.g. ``close < 5`` or a rank of close
+can differ from what was knowable then), the same look-ahead BRAIN's back-adjusted data has. Ratios between days
+with no action in between, returns and ``cap`` are unaffected. For the adjustment only, a null factor is carried
+within the security: forward-filled across the window, then leading nulls take the next factor on or after them
+(also after the window end); a security without any factor in or after the window is left unadjusted.
 """
 
 from __future__ import annotations
@@ -101,11 +113,14 @@ class FeatureStore:
         return {p.name for p in d.iterdir() if p.is_dir()} if d.exists() else set()
 
     # --- internals ---
-    def _sessions(self, start: date, end: date) -> np.ndarray:
+    def _cal(self) -> np.ndarray:
         if self._calendar is None:
             cal = pl.read_parquet(self.root / "master" / "calendar.parquet", columns=["date"])["date"]
             self._calendar = np.unique(cal.to_numpy())
-        c = self._calendar
+        return self._calendar
+
+    def _sessions(self, start: date, end: date) -> np.ndarray:
+        c = self._cal()
         return c[(c >= _d64(start)) & (c <= _d64(end))]
 
     def _year(self, field: str, year: int):
@@ -135,6 +150,47 @@ class FeatureStore:
             return df["date"].to_numpy(), df["sec_id"].to_numpy().astype(np.int64)
 
         return self._uyears.lookup((name, year), make)
+
+    def _after(self, field: str, end: date, cols: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+        """Per column of ``cols``: the first and the last non-null ``field`` value on the sessions after ``end``
+        through the calendar's last session (NaN where there is none)."""
+        cal = self._cal()
+        cal_end = cal[-1] if len(cal) else _d64(end)
+        first, last = np.full(len(cols), np.nan), np.full(len(cols), np.nan)
+        for y in range(end.year, cal_end.astype(object).year + 1):
+            yr = self._year(field, y)
+            if yr is None:
+                continue
+            dates, sec, vals, _ = yr
+            rows = np.flatnonzero((dates > _d64(end)) & (dates <= cal_end))
+            ci, cok = _positions(sec, cols)
+            csel = np.flatnonzero(cok)
+            if not len(rows) or not len(csel):
+                continue
+            ok = ~np.isnan(vals[np.ix_(rows, csel)])
+            has, k = ok.any(axis=0), np.arange(len(csel))
+            fv = vals[rows[ok.argmax(axis=0)], csel]
+            lv = vals[rows[len(rows) - 1 - ok[::-1].argmax(axis=0)], csel]
+            tgt = ci[csel]
+            new = has & np.isnan(first[tgt])  # years ascend: keep the earliest first value
+            first[tgt[new]] = fv[k[new]]
+            last[tgt[has]] = lv[k[has]]  # later years overwrite: the latest last value
+        return first, last
+
+    def _adjustment(self, field: str, start: date, end: date) -> np.ndarray:
+        """Multiplier of ``field``'s raw window values in back-adjusted mode (see the module docstring): anchor =
+        the last non-null factor through the calendar's last session; window factors filled for adjustment only."""
+        is_price = field in PRICE_FIELDS
+        name = "adjfactor" if is_price else "_cumfacshr"
+        cols = self._window(start, end)[1]
+        win = self._array(name, start, end)[0]
+        first_after, last_after = self._after(name, end, cols)
+        f = _fill_factor(np.vstack([win, first_after[None, :]]))  # leading nulls may take a later factor
+        anchor = np.where(np.isnan(last_after), f[-2] if len(win) else last_after, last_after)
+        f = f[:-1]
+        with np.errstate(invalid="ignore", divide="ignore"):
+            ratio = anchor / f if is_price else f / anchor
+        return np.where(np.isfinite(ratio), ratio, 1.0)  # no factor in or after the window -> unadjusted
 
     def _window(self, start: date, end: date):
         def make():
@@ -209,12 +265,7 @@ class FeatureStore:
         def make():
             arr, dtype = self._array(field, start, end)
             if adjust == "backadjusted":
-                is_price = field in PRICE_FIELDS
-                f = _fill_factor(self._array("adjfactor" if is_price else "_cumfacshr", start, end)[0])
-                f_end = f[-1:] if len(f) else f
-                with np.errstate(invalid="ignore", divide="ignore"):
-                    ratio = f_end / f if is_price else f / f_end
-                arr = arr * np.where(np.isnan(ratio), 1.0, ratio)  # no factor in window -> unadjusted
+                arr = arr * self._adjustment(field, start, end)
             return self._frame(arr, start, end, dtype)
 
         return self._frames.lookup(("f", field, start, end, adjust), make)

@@ -93,8 +93,40 @@ def test_sharesout_and_dividend_follow_split_adjustment(root):
     assert s.load("dividend", D[0], D[3])["1"].to_list() == [0.4, 0.0, 0.1, 0.0]  # raw unchanged
 
 
+def _split_on_last_day(root):
+    # sec 1: 2-for-1 split on D[3] (the calendar's last session), in the next calendar year than D[0..1]
+    rows = lambda vals: [(d, 1, v) for d, v in zip(D, vals)]  # noqa: E731
+    _put(root, "close", rows([100.0, 100.0, 100.0, 50.0]))
+    _put(root, "volume", rows([10.0, 10.0, 10.0, 20.0]))
+    _put(root, "adjfactor", rows([2.0, 2.0, 2.0, 1.0]))
+    _put(root, "_cumfacshr", rows([2.0, 2.0, 2.0, 1.0]))
+
+
+def test_backadjusted_value_independent_of_window_end(root):
+    _split_on_last_day(root)
+    s = FeatureStore(root)
+    for field, want in (("close", 50.0), ("volume", 20.0)):
+        by_end = [s.load(field, D[0], end, adjust="backadjusted")["1"][0] for end in D]
+        assert by_end == [want] * 4, field  # anchored at the store's last calendar session, whatever the window end
+
+
+def test_anchor_reads_factors_after_window(root):
+    _split_on_last_day(root)
+    out = FeatureStore(root).load("close", D[0], D[1], adjust="backadjusted")  # window in 2020, split in 2021
+    assert out["1"].to_list() == [50.0, 50.0]
+
+
+def test_leading_null_factor_backfilled_from_after_window(root):
+    # no factor until D[2]: the leading nulls take the first later factor even when the window ends before it
+    _put(root, "close", [(d, 1, 100.0) for d in D])
+    _put(root, "adjfactor", [(D[2], 1, 4.0), (D[3], 1, 2.0)])
+    s = FeatureStore(root)
+    short = s.load("close", D[0], D[1], adjust="backadjusted")["1"].to_list()
+    assert short == [50.0, 50.0] == s.load("close", D[0], D[3], adjust="backadjusted")["1"].to_list()[:2]
+
+
 def test_end_factor_uses_last_non_null_in_window(root):
-    # sec 1 delisted after D[1]: its own last factor (2.0) is the end factor
+    # sec 1 delisted after D[1]: its own last factor (2.0) is the anchor factor
     _put(root, "close", [(D[0], 1, 100.0), (D[1], 1, 100.0), (D[2], 2, 5.0), (D[3], 2, 5.0)])
     _put(root, "adjfactor", [(D[0], 1, 4.0), (D[1], 1, 2.0), (D[2], 2, 1.0), (D[3], 2, 1.0)])
     out = FeatureStore(root).load("close", D[0], D[3], adjust="backadjusted")
