@@ -236,4 +236,5 @@ tmp.py
 # BRAIN-derived data and personal paths: never commit (repo is public)
 configs/brain_calibration/
 configs/brain_fields/
+configs/wq_field_mapping.xlsx
 scripts/wrds_cloud/
