@@ -228,3 +228,11 @@ def test_in_memory_universe_exempt_from_rule_check(root):
     assert m["1"].to_list() == [True] * 4
     with pytest.raises(ValueError, match="TOP1000"):  # names not served from memory are still checked
         view.universe("TOP1000", D[0], D[3], rule=UniverseRule(rebalance="quarterly"))
+
+
+def test_universe_file_extra_columns_ignored(root):
+    p = root / "universe" / "top1000" / "year=2021.parquet"
+    df = pl.read_parquet(p)
+    df.with_columns(source=pl.lit("alphalab_universe"), available_at=pl.lit(None, dtype=pl.Datetime("us", "UTC"))
+                    ).write_parquet(p)
+    assert FeatureStore(root).universe("TOP1000", D[0], D[3])["1"].to_list() == [True] * 4

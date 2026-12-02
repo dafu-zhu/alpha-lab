@@ -128,3 +128,23 @@ def test_rule_meta_round_trip():
 
     r = UniverseRule(metric="cap", eligible_subtypes=frozenset({"ETF", "COM"}))
     assert rule_meta(r) == {"metric": "cap", "lookback": 20, "rebalance": "monthly", "eligible_subtypes": ["COM", "ETF"]}
+
+
+def test_outputs_carry_source_and_available_at():
+    p = panel({1: (10.0, 1000), 2: (5.0, 1000), 3: (1.0, 1000)})
+    out = build_universes(p, CAL, sizes=(2, 1), rule=RULE)
+    for u in out.values():
+        assert u.columns == ["date", "sec_id", "source", "available_at"]
+        assert u.schema["available_at"] == pl.Datetime("us", "UTC") and u.schema["source"] == pl.String
+        assert set(u["source"]) == {"alphalab_universe"}
+    feb20 = out[2].filter(pl.col("date") == D(2015, 2, 20))
+    # membership period starting at the 2015-02-02 rebalance: 00:00 America/New_York (EST) = 05:00 UTC
+    assert set(feb20["available_at"]) == {dt.datetime(2015, 2, 2, 5, tzinfo=dt.timezone.utc)}
+    summer = sessions(D(2015, 6, 1), D(2015, 7, 31))
+    rows = pl.DataFrame({"date": summer, "sec_id": 1, "close": 10.0, "volume": 1000.0, "cap": 1.0,
+                         "security_subtype": "COM"}).lazy()
+    jul = build_universes(rows, summer, (1,), RULE)[1]
+    assert set(jul.filter(pl.col("date") == D(2015, 7, 15))["available_at"]) == {
+        dt.datetime(2015, 7, 1, 4, tzinfo=dt.timezone.utc)}  # EDT
+    empty = build_universes(p, CAL[:1], sizes=(2,), rule=RULE)[2]
+    assert empty.is_empty() and empty.columns == ["date", "sec_id", "source", "available_at"]

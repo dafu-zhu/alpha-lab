@@ -18,6 +18,8 @@ Conventions
   session of Jan/Apr/Jul/Oct. The first session has no previous session and never rebalances.
 * Membership holds until the next rebalance and ends early after the security's last panel row
   (delisting pseudo-rows are panel rows). Ties break by lower ``sec_id``.
+* Every membership row carries ``source`` = ``SOURCE`` and ``available_at`` = 00:00 America/New_York (in UTC)
+  of the rebalance date that started its membership period (the ranking uses data through the previous session).
 """
 
 from __future__ import annotations
@@ -31,7 +33,7 @@ from typing import Literal
 
 import polars as pl
 
-from alphalab.build.master import _git_commit
+from alphalab.build.master import UTC_US, _git_commit, avail_at
 from alphalab.lake.client import LakeClient
 
 log = logging.getLogger(__name__)
@@ -41,6 +43,8 @@ CALENDAR_KEY = "alphalab/master/calendar.parquet"
 UPLOAD_PREFIX = "alphalab/universe/"
 DEFAULT_SIZES = (3000, 2000, 1000, 500, 200)
 OUTPUT_YEARS = range(2010, 2027)  # 2009 is warm-up only
+SOURCE = "alphalab_universe"
+SCHEMA = {"date": pl.Date, "sec_id": pl.Int64, "source": pl.String, "available_at": UTC_US}
 
 
 @dataclass(frozen=True)
@@ -77,9 +81,10 @@ def build_universes(
     sizes: tuple[int, ...] = DEFAULT_SIZES,
     rule: UniverseRule = UniverseRule(),
 ) -> dict[int, pl.DataFrame]:
-    """Long (date, sec_id) membership per size. ``panel``: date, sec_id, close, volume, cap, security_subtype."""
+    """Long membership per size: date, sec_id, source, available_at (``SCHEMA``). ``panel``: date, sec_id, close,
+    volume, cap, security_subtype."""
     cal = pl.DataFrame({"date": calendar, "idx": range(len(calendar))}, schema={"date": pl.Date, "idx": pl.Int64})
-    empty = pl.DataFrame(schema={"date": pl.Date, "sec_id": pl.Int64})
+    empty = pl.DataFrame(schema=SCHEMA)
     rebal = _rebalance_idx(calendar, rule.rebalance)
     if not rebal:
         return {n: empty for n in sizes}
@@ -126,11 +131,13 @@ def build_universes(
         out[n] = (
             top.select(
                 "sec_id",
+                "r",
                 pl.int_ranges("r", pl.min_horizontal(pl.col("nxt"), pl.col("last_idx") + 1)).alias("idx"),
             )
             .explode("idx")
             .join(cal, on="idx")
-            .select("date", "sec_id")
+            .join(cal.select(pl.col("idx").alias("r"), pl.col("date").alias("rebalance_date")), on="r")
+            .select("date", "sec_id", pl.lit(SOURCE).alias("source"), avail_at("rebalance_date"))
             .sort("date", "sec_id")
         )
     return out
