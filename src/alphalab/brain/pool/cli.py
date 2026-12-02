@@ -59,10 +59,18 @@ def cmd_add(args) -> int:
     from alphalab.sim.settings import Conventions, SimSettings
     from alphalab.sim.store import FeatureStore
 
-    settings = SimSettings.from_brain(json.loads(args.settings)) if args.settings else SimSettings()
+    from alphalab.dsl import AlphaParseError
+    from alphalab.dsl.validation import AlphaError
+
     pool = _pool(args)
-    pid, report, _ = evaluate_and_add(args.expr, settings, args.rationale, FeatureStore.from_env(),
-                                      Conventions.load(), pool, card_id=args.card_id, trial_count=args.trial_count)
+    try:
+        settings = SimSettings.from_brain(json.loads(args.settings)) if args.settings else SimSettings()
+        pid, report, _ = evaluate_and_add(args.expr, settings, args.rationale, FeatureStore.from_env(),
+                                          Conventions.load(), pool, card_id=args.card_id,
+                                          trial_count=args.trial_count)
+    except (json.JSONDecodeError, ValueError, KeyError, TypeError, AlphaParseError, AlphaError) as ex:
+        _out(f"error: {ex}")
+        return 1
     _out(pid)
     for ln in report.lines:
         _out(f"[{'PASS' if ln.passed else 'FAIL'}] {ln.name}: {ln.message}")

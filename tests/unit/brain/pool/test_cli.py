@@ -97,3 +97,25 @@ def test_record_rejects_illegal_transition_without_writing(tmp_path, monkeypatch
     assert e.status == "pooled" and e.feedback is None
     assert run(monkeypatch, "record", pid, "--pool-root", str(tmp_path), "--status", "rejected") == 0
     assert pool.get(pid).status == "rejected"
+
+
+def test_add_invalid_settings_json(tmp_path, monkeypatch, capsys):
+    assert run(monkeypatch, "add", "--pool-root", str(tmp_path), "--expr", "rank(close)", "--settings", "{bad",
+               "--rationale", "r") == 1
+    assert capsys.readouterr().out.startswith("error: ")
+    assert Pool(tmp_path).members({"candidate", "pooled", "rejected"}) == []
+
+
+def test_add_invalid_expression(tmp_path, monkeypatch, capsys):
+    from unittest import mock
+
+    from alphalab.dsl import AlphaParseError
+
+    class Stub:
+        def sessions(self, a, b):
+            return np.array(["2024-06-28"], dtype="datetime64[D]")
+
+    with mock.patch("alphalab.sim.store.FeatureStore.from_env", return_value=Stub()),          mock.patch("alphalab.sim.settings.Conventions.load", return_value=object()),          mock.patch("alphalab.brain.pool.export.simulate", side_effect=AlphaParseError("Invalid expression syntax")):
+        assert run(monkeypatch, "add", "--pool-root", str(tmp_path), "--expr", "rank((", "--rationale", "r") == 1
+    assert capsys.readouterr().out.startswith("error: Invalid expression syntax")
+    assert Pool(tmp_path).members({"candidate", "pooled", "rejected"}) == []
