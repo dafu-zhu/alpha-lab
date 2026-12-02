@@ -51,6 +51,16 @@ class UniverseRule:
     eligible_subtypes: frozenset[str] = frozenset({"COM"})
 
 
+def rule_meta(rule: UniverseRule) -> dict:
+    """The rule as recorded in each universe file's meta JSON (``rule``) and checked by ``FeatureStore.universe``."""
+    return {
+        "metric": rule.metric,
+        "lookback": rule.lookback,
+        "rebalance": rule.rebalance,
+        "eligible_subtypes": sorted(rule.eligible_subtypes),
+    }
+
+
 def _rebalance_idx(calendar: list[dt.date], rebalance: str) -> list[int]:
     out = []
     for i in range(1, len(calendar)):
@@ -149,12 +159,7 @@ def write_universes(
                     {
                         "size": n,
                         "year": year,
-                        "rule": {
-                            "metric": rule.metric,
-                            "lookback": rule.lookback,
-                            "rebalance": rule.rebalance,
-                            "eligible_subtypes": sorted(rule.eligible_subtypes),
-                        },
+                        "rule": rule_meta(rule),
                         "inputs": inputs,
                         "rows": part.height,
                         "sessions": part["date"].n_unique(),

@@ -200,3 +200,31 @@ def test_with_universes_shares_feature_year_cache(root):
 def test_with_universes_rejects_unknown_name(root):
     with pytest.raises(KeyError, match="TOP3000"):
         FeatureStore(root).with_universes({"TOP999": _members([(D[0], 1)])})
+
+
+def test_universe_rule_checked_against_file_meta(root):
+    from alphalab.build.universe import UniverseRule
+
+    s = FeatureStore(root)
+    assert s.universe("TOP1000", D[0], D[3], rule=UniverseRule())["1"].to_list() == [True] * 4  # meta matches
+    with pytest.raises(ValueError, match=r"TOP1000.*rebalance.*quarterly.*alab build universe"):
+        s.universe("TOP1000", D[0], D[3], rule=UniverseRule(rebalance="quarterly"))
+    assert s.universe("TOP1000", D[0], D[3])["1"].to_list() == [True] * 4  # no rule given: not checked
+
+
+def test_universe_file_without_meta_fails_the_rule_check(root):
+    from alphalab.build.universe import UniverseRule
+
+    (root / "universe" / "top1000" / "year=2021.meta.json").unlink()
+    with pytest.raises(ValueError, match=r"TOP1000.*year=2021.*no recorded rule"):
+        FeatureStore(root).universe("TOP1000", D[0], D[3], rule=UniverseRule())
+
+
+def test_in_memory_universe_exempt_from_rule_check(root):
+    from alphalab.build.universe import UniverseRule
+
+    view = FeatureStore(root).with_universes({"TOP3000": _members([(d, 1) for d in D])})
+    m = view.universe("TOP3000", D[0], D[3], rule=UniverseRule(rebalance="quarterly"))
+    assert m["1"].to_list() == [True] * 4
+    with pytest.raises(ValueError, match="TOP1000"):  # names not served from memory are still checked
+        view.universe("TOP1000", D[0], D[3], rule=UniverseRule(rebalance="quarterly"))

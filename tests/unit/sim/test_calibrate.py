@@ -191,7 +191,9 @@ def test_worker_task_uses_rule_universe_file(synth, tmp_path):
     assert rss_mb is None or rss_mb > 0
     expected = evaluate(conv, FeatureStore(root).with_universes({"TOP3000": members}), calib, ids=["A1"])
     assert fits == expected
-    assert fits != evaluate(conv, FeatureStore(root), calib, ids=["A1"])  # 4-name universe differs from the file
+    assert fits != evaluate(CONV, FeatureStore(root), calib, ids=["A1"])  # 4-name universe differs from the file
+    with pytest.raises(ValueError, match="quarterly"):  # the files record the monthly rule: only views may differ
+        evaluate(conv, FeatureStore(root), calib, ids=["A1"])
 
 
 # --- finish(): ranking, acceptance, conventions yaml (unless dry run), report locally + upload ---

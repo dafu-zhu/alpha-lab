@@ -13,7 +13,8 @@ Steps 4-12 run as numpy operations on the aligned sessions × sec_id matrix (the
     ``settings.pasteurization`` controls.
  4. +-inf -> null.
  5. Universe mask, always applied: null outside ``universe_override`` or else ``settings.universe``, so positions
-    exist only in universe members (also with pasteurization OFF and in sub-universe runs).
+    exist only in universe members (also with pasteurization OFF and in sub-universe runs). A file-backed universe
+    must have been built under ``conv.universe_rule`` (its meta's rule), else ``ValueError``.
  6. Linear decay ``n = settings.decay > 0`` at ``conv.decay_stage``: weights n, n-1, ..., 1 over today and the
     previous n-1 values, renormalised over the non-null ones; a null today stays null (no carried position).
     Stages: "before_neutralize" (on the alpha), "after_neutralize", "after_scale" (on the booksize-scaled
@@ -181,7 +182,7 @@ def _weights(
     """Steps 1-9 on the store window [lo, hi]: its columns and the truncated dollar weights (NaN-free)."""
     rows, delay, book = len(store.sessions(lo, hi)), settings.delay, conv.booksize
     cols = store.columns(lo, hi)
-    member = store.universe(universe, lo, hi)
+    member = store.universe(universe, lo, hi, rule=conv.universe_rule)
     mask_inputs = settings.pasteurization == "ON" and conv.pasteurize_inputs
 
     def field(name: str) -> pl.DataFrame:

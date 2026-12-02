@@ -18,6 +18,7 @@ within the security: forward-filled across the window, then leading nulls take t
 
 from __future__ import annotations
 
+import json
 from collections import OrderedDict
 from datetime import date
 from pathlib import Path
@@ -84,6 +85,7 @@ class FeatureStore:
         self._meta = _LRU(32)  # (start, end) -> (sessions, sec_ids)
         self._calendar: np.ndarray | None = None
         self._memory: dict[str, pl.DataFrame] = {}  # universe name -> long (date, sec_id); see with_universes
+        self._urules: dict[tuple[str, int], dict | None] = {}  # (name, year) -> meta "rule" of the universe file
 
     @classmethod
     def from_env(cls) -> FeatureStore:
@@ -270,10 +272,38 @@ class FeatureStore:
 
         return self._frames.lookup(("f", field, start, end, adjust), make)
 
-    def universe(self, name: str, start: date, end: date) -> pl.DataFrame:
+    def _check_rule(self, key: str, start: date, end: date, rule) -> None:
+        """Raise unless every ``universe/<key>/year=Y`` file of the window records ``rule`` in its meta JSON."""
+        from alphalab.build.universe import rule_meta
+
+        want = rule_meta(rule)
+        for y in range(start.year, end.year + 1):
+            d = self.root / "universe" / key.lower()
+            if not (d / f"year={y}.parquet").exists():
+                continue
+            if (key, y) not in self._urules:
+                meta = d / f"year={y}.meta.json"
+                self._urules[(key, y)] = json.loads(meta.read_text()).get("rule") if meta.exists() else None
+            got = self._urules[(key, y)]
+            if got != want:
+                built = "has no recorded rule (no meta JSON)" if got is None else f"was built with rule {got}"
+                raise ValueError(
+                    f"universe {key} year={y} ({d / f'year={y}.parquet'}) {built}, but the conventions expect "
+                    f"{want}; rebuild the universes with `alab build universe` (it uses configs/sim_conventions.yaml)"
+                )
+
+    def universe(self, name: str, start: date, end: date, rule=None) -> pl.DataFrame:
+        """Boolean membership mask of universe ``name`` on the window (frame layout as ``load``).
+
+        ``rule`` (a ``UniverseRule``; the engine passes ``conv.universe_rule``): a file-backed universe must record
+        exactly this rule in its year meta JSON, else ``ValueError`` (no check when None). Universes served from
+        memory (``with_universes``) are exempt.
+        """
         key = name.upper()
         if key not in UNIVERSES:
             raise KeyError(f"unknown universe {name!r}; valid: {', '.join(UNIVERSES)}")
+        if rule is not None and key not in self._memory:
+            self._check_rule(key, start, end, rule)
 
         def make():
             sessions, cols = self._window(start, end)

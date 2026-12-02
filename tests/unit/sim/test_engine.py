@@ -397,3 +397,13 @@ def test_invalid_settings_raise(make):
         simulate("sig", S(nanHandling="ON"), store, CONV)
     with pytest.raises(ValueError, match="no sessions"):
         simulate("sig", S(startDate="2022-01-03", endDate="2022-01-31"), store, CONV)
+
+
+def test_universe_built_under_other_rule_raises(make):
+    from alphalab.build.universe import UniverseRule
+
+    store = make({"sig": [[1, 2, 3, 4]] * 6})  # universe files record the default (monthly) rule
+    assert simulate("sig", S(), store, CONV).weights.height == 6
+    quarterly = replace(CONV, universe_rule=UniverseRule(rebalance="quarterly"))
+    with pytest.raises(ValueError, match=r"TOP3000.*quarterly"):
+        simulate("sig", S(), store, quarterly)

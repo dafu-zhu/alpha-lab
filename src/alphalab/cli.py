@@ -180,11 +180,14 @@ def _cmd_build_universe(args) -> int:
     import logging
 
     logging.basicConfig(level=logging.INFO, format="%(message)s")
-    from alphalab.build.universe import build_universe
+    from alphalab.build.universe import build_universe, rule_meta
     from alphalab.lake.client import LakeClient
+    from alphalab.sim.settings import Conventions
 
+    rule = Conventions.load().universe_rule  # the calibrated rule the simulator checks universe files against
+    print(f"universe rule (configs/sim_conventions.yaml): {rule_meta(rule)}")
     client = LakeClient.from_env()
-    universes, paths = build_universe(client)
+    universes, paths = build_universe(client, rule=rule)
     for n, df in universes.items():
         print(f"top{n}: {df.height:,} rows, {df['date'].n_unique():,} sessions")
     print(f"{len(paths)} files written")

@@ -101,3 +101,30 @@ def test_daily_rebalance_reranks_each_session():
     u = build_universes(p, CAL, sizes=(1,), rule=UniverseRule(lookback=1, rebalance="daily"))[1]
     assert members(u, D(2015, 2, 2)) == {1}
     assert members(u, D(2015, 2, 3)) == {2}
+
+
+def test_cli_build_universe_uses_conventions_rule(monkeypatch):
+    from alphalab import cli
+    from alphalab.build import universe as u
+    from alphalab.lake import client as lake_client
+    from alphalab.sim import settings
+
+    rule = UniverseRule(rebalance="quarterly", lookback=10)
+    seen = {}
+    monkeypatch.setattr(settings.Conventions, "load", classmethod(lambda cls, path=None: cls(universe_rule=rule)))
+    monkeypatch.setattr(lake_client.LakeClient, "from_env", classmethod(lambda cls: object()))
+
+    def fake_build(client, rule=None, **kw):
+        seen["rule"] = rule
+        return {}, []
+
+    monkeypatch.setattr(u, "build_universe", fake_build)
+    assert cli._run_subcommand(["build", "universe"]) == 0
+    assert seen["rule"] == rule
+
+
+def test_rule_meta_round_trip():
+    from alphalab.build.universe import rule_meta
+
+    r = UniverseRule(metric="cap", eligible_subtypes=frozenset({"ETF", "COM"}))
+    assert rule_meta(r) == {"metric": "cap", "lookback": 20, "rebalance": "monthly", "eligible_subtypes": ["COM", "ETF"]}
