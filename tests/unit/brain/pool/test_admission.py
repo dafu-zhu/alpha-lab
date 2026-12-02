@@ -3,11 +3,12 @@ from __future__ import annotations
 from datetime import date, timedelta
 
 import numpy as np
+import pytest
 import polars as pl
 
 from alphalab.brain.checks import CheckLine, CheckReport
 from alphalab.brain.pool.admission import admit, correlation_check
-from alphalab.brain.pool.registry import Pool
+from alphalab.brain.pool.registry import Pool, PoolStateError
 from alphalab.sim.metrics import Metrics
 from alphalab.sim.settings import SimSettings
 
@@ -46,7 +47,7 @@ def test_correlated_blocks():
 def test_improvement_exception():
     a = _rand(1)
     others = {"P000001": (_series(a), 2.0)}
-    assert correlation_check(_series(a), 2.2 + 1e-9, others).passed  # 1.10x
+    assert correlation_check(_series(a), 2.2, others).passed  # 1.10x
     r = correlation_check(_series(a), 2.18, others)  # 1.09x
     assert not r.passed and r.blocking == ["P000001"]
     assert abs(r.max_corr - 1.0) < 1e-12  # max_corr reported even when beaten
@@ -165,3 +166,35 @@ def test_admit_improvement_uses_stored_sharpes(tmp_path):
     pool.set_status(m, "pooled")
     new = _add(pool, "b", a, sharpe=2.3)
     assert admit(pool, new).passed
+
+
+def test_improvement_negative_other_sharpe():
+    a = _rand(1)
+    others = {"P000001": (_series(a), -1.0)}
+    assert not correlation_check(_series(a), -1.05, others).passed  # weaker than other: blocked
+    assert not correlation_check(_series(a), -1.1, others).passed
+    assert correlation_check(_series(a), -0.9, others).passed  # needs >= -1.0 + 0.1 = -0.9
+    assert correlation_check(_series(a), -0.89, others).passed
+    zero = {"P000001": (_series(a), 0.0)}
+    assert correlation_check(_series(a), 0.0, zero).passed
+    assert not correlation_check(_series(a), -0.01, zero).passed
+
+
+@pytest.mark.parametrize("new,other", [(float("nan"), 2.0), (2.0, float("nan")), (float("inf"), float("nan"))])
+def test_nan_sharpe_never_beats(new, other):
+    a = _rand(1)
+    r = correlation_check(_series(a), new, {"P000001": (_series(a), other)})
+    assert not r.passed and r.blocking == ["P000001"]
+
+
+def test_admit_non_candidate_raises_without_writing(tmp_path):
+    pool = Pool(tmp_path)
+    m = _add(pool, "a", _rand(1))
+    pool.set_status(m, "pooled")
+    pool.set_correlation(m, 0.33, "P000099")
+    other = _add(pool, "b", _rand(2))
+    pool.set_status(other, "pooled")
+    with pytest.raises(PoolStateError):
+        admit(pool, m)
+    e = pool.get(m)
+    assert (e.max_corr, e.max_corr_id, e.status) == (0.33, "P000099", "pooled")

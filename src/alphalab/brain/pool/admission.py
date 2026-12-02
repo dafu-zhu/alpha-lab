@@ -7,13 +7,14 @@ series; others with fewer than ``MIN_OVERLAP`` overlapping days are skipped.
 """
 from __future__ import annotations
 
+import math
 from datetime import timedelta
 
 import numpy as np
 import polars as pl
 
 from alphalab.brain.checks import CorrResult
-from alphalab.brain.pool.registry import Pool
+from alphalab.brain.pool.registry import Pool, PoolStateError
 
 MIN_OVERLAP = 250
 DEFAULT_AGAINST = frozenset({"pooled", "handed_off", "brain_checked", "submitted"})
@@ -26,6 +27,14 @@ def _window_start(last, years: int):
     except ValueError:  # Feb 29
         anchor = last.replace(year=last.year - years, day=28)
     return anchor + timedelta(days=1)
+
+
+def _beats(new: float, other: float, improvement: float) -> bool:
+    """Improvement rule: new >= other + improvement * |other| (1.1x for other >= 0; strictly higher when negative).
+    Non-finite Sharpes never satisfy it."""
+    if not (math.isfinite(new) and math.isfinite(other)):
+        return False
+    return new >= other + improvement * abs(other) - 1e-12
 
 
 def correlation_check(
@@ -46,7 +55,7 @@ def correlation_check(
         c = 0.0 if x.std() == 0 or y.std() == 0 else float(np.corrcoef(x, y)[0, 1])
         if best is None or c > best[0]:
             best = (c, oid)
-        if c >= threshold and new_sharpe < (1 + improvement) * o_sharpe:
+        if c >= threshold and not _beats(new_sharpe, o_sharpe, improvement):
             blocking.append(oid)
     blocking.sort()
     return CorrResult(passed=not blocking, max_corr=best[0] if best else None,
@@ -56,6 +65,8 @@ def correlation_check(
 def admit(pool: Pool, pool_id: str, against: set[str] = DEFAULT_AGAINST) -> CorrResult:
     """Admit (status ``pooled``) or reject a candidate; stores ``max_corr`` / ``max_corr_id`` either way."""
     entry = pool.get(pool_id)
+    if entry.status != "candidate":
+        raise PoolStateError(f"{pool_id}: admit requires status candidate, got {entry.status}")
     others = {m.pool_id: (pool.pnl(m.pool_id, "IS"), m.is_metrics.sharpe)
               for m in pool.members(set(against)) if m.pool_id != pool_id}
     res = correlation_check(pool.pnl(pool_id, "IS"), entry.is_metrics.sharpe, others)
