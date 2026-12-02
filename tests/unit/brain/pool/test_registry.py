@@ -129,3 +129,16 @@ def test_default_root_and_backup(tmp_path):
     copy = tmp_path / "copy.db"
     copy.write_bytes(lake.puts["alphalab/pool/pool.db"])
     assert sqlite3.connect(copy).execute("select count(*) from alphas").fetchone()[0] == 1
+
+
+def test_set_correlation_roundtrip(tmp_path):
+    pool = Pool(tmp_path)
+    pid = _add(pool)
+    pool.set_correlation(pid, 0.42, "P000007")
+    e = pool.get(pid)
+    assert (e.max_corr, e.max_corr_id) == (0.42, "P000007")
+    pool.set_correlation(pid, None, None)
+    e = pool.get(pid)
+    assert e.max_corr is None and e.max_corr_id is None
+    with pytest.raises(KeyError):
+        pool.set_correlation("P999999", 0.1, None)

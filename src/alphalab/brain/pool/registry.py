@@ -173,6 +173,12 @@ class Pool:
         with closing(self._conn()) as c, c:
             c.execute("UPDATE alphas SET status=? WHERE pool_seq=?", (status, _seq(pool_id)))
 
+    def set_correlation(self, pool_id: str, max_corr: float | None, max_corr_id: str | None) -> None:
+        self.get(pool_id)
+        with closing(self._conn()) as c, c:
+            c.execute("UPDATE alphas SET max_corr=?, max_corr_id=? WHERE pool_seq=?",
+                      (max_corr, max_corr_id, _seq(pool_id)))
+
     def pnl(self, pool_id: str, window: Literal["IS", "OS"]) -> pl.DataFrame:
         return pl.read_parquet(self._pnl_path(pool_id, window))
 
