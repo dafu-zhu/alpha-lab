@@ -58,11 +58,24 @@ def recorded_dates() -> dict[int, set[dt.date]]:
     return out
 
 
+def get_bytes_retry(key: str, attempts: int = 4) -> bytes | None:
+    """c.get_bytes with retries: the object store occasionally drops a response stream mid-read (IncompleteRead)."""
+    for i in range(attempts):
+        try:
+            return c.get_bytes(key)
+        except Exception as e:  # noqa: BLE001
+            if i == attempts - 1:
+                raise
+            log.warning("%s: read failed (%s), retry %d/%d", key, str(e)[:120], i + 1, attempts - 1)
+            time.sleep(10 * (i + 1))
+    return None
+
+
 def build_year(year: int, dates: set[dt.date]) -> int:
     t0 = time.monotonic()
     parts = []
     for d in sorted(dates):
-        raw = c.get_bytes(f"{SRC}/date={d}/bars.parquet")
+        raw = get_bytes_retry(f"{SRC}/date={d}/bars.parquet")
         if raw is None:
             raise RuntimeError(f"{d}: manifest exists but bars.parquet is missing")
         parts.append(aggregate_day(pq.read_table(io.BytesIO(raw))))
