@@ -9,8 +9,8 @@ Conventions
 * TAQ (sym_root, sym_suffix) -> symbol -> sec_id: link-table ``taq_symbol`` rows valid on the date,
   falling back to master listings tickers. An ambiguous mapping never guesses: the vwap stays null.
   The vwap is also null on rows where CRSP shows no trade (delisting pseudo-row or null volume).
-* Delisting pseudo-rows (``dlyprcflg`` DA/DP/DM) keep their return, have a null close, and never win
-  de-duplication over a real trading row of the same sec_id and date.
+* Delisting pseudo-rows (``dlyprcflg`` DA/DP/DM) keep their return and have a null close. Neither they
+  nor null-volume rows win de-duplication over a real trading row of the same sec_id and date.
 * ``split`` is CIZ ``dlyfacprc`` where > 0 (1.0 = no event; 7.0 = AAPL 7:1 on 2014-06-09), else 1.
 * Prices are raw. ``close`` is ``dlyclose``; only a positive bid/ask midpoint (``dlyprcflg`` BA)
   stands in when it is null.
@@ -166,9 +166,12 @@ def build_year(
     handoff = _handoff_returns(unmapped, mapped, id_map)
     merged = handoff.height
     dropped_unmapped = unmapped.height - merged
-    # a delisting pseudo-row never wins over a real trading row
-    deduped = mapped.sort("sec_id", "date", "_pseudo", "permno").unique(
-        ["sec_id", "date"], keep="first", maintain_order=True
+    # a delisting pseudo-row or a no-volume row never wins over a real trading row
+    deduped = (
+        mapped.with_columns(_novol=pl.col("volume").is_null())
+        .sort("sec_id", "date", "_pseudo", "_novol", "permno")
+        .unique(["sec_id", "date"], keep="first", maintain_order=True)
+        .drop("_novol")
     )
     dup = mapped.height - deduped.height
     out = (

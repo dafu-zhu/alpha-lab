@@ -68,7 +68,7 @@ def get_bytes_retry(key: str, attempts: int = 4) -> bytes | None:
                 raise
             log.warning("%s: read failed (%s), retry %d/%d", key, str(e)[:120], i + 1, attempts - 1)
             time.sleep(10 * (i + 1))
-    return None
+    raise AssertionError("unreachable")
 
 
 def build_year(year: int, dates: set[dt.date]) -> int:

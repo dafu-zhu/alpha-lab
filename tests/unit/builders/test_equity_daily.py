@@ -124,7 +124,8 @@ VWAP_TAQ = taq((D(2015, 3, 2), "AB", None, 5.0, 5.1))
 @pytest.mark.parametrize("flag", ["DA", "DP", "DM"])
 def test_vwap_null_on_delisting_pseudo_row(flag):
     # a TAQ row under a recycled/stale symbol must not price a delisting pseudo-row
-    out, _ = build(dsf(dlyclose=None, dlyprc=0.0, dlyprcflg=flag, dlyvol=None, dlyret=-0.3), VWAP_IDS, VWAP_TAQ)
+    # volume set so that only the flag can drive the nulling
+    out, _ = build(dsf(dlyclose=None, dlyprc=0.0, dlyprcflg=flag, dlyvol=1000, dlyret=-0.3), VWAP_IDS, VWAP_TAQ)
     r = out.row(0, named=True)
     assert r["vwap_rth"] is None and r["vwap_all"] is None and r["source"] == "crsp_ciz"
     assert r["returns"] == -0.3
@@ -148,6 +149,13 @@ def test_dm_pseudo_row_never_beats_real_row_in_dedup():
     d = rows({"permno": 10, "dlyclose": None, "dlyprc": None, "dlyprcflg": "DM", "dlyret": -0.9}, {"permno": 11})
     out, _ = build(d, ids)
     assert out.height == 1 and out["close"][0] == 10.0 and out["returns"][0] == 0.01
+
+
+def test_null_volume_row_never_beats_traded_row_in_dedup():
+    ids = idm((7, "permno", "10", D(2009, 1, 1), None), (7, "permno", "11", D(2009, 1, 1), None))
+    d = rows({"permno": 10, "dlyvol": None, "dlyclose": 3.0}, {"permno": 11})
+    out, _ = build(d, ids)
+    assert out.height == 1 and out["close"][0] == 10.0 and out["volume"][0] == 1000
 
 
 def test_no_duplicate_keys():
