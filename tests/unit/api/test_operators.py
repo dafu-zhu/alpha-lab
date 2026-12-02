@@ -1013,6 +1013,19 @@ class TestLogicalOperators:
         assert result["AAPL"][3] is True
         assert result["AAPL"][4] is False
 
+    def test_and_or_not_numeric(self) -> None:
+        """Numeric inputs (DSL comparisons return Float64 0/1): non-zero is true, null/NaN unknown (Kleene); Float64 out."""
+        dates = pl.date_range(date(2024, 1, 1), date(2024, 1, 6), eager=True)
+        x = pl.DataFrame({"Date": dates, "A": [1.0, 1.0, 0.0, 0.0, None, float("nan")]})
+        y = pl.DataFrame({"Date": dates, "A": [1.0, 0.0, 0.0, 2.0, 1.0, 0.0]})
+        assert or_(x, y)["A"].to_list() == [1.0, 1.0, 0.0, 1.0, 1.0, None]
+        assert and_(x, y)["A"].to_list() == [1.0, 0.0, 0.0, 0.0, None, 0.0]
+        assert not_(x)["A"].to_list() == [0.0, 0.0, 1.0, 1.0, None, None]
+        assert {or_(x, y).schema["A"], and_(x, y).schema["A"], not_(x).schema["A"]} == {pl.Float64}
+        xb = pl.DataFrame({"Date": dates, "A": pl.Series([True, True, False, False, None, None], dtype=pl.Boolean)})
+        mixed = or_(xb, y)  # Boolean with numeric -> numeric
+        assert mixed.schema["A"] == pl.Float64 and mixed["A"].to_list() == [1.0, 1.0, 0.0, 1.0, 1.0, None]
+
     def test_if_else_df_df(self, bool_df_a: pl.DataFrame) -> None:
         """Test if_else with DataFrame then/else."""
         then_df = pl.DataFrame({

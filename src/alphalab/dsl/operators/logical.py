@@ -30,57 +30,42 @@ def _ensure_df(
     )
 
 
+def _as_bool(s: pl.Series) -> pl.Series:
+    """Boolean view of a value column: Boolean as is; numeric true where != 0, null/NaN -> null (unknown)."""
+    if s.dtype == pl.Boolean:
+        return s
+    if s.dtype.is_float():
+        s = s.fill_nan(None)
+    return s != 0
+
+
+def _logical(out: dict[str, pl.Series], inputs: list[pl.DataFrame], template: pl.DataFrame) -> pl.DataFrame:
+    """Rebuild a wide frame from Boolean results; Float64 1/0 unless every input column was Boolean."""
+    numeric = any(df.schema[c] != pl.Boolean for df in inputs for c in out)
+    return template.select(pl.col(template.columns[0])).with_columns(
+        *[(v.cast(pl.Float64) if numeric else v).alias(c) for c, v in out.items()])
+
+
 def and_(x: pl.DataFrame, y: pl.DataFrame) -> pl.DataFrame:
-    """Logical AND of two boolean DataFrames.
+    """Logical AND (Kleene: null & False = False, null & True = null).
 
-    Args:
-        x: Wide DataFrame with boolean values
-        y: Wide DataFrame with boolean values
-
-    Returns:
-        Wide DataFrame with AND result
+    Boolean inputs give Boolean; numeric inputs (e.g. the Float64 0/1 that comparisons return) count as true
+    where != 0 (null/NaN unknown) and give Float64 1/0.
     """
-    date_col = x.columns[0]
-    value_cols = _get_value_cols(x)
-    return x.select(
-        pl.col(date_col),
-        *[(pl.col(c) & y[c]).alias(c) for c in value_cols],
-    )
+    cols = _get_value_cols(x)
+    return _logical({c: _as_bool(x[c]) & _as_bool(y[c]) for c in cols}, [x, y], x)
 
 
 def or_(x: pl.DataFrame, y: pl.DataFrame) -> pl.DataFrame:
-    """Logical OR of two boolean DataFrames.
-
-    Args:
-        x: Wide DataFrame with boolean values
-        y: Wide DataFrame with boolean values
-
-    Returns:
-        Wide DataFrame with OR result
-    """
-    date_col = x.columns[0]
-    value_cols = _get_value_cols(x)
-    return x.select(
-        pl.col(date_col),
-        *[(pl.col(c) | y[c]).alias(c) for c in value_cols],
-    )
+    """Logical OR (Kleene: null | True = True, null | False = null); input/output types as ``and_``."""
+    cols = _get_value_cols(x)
+    return _logical({c: _as_bool(x[c]) | _as_bool(y[c]) for c in cols}, [x, y], x)
 
 
 def not_(x: pl.DataFrame) -> pl.DataFrame:
-    """Logical NOT of a boolean DataFrame.
-
-    Args:
-        x: Wide DataFrame with boolean values
-
-    Returns:
-        Wide DataFrame with NOT result
-    """
-    date_col = x.columns[0]
-    value_cols = _get_value_cols(x)
-    return x.select(
-        pl.col(date_col),
-        *[(~pl.col(c)).alias(c) for c in value_cols],
-    )
+    """Logical NOT (null stays null); input/output types as ``and_``."""
+    cols = _get_value_cols(x)
+    return _logical({c: ~_as_bool(x[c]) for c in cols}, [x], x)
 
 
 def if_else(

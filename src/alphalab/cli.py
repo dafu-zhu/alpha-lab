@@ -13,6 +13,7 @@ Commands:
     alab build universe         Build TOPN universes from equity_daily, upload to alphalab/universe/
     alab build features         Build BRAIN pv1 wide features (--dataset pv1 [--years 2009-2026]), upload to alphalab/features/
     alab sim calibrate          Grid-search simulator conventions against BRAIN ([--grid-size smoke] [--dry-run] [--resume]); exit 1 on FAIL
+    alab sim alpha101           Simulate the 101 Formulaic Alphas, write/upload alphalab/reports/alpha101_baseline_<date>.parquet ([--smoke]); exit 1 unless all run and trade
 """
 
 import argparse
@@ -229,6 +230,20 @@ def _cmd_sim_calibrate(args) -> int:
     return run(grid_size=args.grid_size, dry_run=args.dry_run, workers=args.workers, resume=args.resume)
 
 
+def _configure_sim_alpha101(parser) -> None:
+    parser.add_argument("--smoke", action="store_true",
+                        help="Only A001, A012, A101 over 2019; writes alpha101_baseline_<date>_smoke.parquet, no upload")
+
+
+def _cmd_sim_alpha101(args) -> int:
+    import logging
+
+    logging.basicConfig(level=logging.INFO, format="%(message)s")
+    from alphalab.sim.alpha101 import run
+
+    return run(smoke=args.smoke)
+
+
 # Subcommand groups. To add `alab <group> <name>`: add a handler above and one entry here:
 # {group: {name: (help, handler(args) -> int | None)}} or (help, handler, configure(parser)) to add arguments.
 SUBCOMMANDS = {
@@ -241,6 +256,7 @@ SUBCOMMANDS = {
     },
     "sim": {
         "calibrate": ("Grid-search simulator conventions against BRAIN", _cmd_sim_calibrate, _configure_sim_calibrate),
+        "alpha101": ("Baseline simulation of the 101 Formulaic Alphas", _cmd_sim_alpha101, _configure_sim_alpha101),
     },
     "pool": {},
 }
