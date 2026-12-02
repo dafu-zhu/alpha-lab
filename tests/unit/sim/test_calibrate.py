@@ -464,3 +464,15 @@ def test_fresh_run_rotates_todays_nonempty_run_file(tmp_path):
     today.write_text("")
     calibrate.open_run_file(tmp_path, "smoke", resume=False)  # an empty file is not rotated
     assert len(list(tmp_path.glob("*.jsonl"))) == 3
+
+
+def test_process_pools_use_spawn():
+    import inspect
+
+    with calibrate._spawn_pool(max_workers=1) as ex:
+        assert ex._mp_context.get_start_method() == "spawn"
+        assert ex.submit(os.getpid).result() != os.getpid()
+    assert inspect.signature(calibrate.run_grid).parameters["executor"].default is calibrate._spawn_pool
+    src = inspect.getsource(calibrate)
+    assert src.count("ProcessPoolExecutor(") == 1  # only inside _spawn_pool (run's universe build uses it too)
+    assert "_spawn_pool(max_workers=1)" in inspect.getsource(calibrate.run)

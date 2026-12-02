@@ -20,7 +20,7 @@ as -1); ties keep grid order. Acceptance (``accept``, spec §6.2) on the best co
 ``alphalab/reports/calibration/<date>.md`` (``<date>-smoke.md`` for the smoke grid). The report carries BRAIN
 numbers and is never committed.
 
-Parallel run: one task = one convention × a share of the alphas, in a ``ProcessPoolExecutor``; the universes are
+Parallel run: one task = one convention × a share of the alphas, in a ``spawn`` process pool; the universes are
 built first in a short-lived process. Each worker keeps one FeatureStore (year cache plus one view's window caches):
 measured on the smoke run (2017-10 → 2024-01 window), ~5.0 GB peak RSS and ~6.2 GB peak commit per worker. The
 default worker count (``default_workers``) keeps the pool under 20 GB and under the memory available now;
@@ -38,6 +38,7 @@ import hashlib
 import itertools
 import json
 import math
+import multiprocessing
 import os
 import tempfile
 import time
@@ -430,6 +431,12 @@ def write_rule_universes(root: Path, convs: list[Conventions], settings: Iterabl
 _WORKER: dict = {}
 
 
+def _spawn_pool(**kw) -> ProcessPoolExecutor:
+    """A process pool whose workers start with ``spawn`` on every platform: Linux's default ``fork`` of a parent
+    that already runs polars' thread pool can deadlock the child."""
+    return ProcessPoolExecutor(mp_context=multiprocessing.get_context("spawn"), **kw)
+
+
 def _init_worker(root: str, files: dict[UniverseRule, dict[str, str]], calib_dir: str) -> None:
     _WORKER.clear()
     _WORKER.update(store=FeatureStore(Path(root)), files=files, calib=Path(calib_dir), view=(None, None))
@@ -531,7 +538,7 @@ def _checkpoint(path: Path | None, conv: Conventions, fits: list[AlphaFit]) -> N
 def run_grid(convs: list[Conventions], ids: list[str], root: Path, files: dict[UniverseRule, dict[str, str]],
              calib_dir: Path, workers: int, *, done: dict[tuple[str, str], AlphaFit] | None = None,
              checkpoint: Path | None = None, task: Callable = _evaluate_task,
-             executor: Callable = ProcessPoolExecutor,
+             executor: Callable = _spawn_pool,
              ) -> tuple[list[tuple[Conventions, list[AlphaFit]]], dict[int, tuple]]:
     """Evaluate every convention on every alpha in a process pool: (results in grid order,
     {worker pid: (peak RSS, peak commit) MiB}).
@@ -623,7 +630,7 @@ def run(grid_size: Literal["full", "smoke"] = "full", dry_run: bool = False, wor
     print(f"calibrating {len(convs)} conventions x {len(brain)} alphas on {workers} workers; run file {run_file}"
           f" ({len(done)} finished pairs reused)", flush=True)
     with tempfile.TemporaryDirectory(prefix="alab-calibrate-") as tmp:
-        with ProcessPoolExecutor(max_workers=1) as ex:  # short-lived: the panel scan's memory leaves with it
+        with _spawn_pool(max_workers=1) as ex:  # short-lived: the panel scan's memory leaves with it
             files = ex.submit(write_rule_universes, root, convs, [a.settings for a in brain.values()],
                               Path(tmp)).result()
         results, peaks = run_grid(convs, list(brain), root, files, calib_dir, workers, done=done,
