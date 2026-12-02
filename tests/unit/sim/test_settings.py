@@ -21,6 +21,13 @@ def test_roundtrip_brain_json():
     assert s.key() != SimSettings(decay=3).key()
 
 
+def test_key_without_dates():
+    s, other = SimSettings(), SimSettings(startDate="2019-01-01", endDate="2020-12-31")
+    assert s.key() != other.key()  # the full key still covers the dates
+    assert s.key(dates=False) == other.key(dates=False)
+    assert SimSettings(decay=3).key(dates=False) != s.key(dates=False)
+
+
 def test_ui_block_exact():
     assert SimSettings().ui_block() == (
         "Region: USA\nUniverse: TOP3000\nDelay: 1\nDecay: 0\nNeutralization: Market\nTruncation: 0.08\n"

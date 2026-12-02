@@ -81,8 +81,8 @@ def evaluate_and_add(
     report = run_checks(is_res, is_m, sub, corr, load_config())
 
     fields = sorted(referenced_fields(expr, store.fields()))
-    pid = pool.add_candidate(expr, settings, rationale, fields, card_id, is_res.pnl, os_res.pnl, is_m, os_m,
-                             report, trial_count)
+    pid = pool.add_candidate(expr, is_s, rationale, fields, card_id, is_res.pnl, os_res.pnl, is_m, os_m,
+                             report, trial_count)  # stored settings = the IS settings simulated
     if pool.get(pid).status == "candidate":  # an existing duplicate keeps its earlier outcome
         corr = admit(pool, pid, against=set(against))
     return pid, report, corr

@@ -63,6 +63,13 @@ def test_dedup_same_expr_settings(tmp_path):
     assert len(pool.members({"candidate"})) == 2
 
 
+def test_dedup_ignores_start_and_end_dates(tmp_path):
+    pool = Pool(tmp_path)
+    a = _add(pool, "rank(close)", SimSettings())
+    assert _add(pool, "rank(close)", SimSettings(startDate="2019-01-01", endDate="2020-12-31")) == a
+    assert _add(pool, "rank(close)", SimSettings(decay=2, startDate="2019-01-01")) != a
+
+
 def test_illegal_transition_raises(tmp_path):
     pool = Pool(tmp_path)
     pid = _add(pool)

@@ -5,7 +5,8 @@ private S3 bucket, never in git.
 Layout under ``root`` (default ``LakeClient.from_env().local_path("alphalab/pool")``):
 
 - ``pool.db``: SQLite, table ``alphas`` (``pool_seq`` INTEGER PRIMARY KEY AUTOINCREMENT; pool_id = ``P%06d`` of it).
-  Columns: ``dedup_key`` UNIQUE (sha1 of whitespace-stripped expression + ``SimSettings.key()``), ``expression``,
+  Columns: ``dedup_key`` UNIQUE (sha1 of whitespace-stripped expression + ``SimSettings.key(dates=False)``: the
+  same alpha simulated over other dates is the same entry), ``expression``,
   ``settings`` / ``fields`` / ``is_metrics`` / ``os_metrics`` / ``checks`` / ``feedback`` as JSON text, ``rationale``,
   ``card_id``, ``status``, ``trial_count`` INTEGER, ``max_corr`` REAL, ``max_corr_id`` TEXT (both NULL until
   admission, Task 16, fills them), ``created_at`` ISO-8601 UTC text.
@@ -127,7 +128,7 @@ class Pool:
         is_pnl: pl.DataFrame, os_pnl: pl.DataFrame, is_m: Metrics, os_m: Metrics, checks: CheckReport,
         trial_count: int,
     ) -> str:
-        key = hashlib.sha1((re.sub(r"\s+", "", expr) + settings.key()).encode()).hexdigest()
+        key = hashlib.sha1((re.sub(r"\s+", "", expr) + settings.key(dates=False)).encode()).hexdigest()
         with closing(self._conn()) as c:
             row = c.execute("SELECT pool_seq FROM alphas WHERE dedup_key=?", (key,)).fetchone()
             if row:

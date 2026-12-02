@@ -53,8 +53,12 @@ class SimSettings:
             f"Unit Handling: {self.unitHandling.title()}",
         ])
 
-    def key(self) -> str:
-        return hashlib.sha1(json.dumps(self.to_brain(), sort_keys=True).encode()).hexdigest()
+    def key(self, dates: bool = True) -> str:
+        """sha1 of the settings JSON; ``dates=False`` leaves out ``startDate``/``endDate`` (the pool's identity)."""
+        d = self.to_brain()
+        if not dates:
+            d.pop("startDate"), d.pop("endDate")
+        return hashlib.sha1(json.dumps(d, sort_keys=True).encode()).hexdigest()
 
 
 @dataclass(frozen=True)

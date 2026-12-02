@@ -144,3 +144,15 @@ def test_evaluate_and_add_end_to_end(store, tmp_path):
     # re-adding the same expression+settings returns the existing id without re-admitting
     again, _, _ = export.evaluate_and_add("rank(close - open)", SimSettings(), "again", store, conv, pool)
     assert again == pid and pool.get(pid).status == e.status
+    # the dates given are not part of the identity: the stored settings are the IS settings simulated
+    other, _, _ = export.evaluate_and_add("rank(close - open)", SimSettings(startDate="2019-01-01",
+                                          endDate="2020-06-30"), "dates", store, conv, pool)
+    assert other == pid
+
+
+def test_evaluate_and_add_stores_is_settings(store, tmp_path):
+    pool = Pool(tmp_path / "pool")
+    conv = Conventions(booksize=1e6, excluded_windows=())
+    given = SimSettings(decay=2, startDate="2019-01-01", endDate="2020-06-30")
+    pid, _, _ = export.evaluate_and_add("rank(close - open)", given, "why", store, conv, pool)
+    assert pool.get(pid).settings == SimSettings(decay=2, startDate="2014-01-01", endDate="2023-12-31")
