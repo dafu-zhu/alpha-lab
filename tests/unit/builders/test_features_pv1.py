@@ -131,6 +131,56 @@ def test_adv20_uses_prior_year_warmup(tmp_path):
     assert not (tmp_path / "adv20" / "year=2019.parquet").exists()
 
 
+SPLIT_AT = 30  # CAL index of a 4:1 split's first session (2020-01-13)
+
+
+def _split_panel() -> pl.LazyFrame:
+    """Constant turnover across a 4:1 split: raw volume 100 -> 400 shares, close 40 -> 10, CRSP factors 4 -> 1."""
+    pre = lambda i: i < SPLIT_AT  # noqa: E731
+    return make_panel({1: {
+        "volume": lambda i, d: 100.0 if pre(i) else 400.0,
+        "close": lambda i, d: 40.0 if pre(i) else 10.0,
+        "sharesout": lambda i, d: 5.0 if pre(i) else 20.0,
+        "cap": 200.0,
+        "cumfacshr": lambda i, d: 4.0 if pre(i) else 1.0,
+        "cumfacpr": lambda i, d: 4.0 if pre(i) else 1.0,
+    }})
+
+
+def test_adv20_in_day_t_share_basis_across_split(tmp_path):
+    build(tmp_path, _split_panel(), years=range(2019, 2021))
+    adv = pl.concat([read(tmp_path, "adv20", 2019), read(tmp_path, "adv20", 2020)]).sort("date")["1"].to_list()
+    vol = pl.concat([read(tmp_path, "volume", 2019), read(tmp_path, "volume", 2020)]).sort("date")["1"].to_list()
+    assert all(a is None for a in adv[:9])  # the min-10 rule is unchanged
+    ratios = [v / a for v, a in zip(vol, adv, strict=True) if a is not None]
+    assert len(ratios) == len(CAL) - 9 and ratios == pytest.approx([1.0] * len(ratios))
+    assert adv[SPLIT_AT - 1] == pytest.approx(100.0) and adv[SPLIT_AT + 5] == pytest.approx(400.0)
+
+
+def test_adv20_null_factor_is_filled(tmp_path):
+    # cumfacshr null on some sessions: carried within the security, so the window keeps every volume value
+    panel = make_panel({1: {"volume": lambda i, d: 100.0 if i < SPLIT_AT else 400.0,
+                            "cumfacshr": lambda i, d: None if i % 7 == 3 else (4.0 if i < SPLIT_AT else 1.0)}})
+    build(tmp_path, panel, years=range(2020, 2021))
+    vol, adv = read(tmp_path, "volume")["1"].to_list(), read(tmp_path, "adv20")["1"].to_list()
+    assert [v / a for v, a in zip(vol, adv, strict=True)] == pytest.approx([1.0] * len(vol))
+
+
+def test_adv20_and_volume_consistent_in_store_both_modes(tmp_path):
+    from alphalab.sim.store import FeatureStore
+    from tests.unit.sim.conftest import put_universe, write_calendar
+
+    build(tmp_path / "features", _split_panel(), years=range(2019, 2021))
+    write_calendar(tmp_path, CAL)
+    put_universe(tmp_path, "top3000", [(d, 1) for d in CAL])
+    store = FeatureStore(tmp_path)
+    for mode in ("raw", "backadjusted"):
+        vol = store.load("volume", CAL[0], CAL[-1], adjust=mode)["1"].to_list()
+        adv = store.load("adv20", CAL[0], CAL[-1], adjust=mode)["1"].to_list()
+        ratios = [v / a for v, a in zip(vol, adv, strict=True) if a is not None]
+        assert len(ratios) == len(CAL) - 9 and ratios == pytest.approx([1.0] * len(ratios)), mode
+
+
 def test_group_codes_stable_across_years(tmp_path):
     build(tmp_path, make_panel({30: {}, 4: {}}), years=range(2019, 2021))
     for fld, code in [("sector", 45), ("industry", 451020), ("subindustry", 45102010)]:

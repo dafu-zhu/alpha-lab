@@ -7,10 +7,13 @@ at least one panel row in that year. Numeric fields are Float64; group/code fiel
 
 Conventions
 -----------
-* ``adv20`` = mean of the non-null ``volume`` values over the 20 panel sessions ending on (and including)
-  the date, in shares; null if fewer than ``ADV_MIN_OBS`` (10) are non-null. Sessions are the panel's
+* ``adv20`` on day t = mean of ``volume_s · cumfacshr_s / cumfacshr_t`` over the non-null ``volume`` values of
+  the 20 panel sessions s ending on (and including) t: shares in day t's own share basis, like t's ``volume``,
+  so a split inside the window does not mix bases (the FeatureStore's share adjustment of day t then applies
+  to both alike). Null if fewer than ``ADV_MIN_OBS`` (10) volumes are non-null. Sessions are the panel's
   calendar, so a session where the security has no row is a missing value, not a shorter window.
-  Prior-year sessions warm the window up.
+  Prior-year sessions warm the window up. For the conversion only, a null or non-positive ``cumfacshr`` is
+  carried within the security (see ``_adv20``).
 * ``sector`` / ``industry`` / ``subindustry`` are the integer GICS codes (2/6/8 digits) of the classification
   range containing the date (inclusive bounds, null end = open); null outside any range.
 * ``exchange`` maps the panel's CRSP ``primaryexch`` letter through ``EXCHANGE_CODES``; any other letter is
@@ -57,7 +60,8 @@ FIELDS = (
 )
 RULES = {
     **{k: f"panel.{v}" for k, v in PASSTHROUGH.items()},
-    "adv20": f"mean of non-null volume over {ADV_WINDOW} sessions incl. current day, null if < {ADV_MIN_OBS} (shares, raw)",
+    "adv20": (f"mean of non-null volume_s * cumfacshr_s / cumfacshr_t over {ADV_WINDOW} sessions incl. current day, "
+              f"null if < {ADV_MIN_OBS} (shares, day-t basis)"),
     **{g: f"GICS {g} code as of date from classification (Int64)" for g in GROUPS},
     "exchange": "panel.exchange via EXCHANGE_CODES; other letters -> EXCHANGE_OTHER",
     **{c: "1 where the security has a panel row" for c in CONSTANTS},
@@ -128,6 +132,31 @@ def _exchange_code(cur: pl.DataFrame) -> pl.Series:
     )["exchange"]
 
 
+def _adv20(vol: pl.DataFrame, fac: pl.DataFrame) -> pl.DataFrame:
+    """Wide adv20 in each day's own share basis: mean over the window of volume_s · cumfacshr_s / cumfacshr_t.
+
+    ``vol`` and ``fac`` (cumfacshr) are aligned wide frames sorted by date. For the conversion only, a non-positive
+    or null factor is carried within the security (forward, then backward for leading nulls); a security with no
+    factor at all is not converted (factor 1). The window and the min-observation rule count non-null volumes.
+    """
+    names = vol.columns[1:]
+    if not names:
+        return vol
+    f = fac.select(*[
+        pl.when(pl.col(c) > 0).then(pl.col(c)).forward_fill().backward_fill().fill_null(1.0).alias(f"{c}_f")
+        for c in names
+    ])
+    both = pl.concat([vol, f], how="horizontal")
+    return both.select(
+        "date",
+        *[
+            ((pl.col(c) * pl.col(f"{c}_f")).rolling_mean(ADV_WINDOW, min_samples=ADV_MIN_OBS) / pl.col(f"{c}_f"))
+            .alias(c)
+            for c in names
+        ],
+    )
+
+
 def build_pv1(
     panel: pl.LazyFrame,
     classification: pl.DataFrame,
@@ -168,12 +197,10 @@ def build_pv1(
             emit(field, cur.select("date", "sec_id", pl.col(col).cast(pl.Float64).alias(field)))
 
         if fields is None or "adv20" in fields:
-            vol = _to_wide(
-                rows.filter(pl.col("sec_id").is_in(columns)).select("date", "sec_id", "volume"), "volume", columns
-            )
-            adv = vol.select(
-                "date", pl.exclude("date").rolling_mean(ADV_WINDOW, min_samples=ADV_MIN_OBS)
-            ).filter(pl.col("date").dt.year() == year)
+            keep = rows.filter(pl.col("sec_id").is_in(columns))
+            vol = _to_wide(keep.select("date", "sec_id", pl.col("volume").cast(pl.Float64)), "volume", columns)
+            fac = _to_wide(keep.select("date", "sec_id", pl.col("cumfacshr").cast(pl.Float64)), "cumfacshr", columns)
+            adv = _adv20(vol, fac).filter(pl.col("date").dt.year() == year)
             _write(adv, "adv20", out_root, year, {**base, "rule": RULES["adv20"]})
             written["adv20"] = None
 
