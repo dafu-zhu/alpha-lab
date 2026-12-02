@@ -251,14 +251,21 @@ def extreme(args: tuple[Any, ...], largest: bool) -> pl.DataFrame:
     the first DataFrame.
     """
     template = next(a for a in args if isinstance(a, pl.DataFrame))
-    horizontal = pl.max_horizontal if largest else pl.min_horizontal
+    cols = _get_value_cols(template)
+    reduce = np.maximum if largest else np.minimum
 
-    def one(c: str) -> pl.Expr:
-        ops = [pl.lit(a[c] if isinstance(a, pl.DataFrame) else a).cast(pl.Float64).fill_nan(None) for a in args]
-        missing = pl.any_horizontal(*[o.is_null() for o in ops])
-        return pl.when(missing).then(None).otherwise(horizontal(*ops)).alias(c)
+    # Operands as float64 with nulls -> NaN; np.minimum/maximum propagate NaN.
+    acc: Any = None
+    for a in args:
+        if isinstance(a, pl.DataFrame):
+            op = a.select(cols).cast(pl.Float64).to_numpy()
+        else:
+            op = np.float64(a)
+        acc = op if acc is None else reduce(acc, op)
 
-    return template.select(pl.col(template.columns[0]), *[one(c) for c in _get_value_cols(template)])
+    out = pl.from_numpy(np.ascontiguousarray(acc), schema=cols, orient="row")
+    out = out.select(pl.all().fill_nan(None).cast(pl.Float64)) if cols else out
+    return out.insert_column(0, template[template.columns[0]])
 
 
 def max(*args: Any, **kwargs: Any) -> Any:
