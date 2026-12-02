@@ -609,7 +609,7 @@ class TestEdgeCases:
             "rank should be in [0, 1]"
 
     def test_rank_with_inf(self) -> None:
-        """rank should handle inf values correctly."""
+        """rank treats +-inf as missing: NaN output, excluded from the other values' ranks."""
         n_rows = 10
         dates = pl.date_range(date(2024, 1, 1), date(2024, 1, 10), eager=True)[:n_rows]
 
@@ -622,13 +622,10 @@ class TestEdgeCases:
 
         result = rank(df, rate=0)
 
-        # inf should have highest rank (1.0)
-        values_a = result["A"].to_numpy()
-        assert values_a[1] == 1.0, "inf should have rank 1.0"
-
-        # -inf should have lowest rank (0.0)
-        values_c = result["C"].to_numpy()
-        assert values_c[3] == 0.0, "-inf should have rank 0.0"
+        values_a, values_b, values_c = (result[c].to_numpy() for c in ("A", "B", "C"))
+        assert np.isnan(values_a[1]) and np.isnan(values_c[3]), "+-inf is missing"
+        assert values_b[1] == values_c[1] == 0.5, "row 1 ranks B and C only (tied)"
+        assert values_a[3] == values_b[3] == 0.5, "row 3 ranks A and B only (tied)"
 
     def test_ts_corr_mixed_special_values(self) -> None:
         """ts_corr should handle mixed special values."""

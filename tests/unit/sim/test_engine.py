@@ -297,6 +297,23 @@ def test_inf_treated_as_nan(make):
     assert np.isfinite(res.weights.drop("date").to_numpy()).all()
 
 
+@pytest.mark.parametrize("op", ["rank({})", "zscore({})", "scale({})", "group_neutralize({}, sector)"])
+def test_zero_denominator_is_missing_only_for_that_stock(make, op):
+    # sec3's denominator is 0 on every day: a / b = +inf there. The operator must treat it as missing, exactly as a
+    # null b: sec3 gets no position and the other stocks' statistics ignore it
+    store = make({"a": [[1, 2, 3, 4]] * 6, "b": [[1, 1, 0, 1]] * 6, "b_null": [[1, 1, N, 1]] * 6,
+                  "sector": [[10, 10, 10, 20]] * 6}, dtypes={"sector": pl.Int64})
+    inf = simulate(op.format("a / b"), S(), store, CONV)
+    null = simulate(op.format("a / b_null"), S(), store, CONV)
+    assert inf.weights.equals(null.weights)
+    assert inf.weights["3"].to_list() == [0.0] * 6
+    assert all(np.abs(np.array(W(inf, i))).sum() == approx(B) for i in range(6))
+    if op.startswith("rank"):
+        assert W(inf, 0) == approx([0, 100 / 3, 0, 200 / 3])  # rank over (1, 2, 4) = [0, .5, 1]
+    if op.startswith("group"):
+        assert W(inf, 0) == approx([-50, 50, 0, 0])  # sector 10 mean over (1, 2) = 1.5; sec4 alone -> 0
+
+
 def test_delisted_position_goes_flat(make):
     sig = [[1, 1, 1, 1]] * 3 + [[1, 1, 1, N]] * 3  # sec4's last data on day 2; still a universe member after
     ret = [[0.01] * 4, [0.01] * 4, [0.01, 0.01, 0.01, -0.5]] + [[0.01, 0.01, 0.01, N]] * 3

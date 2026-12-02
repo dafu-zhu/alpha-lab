@@ -4,12 +4,14 @@ All operators work on groups defined by a separate group DataFrame:
 - First column (date) is unchanged
 - Operations applied within groups across symbols at each date
 
-Uses numba-optimized row-wise operations for performance.
+Uses numba-optimized row-wise operations for performance. Non-finite inputs (+-inf) in values and weights are
+missing, like null/NaN: excluded from the group statistics and NaN where a missing input gives NaN.
 """
 
 import numpy as np
 import polars as pl
 
+from alphalab.dsl.operators.cross_sectional import finite_values
 from alphalab.dsl.operators._numba_kernels import (
     group_backfill_kernel,
     group_mean_rows,
@@ -36,7 +38,7 @@ def _dense_codes(group: pl.DataFrame) -> np.ndarray:
         valid = np.not_equal(raw, None)
     else:
         raw = group.select(pl.all().cast(pl.Float64)).to_numpy()
-        valid = ~np.isnan(raw)
+        valid = np.isfinite(raw)  # null/NaN and +-inf codes: no group
     codes = np.full(raw.shape, -1, dtype=np.int32)
     if valid.any():
         codes[valid] = np.unique(raw[valid], return_inverse=True)[1]
@@ -50,7 +52,7 @@ def _align_and_extract(
     """Align ``group`` to ``x``'s columns (absent -> null) and return values plus dense integer group codes."""
     date_col = x.columns[0]
     value_cols = _get_value_cols(x)
-    values = x.select(value_cols).to_numpy().astype(np.float64)
+    values = finite_values(x, value_cols)
     have = set(_get_value_cols(group))
     key = group.columns[0]  # selected so the frame keeps group.height even when every column is a null literal
     aligned = group.select(
@@ -155,8 +157,8 @@ def group_mean(
     value_cols = _get_value_cols(x)
 
     # Extract aligned arrays
-    values = x.select(value_cols).to_numpy().astype(np.float64)
-    weights = weight.select(value_cols).to_numpy().astype(np.float64)
+    values = finite_values(x, value_cols)
+    weights = finite_values(weight, value_cols)
 
     # Get group IDs (reuse alignment logic)
     _, groups, _, _ = _align_and_extract(x, group)

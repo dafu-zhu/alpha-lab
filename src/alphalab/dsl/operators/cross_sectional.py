@@ -3,6 +3,8 @@
 All operators work row-wise across symbols at each date:
 - First column (date) is unchanged
 - Operations applied across symbol columns within each row
+- Non-finite inputs (+-inf, e.g. from a zero denominator) are missing, like null/NaN: their output is NaN and they
+  are excluded from the row statistics (``finite_values``). Arithmetic operators stay IEEE.
 """
 
 from concurrent.futures import ThreadPoolExecutor
@@ -14,6 +16,12 @@ import polars as pl
 def _get_value_cols(df: pl.DataFrame) -> list[str]:
     """Get value columns (all except first which is date)."""
     return df.columns[1:]
+
+
+def finite_values(df: pl.DataFrame, cols: list[str]) -> np.ndarray:
+    """``df[cols]`` as a fresh float64 matrix with null and +-inf as NaN (missing for cross-sectional statistics)."""
+    values = df.select(cols).to_numpy().astype(np.float64, copy=False)
+    return np.where(np.isinf(values), np.nan, values)
 
 
 # Thread pool for row-parallel operations
@@ -119,7 +127,7 @@ def rank(x: pl.DataFrame, rate: int = 2) -> pl.DataFrame:
     value_cols = _get_value_cols(x)
 
     # Extract values as numpy array (rows × symbols)
-    values = x.select(value_cols).to_numpy().astype(np.float64)
+    values = finite_values(x, value_cols)
 
     # Row chunks are independent, so the parallel result is identical to the serial one
     if len(values):
@@ -150,7 +158,7 @@ def zscore(x: pl.DataFrame) -> pl.DataFrame:
     value_cols = _get_value_cols(x)
 
     # Use numpy for fast row-wise operations
-    values = x.select(value_cols).to_numpy()
+    values = finite_values(x, value_cols)
 
     row_mean = np.nanmean(values, axis=1, keepdims=True)
     row_std = np.nanstd(values, axis=1, keepdims=True)
@@ -204,7 +212,7 @@ def scale(
     value_cols = _get_value_cols(x)
 
     # Use numpy for fast row-wise operations
-    values = x.select(value_cols).to_numpy().astype(np.float64)
+    values = finite_values(x, value_cols)
 
     # Check if using long/short scaling
     use_asymmetric = longscale > 0 or shortscale > 0
@@ -225,6 +233,7 @@ def scale(
         # Apply scaling
         result = np.where(pos_mask, values * long_factor,
                          np.where(neg_mask, values * short_factor, 0.0))
+        result[np.isnan(values)] = np.nan  # missing stays missing, as in the symmetric case
     else:
         # Standard scaling: sum of absolute values equals scale_factor
         abs_sum = np.nansum(np.abs(values), axis=1, keepdims=True)
@@ -264,7 +273,7 @@ def normalize(
     value_cols = _get_value_cols(x)
 
     # Use numpy for fast row-wise operations
-    values = x.select(value_cols).to_numpy()
+    values = finite_values(x, value_cols)
 
     # Row mean (ignoring NaN)
     row_mean = np.nanmean(values, axis=1, keepdims=True)
@@ -315,7 +324,7 @@ def quantile(
     value_cols = _get_value_cols(x)
 
     # Extract values as numpy array (rows × symbols)
-    values = x.select(value_cols).to_numpy().astype(np.float64)
+    values = finite_values(x, value_cols)
 
     # Map driver to int for numba
     driver_map = {"gaussian": 0, "uniform": 1, "cauchy": 2}
@@ -354,7 +363,7 @@ def winsorize(x: pl.DataFrame, std: float = 4.0) -> pl.DataFrame:
     value_cols = _get_value_cols(x)
 
     # Use numpy for fast row-wise operations
-    values = x.select(value_cols).to_numpy()
+    values = finite_values(x, value_cols)
 
     row_mean = np.nanmean(values, axis=1, keepdims=True)
     row_std = np.nanstd(values, axis=1, keepdims=True)
@@ -404,7 +413,7 @@ def bucket(x: pl.DataFrame, range_spec: str) -> pl.DataFrame:
     value_cols = _get_value_cols(x)
 
     # Use numpy for fast vectorized bucketing
-    values = x.select(value_cols).to_numpy().astype(np.float64)
+    values = finite_values(x, value_cols)
 
     # floor((value - start) / step) * step + start, clipped to [start, end - step]
     result = np.floor((values - start) / step) * step + start
