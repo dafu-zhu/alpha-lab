@@ -85,12 +85,12 @@ def test_vwap_join_uses_symbol_valid_on_date():
     d = rows({}, {"dlycaldt": D(2015, 3, 3)})
     t = taq(
         (D(2015, 3, 2), "OLD", None, 10.1, 10.2),
-        (D(2015, 3, 3), "NEW", "", 11.1, 11.2),
+        (D(2015, 3, 3), "NEW", "", 10.9, 11.2),
         (D(2015, 3, 3), "OLD", None, 99.0, 99.0),  # belongs to sec 8, not in the panel
     )
     out, _ = build(d, ids, t)
     out = out.sort("date")
-    assert out["vwap_rth"].to_list() == [10.1, 11.1]
+    assert out["vwap_rth"].to_list() == [10.1, 10.9]
     assert out["vwap_all"].to_list() == [10.2, 11.2]
     assert out["source"].to_list() == ["crsp_ciz+taq"] * 2
 
@@ -118,7 +118,7 @@ def test_vwap_null_when_sec_gets_two_taq_rows():
 
 
 VWAP_IDS = idm((7, "permno", "10", D(2009, 1, 1), None), (7, "taq_symbol", "AB", D(2009, 1, 1), None))
-VWAP_TAQ = taq((D(2015, 3, 2), "AB", None, 5.0, 5.1))
+VWAP_TAQ = taq((D(2015, 3, 2), "AB", None, 10.0, 10.1))  # inside the dsf() day range 8.5..11.0
 
 
 @pytest.mark.parametrize("flag", ["DA", "DP", "DM"])
@@ -138,10 +138,31 @@ def test_vwap_null_when_crsp_volume_null():
     assert r["vwap_rth"] is None and r["vwap_all"] is None and r["source"] == "crsp_ciz"
 
 
+def test_vwap_null_when_crsp_close_null():
+    # CIZ 'MP' (missing price) rows: volume 0, no close; a TAQ print under the symbol is not this security's
+    out, _ = build(dsf(dlyclose=None, dlyprc=None, dlyprcflg="MP", dlyvol=0), VWAP_IDS, VWAP_TAQ)
+    r = out.row(0, named=True)
+    assert r["vwap_rth"] is None and r["vwap_all"] is None and r["source"] == "crsp_ciz"
+
+
+def test_vwap_null_when_outside_crsp_day_range():
+    # day range 8.5..11.0; a vwap of 30 means the TAQ symbol is another security (or bad prints): drop both
+    t = taq((D(2015, 3, 2), "AB", None, 30.0, 29.0))
+    out, _ = build(dsf(), VWAP_IDS, t)
+    r = out.row(0, named=True)
+    assert r["vwap_rth"] is None and r["vwap_all"] is None and r["source"] == "crsp_ciz"
+
+
+@pytest.mark.parametrize("v", [11.05, 8.46])  # within 0.5% of high 11.0 / low 8.5
+def test_vwap_kept_within_range_tolerance(v):
+    out, _ = build(dsf(), VWAP_IDS, taq((D(2015, 3, 2), "AB", None, v, 9.0)))
+    assert out["vwap_rth"][0] == v and out["vwap_all"][0] == 9.0
+
+
 def test_vwap_kept_on_trading_row():
     out, _ = build(dsf(), VWAP_IDS, VWAP_TAQ)
     r = out.row(0, named=True)
-    assert (r["vwap_rth"], r["vwap_all"], r["source"]) == (5.0, 5.1, "crsp_ciz+taq")
+    assert (r["vwap_rth"], r["vwap_all"], r["source"]) == (10.0, 10.1, "crsp_ciz+taq")
 
 
 def test_dm_pseudo_row_never_beats_real_row_in_dedup():
@@ -237,7 +258,7 @@ def test_unmapped_not_adjacent_to_range_end_is_dropped():
 
 def _vwap_setup():
     d = dsf()
-    t = taq((D(2015, 3, 2), "AB", None, 5.0, 6.0))
+    t = taq((D(2015, 3, 2), "AB", None, 9.5, 9.6))  # inside the dsf() day range 8.5..11.0
     return d, t
 
 
@@ -246,7 +267,7 @@ def test_listings_fallback_fills_symbol_without_link_row():
     lst = pl.DataFrame({"sec_id": [7], "ticker": ["AB"], "valid_from": [D(2009, 1, 1)], "valid_to": [None]},
                        schema={"sec_id": pl.Int64, "ticker": pl.String, "valid_from": pl.Date, "valid_to": pl.Date})
     out, _ = build(d, PERMNO, t, lst)
-    assert out["vwap_rth"][0] == 5.0 and out["source"][0] == "crsp_ciz+taq"
+    assert out["vwap_rth"][0] == 9.5 and out["source"][0] == "crsp_ciz+taq"
     out2, _ = build(d, PERMNO, t, None)
     assert out2["vwap_rth"][0] is None
 
@@ -257,7 +278,7 @@ def test_link_row_beats_conflicting_listings_row():
     lst = pl.DataFrame({"sec_id": [9], "ticker": ["AB"], "valid_from": [D(2009, 1, 1)], "valid_to": [None]},
                        schema={"sec_id": pl.Int64, "ticker": pl.String, "valid_from": pl.Date, "valid_to": pl.Date})
     out, _ = build(d, ids, t, lst)
-    assert out["vwap_all"][0] == 6.0
+    assert out["vwap_all"][0] == 9.6
 
 
 def test_ambiguity_within_chosen_priority_gives_null():

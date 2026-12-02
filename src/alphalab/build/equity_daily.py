@@ -8,7 +8,8 @@ Conventions
   (inclusive ranges, null end = open). Unmapped rows are dropped and counted.
 * TAQ (sym_root, sym_suffix) -> symbol -> sec_id: link-table ``taq_symbol`` rows valid on the date,
   falling back to master listings tickers. An ambiguous mapping never guesses: the vwap stays null.
-  The vwap is also null on rows where CRSP shows no trade (delisting pseudo-row or null volume).
+  The vwap is also null on rows where CRSP shows no trade (delisting pseudo-row, null volume or null
+  close) and when ``vwap_rth`` lies more than ``VWAP_RANGE_TOL`` outside CRSP's [low, high].
 * Delisting pseudo-rows (``dlyprcflg`` DA/DP/DM) keep their return and have a null close. Neither they
   nor null-volume rows win de-duplication over a real trading row of the same sec_id and date.
 * ``split`` is CIZ ``dlyfacprc`` where > 0 (1.0 = no event; 7.0 = AAPL 7:1 on 2014-06-09), else 1.
@@ -37,6 +38,9 @@ DSF_KEY = "data/wrds_us/crsp_m_stock/dsf_v2/"
 DEFAULT_YEARS = range(2009, 2027)
 NO_VWAP = {"vwap_rth": pl.Float64, "vwap_all": pl.Float64}
 PSEUDO_FLAGS = ["DA", "DP", "DM"]  # CIZ dlyprcflg of delisting pseudo-rows (no trade on the date)
+# vwap_rth more than this outside CRSP [low, high] is not trusted. TAQ bars keep every uncorrected trade whatever its
+# sale condition, so a sliver past the range is normal; in TOP3000 only ~0.005% of rows exceed 0.5% (2010-2026).
+VWAP_RANGE_TOL = 0.005
 
 
 def _f(col: str) -> pl.Expr:
@@ -182,9 +186,12 @@ def build_year(
     )
     if taq is not None:
         out = out.join(_taq_vwap(taq, id_map, listings), on=["sec_id", "date"], how="left")
-        # CRSP says the security did not trade (pseudo-row or no volume): a TAQ row under its symbol belongs to
-        # someone else (recycled/stale ticker), so it must not price this row
-        no_trade = pl.col("_pseudo") | pl.col("volume").is_null()
+        # CRSP says the security did not trade (pseudo-row, no volume, no close): a TAQ row under its symbol belongs
+        # to someone else (recycled/stale ticker), so it must not price this row. Same when the RTH vwap is outside
+        # CRSP's day range: another security behind the symbol, or bad prints.
+        lo, hi = pl.col("low") * (1 - VWAP_RANGE_TOL), pl.col("high") * (1 + VWAP_RANGE_TOL)
+        off_range = ((pl.col("vwap_rth") < lo) | (pl.col("vwap_rth") > hi)).fill_null(False)
+        no_trade = pl.col("_pseudo") | pl.col("volume").is_null() | pl.col("close").is_null() | off_range
         out = out.with_columns(**{k: pl.when(no_trade).then(None).otherwise(pl.col(k)) for k in NO_VWAP})
     else:
         out = out.with_columns(**{k: pl.lit(None, dtype=v) for k, v in NO_VWAP.items()})
