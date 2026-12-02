@@ -1,6 +1,7 @@
 import datetime as dt
 
 import polars as pl
+import pytest
 
 from alphalab.build import equity_daily as ed
 
@@ -114,6 +115,39 @@ def test_vwap_null_when_sec_gets_two_taq_rows():
     t = taq((D(2015, 3, 2), "AB", None, 5.0, 5.0), (D(2015, 3, 2), "AB", "C", 6.0, 6.0))
     out, _ = build(dsf(), ids, t)
     assert out.height == 1 and out["vwap_rth"][0] is None and out["source"][0] == "crsp_ciz"
+
+
+VWAP_IDS = idm((7, "permno", "10", D(2009, 1, 1), None), (7, "taq_symbol", "AB", D(2009, 1, 1), None))
+VWAP_TAQ = taq((D(2015, 3, 2), "AB", None, 5.0, 5.1))
+
+
+@pytest.mark.parametrize("flag", ["DA", "DP", "DM"])
+def test_vwap_null_on_delisting_pseudo_row(flag):
+    # a TAQ row under a recycled/stale symbol must not price a delisting pseudo-row
+    out, _ = build(dsf(dlyclose=None, dlyprc=0.0, dlyprcflg=flag, dlyvol=None, dlyret=-0.3), VWAP_IDS, VWAP_TAQ)
+    r = out.row(0, named=True)
+    assert r["vwap_rth"] is None and r["vwap_all"] is None and r["source"] == "crsp_ciz"
+    assert r["returns"] == -0.3
+
+
+def test_vwap_null_when_crsp_volume_null():
+    # IGT 2015-04-07 case: CRSP has no volume for the security, TAQ quotes the symbol for another issuer
+    out, _ = build(dsf(dlyvol=None), VWAP_IDS, VWAP_TAQ)
+    r = out.row(0, named=True)
+    assert r["vwap_rth"] is None and r["vwap_all"] is None and r["source"] == "crsp_ciz"
+
+
+def test_vwap_kept_on_trading_row():
+    out, _ = build(dsf(), VWAP_IDS, VWAP_TAQ)
+    r = out.row(0, named=True)
+    assert (r["vwap_rth"], r["vwap_all"], r["source"]) == (5.0, 5.1, "crsp_ciz+taq")
+
+
+def test_dm_pseudo_row_never_beats_real_row_in_dedup():
+    ids = idm((7, "permno", "10", D(2009, 1, 1), None), (7, "permno", "11", D(2009, 1, 1), None))
+    d = rows({"permno": 10, "dlyclose": None, "dlyprc": None, "dlyprcflg": "DM", "dlyret": -0.9}, {"permno": 11})
+    out, _ = build(d, ids)
+    assert out.height == 1 and out["close"][0] == 10.0 and out["returns"][0] == 0.01
 
 
 def test_no_duplicate_keys():

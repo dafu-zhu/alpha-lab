@@ -6,11 +6,14 @@ Conventions
 -----------
 * permno -> sec_id through the master ``id_map`` (id_type ``permno``), valid on the date
   (inclusive ranges, null end = open). Unmapped rows are dropped and counted.
-* TAQ (sym_root, sym_suffix) -> ``taq_symbol`` string -> sec_id through ``id_map`` rows valid on
-  the date. An ambiguous mapping never guesses: the vwap stays null.
+* TAQ (sym_root, sym_suffix) -> symbol -> sec_id: link-table ``taq_symbol`` rows valid on the date,
+  falling back to master listings tickers. An ambiguous mapping never guesses: the vwap stays null.
+  The vwap is also null on rows where CRSP shows no trade (delisting pseudo-row or null volume).
+* Delisting pseudo-rows (``dlyprcflg`` DA/DP/DM) keep their return, have a null close, and never win
+  de-duplication over a real trading row of the same sec_id and date.
 * ``split`` is CIZ ``dlyfacprc`` where > 0 (1.0 = no event; 7.0 = AAPL 7:1 on 2014-06-09), else 1.
-* Prices are raw. ``close`` falls back to ``abs(dlyprc)`` (CRSP stores a negative bid/ask midpoint on
-  no-trade days).
+* Prices are raw. ``close`` is ``dlyclose``; only a positive bid/ask midpoint (``dlyprcflg`` BA)
+  stands in when it is null.
 """
 
 from __future__ import annotations
@@ -33,6 +36,7 @@ TAQ_PREFIX = "alphalab/staging/taq_daily/"
 DSF_KEY = "data/wrds_us/crsp_m_stock/dsf_v2/"
 DEFAULT_YEARS = range(2009, 2027)
 NO_VWAP = {"vwap_rth": pl.Float64, "vwap_all": pl.Float64}
+PSEUDO_FLAGS = ["DA", "DP", "DM"]  # CIZ dlyprcflg of delisting pseudo-rows (no trade on the date)
 
 
 def _f(col: str) -> pl.Expr:
@@ -132,7 +136,7 @@ def build_year(
     # Normalize first: decimals become float64 up front. Polars segfaults (Windows) when sorting,
     # de-duplicating or joining year-sized frames that still carry the Decimal columns.
     # close: dlyclose; only a positive bid/ask midpoint (dlyprcflg 'BA') stands in when it is null.
-    # Delisting pseudo-rows (DA/DP: dlyprc 0) keep close null; their return stays.
+    # Delisting pseudo-rows (PSEUDO_FLAGS) keep close null; their return stays.
     base = dsf.select(
         pl.col("permno").cast(pl.Int64),
         pl.col("dlycaldt").alias("date"),
@@ -154,7 +158,7 @@ def build_year(
         pl.col("primaryexch").alias("exchange"),
         pl.col("securitytype").alias("security_type"),
         pl.col("securitysubtype").alias("security_subtype"),
-        pl.col("dlyprcflg").is_in(["DA", "DP"]).fill_null(False).alias("_pseudo"),
+        pl.col("dlyprcflg").is_in(PSEUDO_FLAGS).fill_null(False).alias("_pseudo"),
     ).collect()
     all_rows = _permno_sec(base, id_map)
     mapped = all_rows.filter(pl.col("sec_id").is_not_null())
@@ -170,11 +174,15 @@ def build_year(
     out = (
         deduped.join(handoff, on=["sec_id", "date"], how="left")
         .with_columns(returns=pl.coalesce("returns", "pred_returns"))
-        .drop("permno", "_pseudo", "pred_returns")
+        .drop("permno", "pred_returns")
         .lazy()
     )
     if taq is not None:
         out = out.join(_taq_vwap(taq, id_map, listings), on=["sec_id", "date"], how="left")
+        # CRSP says the security did not trade (pseudo-row or no volume): a TAQ row under its symbol belongs to
+        # someone else (recycled/stale ticker), so it must not price this row
+        no_trade = pl.col("_pseudo") | pl.col("volume").is_null()
+        out = out.with_columns(**{k: pl.when(no_trade).then(None).otherwise(pl.col(k)) for k in NO_VWAP})
     else:
         out = out.with_columns(**{k: pl.lit(None, dtype=v) for k, v in NO_VWAP.items()})
     out = out.with_columns(
