@@ -25,7 +25,7 @@ Steps 4-12 run as numpy operations on the aligned sessions × sec_id matrix (the
  9. Truncate at cap = truncation × booksize (truncation <= 0: off). "clip_rescale_iter" clips and rescales to
     booksize until max|w| <= cap + 1e-9, at most 50 times; when the cap cannot be met (fewer than 1/truncation
     names) the row is left clipped (max|w| <= cap) with sum|w| < booksize. "clip_once" clips without rescaling.
-10. pnl_t = sum_i w_{t-pnl_lag,i} · returns_{t,i}, ``returns`` unshifted and unadjusted, null returns -> 0.
+10. pnl_t = sum_i w_{t-pnl_lag,i} · returns_{t,i}, ``returns`` unshifted and unadjusted, null and +-inf returns -> 0.
 11. traded_t = sum|w_t - w_{t-1}|.
 12. Trim to [startDate, endDate] and drop ``conv.excluded_windows`` (inclusive): rows removed, PnL not carried.
 13. ``pnl_extended`` = ``pnl`` plus the first calendar session after endDate (BRAIN's overall IS stats include
@@ -108,6 +108,11 @@ def _mask(df: pl.DataFrame, member: pl.DataFrame) -> pl.DataFrame:
 def _matrix(df: pl.DataFrame, cols: list[str]) -> np.ndarray:
     """Fresh writable float64 sessions × cols array (null -> NaN); never a view of a cached store frame."""
     return np.array(df.select(pl.col(cols).cast(pl.Float64)).to_numpy(), dtype=np.float64, order="C")
+
+
+def _finite_or_zero(a: np.ndarray) -> np.ndarray:
+    """Null, NaN and +-inf -> 0 (a non-finite return earns nothing)."""
+    return np.where(np.isfinite(a), a, 0.0)
 
 
 def _decay(a: np.ndarray, n: int) -> np.ndarray:
@@ -231,7 +236,7 @@ def simulate(
 
     nxt = store.sessions(end + timedelta(days=1), date.max)[:1]  # first session after endDate, if any
     rets = store.load("returns", lo, nxt[0].item() if len(nxt) else end)  # unadjusted: in-window rows as through end
-    ret = np.nan_to_num(_matrix(rets, cols), copy=False, nan=0.0)
+    ret = _finite_or_zero(_matrix(rets, cols))
     held = np.zeros_like(w)
     if lag < len(w):
         held[lag:] = w[: len(w) - lag]
@@ -243,7 +248,7 @@ def simulate(
     if len(nxt) and _kept(nxt, start, conv.excluded_windows)[0]:
         if lag == 0:  # the next session's own weights: steps 1-9 through it
             cols_n, w_n = _weights(expr, settings, store, conv, universe, lo, nxt[0].item())
-            extra = float(w_n[-1] @ np.nan_to_num(_matrix(rets, cols_n)[-1], nan=0.0))
+            extra = float(w_n[-1] @ _finite_or_zero(_matrix(rets, cols_n)[-1]))
         else:
             extra = float(w[len(w) - lag] @ ret[-1]) if lag <= len(w) else 0.0
         ext_days, ext_pnl = np.append(ext_days, nxt), np.append(ext_pnl, extra)

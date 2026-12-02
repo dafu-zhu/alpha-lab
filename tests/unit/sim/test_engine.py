@@ -314,6 +314,21 @@ def test_zero_denominator_is_missing_only_for_that_stock(make, op):
         assert W(inf, 0) == approx([-50, 50, 0, 0])  # sector 10 mean over (1, 2) = 1.5; sec4 alone -> 0
 
 
+@pytest.mark.parametrize("lag", [0, 1])
+def test_inf_returns_earn_nothing(make, lag):
+    # a non-finite return earns 0 (like a null one), not +-1.8e308; also on the extended session (lag 0: 2nd pass)
+    ret = [[0.01, 0.02, N, N]] * 6
+    bad = [r if k not in (2, 5) else [np.inf, 0.02, N, N] for k, r in enumerate(ret)]
+    bad[4] = [-np.inf, 0.02, N, N]
+    zero = [r if k not in (2, 4, 5) else [0.0, 0.02, N, N] for k, r in enumerate(ret)]
+    conv = replace(CONV, pnl_lag=lag)
+    s = S(endDate="2021-01-08")
+    got = simulate("sig", s, make({"sig": ALT, "returns": bad}), conv)
+    want = simulate("sig", s, make({"sig": ALT, "returns": zero}), conv)
+    assert np.isfinite(got.pnl_extended["pnl"].to_numpy()).all()
+    assert got.pnl_extended["pnl"].to_list() == approx(want.pnl_extended["pnl"].to_list())
+
+
 def test_delisted_position_goes_flat(make):
     sig = [[1, 1, 1, 1]] * 3 + [[1, 1, 1, N]] * 3  # sec4's last data on day 2; still a universe member after
     ret = [[0.01] * 4, [0.01] * 4, [0.01, 0.01, 0.01, -0.5]] + [[0.01, 0.01, 0.01, N]] * 3
