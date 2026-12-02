@@ -44,7 +44,7 @@ import time
 from collections.abc import Callable, Iterable, Sequence
 from concurrent.futures import ProcessPoolExecutor, as_completed
 from dataclasses import asdict, dataclass, replace
-from datetime import date, timedelta
+from datetime import date, datetime, timedelta
 from pathlib import Path
 from typing import Literal
 
@@ -483,12 +483,21 @@ def conv_key(c: Conventions) -> str:
 
 def open_run_file(run_dir: Path, grid_size: str, resume: bool) -> Path:
     """The checkpoint file of a run: with ``resume``, the latest ``<date>-<grid>.jsonl`` in ``run_dir`` (a partial
-    last line from a crash is dropped); otherwise, or when there is none, today's, emptied."""
+    last line from a crash is dropped); otherwise, or when there is none, today's, emptied. A non-empty file of
+    today's is first kept as ``<date>-<grid>.<HHMMSS>.jsonl`` (never picked by ``resume``), not truncated."""
     run_dir = Path(run_dir)
     run_dir.mkdir(parents=True, exist_ok=True)
     found = sorted(run_dir.glob(f"????-??-??-{grid_size}.jsonl")) if resume else []
     if not found:
         path = run_dir / f"{date.today().isoformat()}-{grid_size}.jsonl"
+        if path.exists() and path.stat().st_size > 0:
+            stamp = datetime.now().strftime("%H%M%S")
+            keep = path.with_name(f"{path.stem}.{stamp}.jsonl")
+            n = 1
+            while keep.exists():
+                keep, n = path.with_name(f"{path.stem}.{stamp}_{n}.jsonl"), n + 1
+            path.rename(keep)
+            print(f"{path.name} kept as {keep.name} (not resumed)", flush=True)
         path.write_text("", encoding="utf-8")
         return path
     path = found[-1]

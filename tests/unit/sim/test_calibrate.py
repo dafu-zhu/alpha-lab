@@ -3,6 +3,7 @@
 import json
 import math
 import os
+import re
 import sys
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import asdict, replace
@@ -445,3 +446,21 @@ def test_run_file_resume_picks_latest_and_drops_partial_line(tmp_path):
     (tmp_path / "2026-12-02-full.jsonl").write_text(line)  # another grid size: ignored
     assert calibrate.open_run_file(tmp_path, "smoke", resume=True) == new
     assert new.read_text() == line and set(load_checkpoint(new)) == {("k", "A1")}
+
+
+def test_fresh_run_rotates_todays_nonempty_run_file(tmp_path):
+    today = tmp_path / f"{date.today().isoformat()}-smoke.jsonl"
+    line = json.dumps({"key": "k", "id": "A1", "conventions": {}, "fit": asdict(F("A1"))}) + "\n"
+    today.write_text(line)
+    assert calibrate.open_run_file(tmp_path, "smoke", resume=False) == today
+    assert today.read_text() == ""
+    rotated = [p for p in tmp_path.glob("*.jsonl") if p != today]
+    assert len(rotated) == 1 and rotated[0].read_text() == line
+    assert re.fullmatch(rf"{today.stem}\.\d{{6}}\.jsonl", rotated[0].name)
+    assert calibrate.open_run_file(tmp_path, "smoke", resume=True) == today  # --resume ignores rotated files
+    today.write_text(line)
+    calibrate.open_run_file(tmp_path, "smoke", resume=False)  # same second again: a second, distinct rotation
+    assert len([p for p in tmp_path.glob("*.jsonl") if p != today]) == 2
+    today.write_text("")
+    calibrate.open_run_file(tmp_path, "smoke", resume=False)  # an empty file is not rotated
+    assert len(list(tmp_path.glob("*.jsonl"))) == 3
