@@ -2,7 +2,9 @@
 
 ``evaluate_and_add`` runs the BRAIN-style local evaluation (IS 2014-01-01..2023-12-31 with TOP1000/TOP500
 sub-universes, OS 2024-01-01..latest session), the consultant checks with correlation against the pool, then stores
-the candidate and runs admission. ``today`` ranks pooled entries; OS is never part of the score.
+the candidate and runs admission. ``today`` ranks pooled entries; OS is never part of the score. Every pool metric
+is in-window (``metrics(..., extended=False)``): unlike BRAIN's IS totals, the IS numbers do not include the first
+OS session.
 """
 from __future__ import annotations
 
@@ -68,10 +70,11 @@ def evaluate_and_add(
     os_s = replace(settings, startDate=OS_START, endDate=last.isoformat())
 
     is_res = simulate(expr, is_s, store, conv)
-    is_m = metrics(is_res)
-    sub = {u: metrics(simulate(expr, is_s, store, conv, universe_override=u)) for u in SUB_UNIVERSES}
+    is_m = metrics(is_res, extended=False)  # selection never sees an OS day
+    sub = {u: metrics(simulate(expr, is_s, store, conv, universe_override=u), extended=False)
+           for u in SUB_UNIVERSES}
     os_res = simulate(expr, os_s, store, conv)
-    os_m = metrics(os_res)
+    os_m = metrics(os_res, extended=False)
 
     others = {m.pool_id: (pool.pnl(m.pool_id, "IS"), m.is_metrics.sharpe) for m in pool.members(set(against))}
     corr = correlation_check(is_res.pnl, is_m.sharpe, others)

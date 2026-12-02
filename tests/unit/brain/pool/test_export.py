@@ -131,6 +131,16 @@ def test_evaluate_and_add_end_to_end(store, tmp_path):
     assert os_pnl["date"].min() == date(2024, 1, 1) and os_pnl["date"].max() == date(2024, 6, 28)
     assert e.is_metrics.days == is_pnl.height and e.os_metrics.days == os_pnl.height
     assert corr.max_corr is None and e.max_corr is None  # empty pool
+    # IS selection never sees the OS: the IS metrics cover in-window days only (not BRAIN's next session, 2024-01-01)
+    from alphalab.sim.engine import simulate
+    from alphalab.sim.metrics import metrics
+
+    is_res = simulate("rank(close - open)", SimSettings(), store, conv)
+    assert is_res.pnl_extended.height == is_res.pnl.height + 1  # the store has the next session
+    assert e.is_metrics == metrics(is_res, extended=False) != metrics(is_res)
+    sub = next(ln for ln in report.lines if ln.name == "sub_TOP1000")
+    assert sub.value == metrics(simulate("rank(close - open)", SimSettings(), store, conv,
+                                         universe_override="TOP1000"), extended=False).sharpe
     # re-adding the same expression+settings returns the existing id without re-admitting
     again, _, _ = export.evaluate_and_add("rank(close - open)", SimSettings(), "again", store, conv, pool)
     assert again == pid and pool.get(pid).status == e.status

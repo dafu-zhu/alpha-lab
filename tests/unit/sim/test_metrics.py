@@ -119,6 +119,18 @@ def test_metrics_wrapper_uses_result_conventions_and_extended_pnl():
     assert m.days == 2 and yearly(res)["year"].to_list() == [2021]  # the extra session is in no year
 
 
+def test_metrics_in_window_only_when_not_extended():
+    conv = Conventions(booksize=200.0, annualization=4)
+    days = [date(2021, 1, 4), date(2021, 1, 5)]
+    res = _result(days, [1.0, 3.0], [5.0, 5.0], [1, 3], [2, 2], conv, ext=(date(2021, 1, 6), -1.0))
+    m = metrics(res, extended=False)
+    assert m == compute_metrics(res.pnl, res.traded, res.long_count, res.short_count, 200.0, 4)
+    # in-window [1, 3]: mean 2, std √2 -> sharpe √4·2/√2 = 2√2; returns 2·4/100 = 0.08; margin 4/10·1e4
+    assert (m.sharpe, m.returns, m.margin_bps) == (pytest.approx(2 * math.sqrt(2)), pytest.approx(0.08),
+                                                   pytest.approx(4000.0))
+    assert metrics(res, extended=True) == metrics(res) != m
+
+
 def test_yearly_splits_calendar_years():
     conv = Conventions(booksize=200.0, annualization=4)
     days = [date(2020, 12, 30), date(2020, 12, 31), date(2021, 1, 4), date(2021, 1, 5), date(2021, 1, 6)]

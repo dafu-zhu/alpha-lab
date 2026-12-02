@@ -111,11 +111,16 @@ def compute_metrics(
     )
 
 
-def metrics(result: SimResult) -> Metrics:
-    """Overall BRAIN metrics of a simulation: ``compute_metrics`` with its extended PnL and conventions."""
+def metrics(result: SimResult, extended: bool = True) -> Metrics:
+    """Overall metrics of a simulation: ``compute_metrics`` with its conventions.
+
+    ``extended`` (default, BRAIN's IS totals; calibration): with ``pnl_extended``, i.e. including the first session
+    after endDate. ``extended=False``: in-window rows only, so nothing after endDate (the OS) can enter; the pool
+    selects on these.
+    """
     c = result.conventions
     return compute_metrics(result.pnl, result.traded, result.long_count, result.short_count, c.booksize,
-                           c.annualization, pnl_extended=result.pnl_extended)
+                           c.annualization, pnl_extended=result.pnl_extended if extended else None)
 
 
 def yearly(result: SimResult) -> pl.DataFrame:
