@@ -123,6 +123,15 @@ def test_all_evaluate_on_synthetic_panel(lib, panel, aid):
     assert np.isfinite(out.drop("date").to_numpy()[-30:]).any()
 
 
+@pytest.mark.parametrize("aid", ["A064", "A074", "A077", "A079", "A086"])
+def test_vwap_alphas_all_null_without_vwap(lib, panel, aid):
+    """These read vwap in only one branch of a comparison or min(): with vwap all-null the whole alpha is null."""
+    expr = lib[aid]
+    data = {**panel, "vwap": panel["vwap"].with_columns(pl.exclude("date").cast(pl.Float64) * None)}
+    out = compute(prepare(expr), **{f: data[f] for f in referenced_fields(expr, FIELDS)})
+    assert not np.isfinite(out.drop("date").to_numpy()).any()
+
+
 # --- baseline runner ---
 
 

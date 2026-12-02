@@ -768,6 +768,17 @@ class TestArithmeticOperators:
         with pytest.raises(ValueError, match="at least 2"):
             op_min(arith_df)
 
+    @pytest.mark.parametrize("fn", [op_min, op_max])
+    def test_min_max_null_if_any_operand_missing(self, fn) -> None:
+        """Element-wise min/max: null if any operand is null or NaN, whatever the argument order."""
+        dates = pl.date_range(date(2024, 1, 1), date(2024, 1, 3), eager=True)
+        x = pl.DataFrame({"Date": dates, "A": [1.0, 1.0, 1.0]})
+        n = pl.DataFrame({"Date": dates, "A": [None, float("nan"), 3.0]})
+        want = [None, None, 1.0 if fn is op_min else 3.0]
+        assert fn(x, n)["A"].to_list() == fn(n, x)["A"].to_list() == want
+        assert fn(x, x, n)["A"].to_list() == fn(n, x, x)["A"].to_list() == want
+        assert fn(n, 2.0)["A"].to_list() == [None, None, 2.0 if fn is op_min else 3.0]
+
     def test_power_basic(self) -> None:
         """Test basic power computation."""
         df_base = pl.DataFrame({
@@ -1014,17 +1025,36 @@ class TestLogicalOperators:
         assert result["AAPL"][4] is False
 
     def test_and_or_not_numeric(self) -> None:
-        """Numeric inputs (DSL comparisons return Float64 0/1): non-zero is true, null/NaN unknown (Kleene); Float64 out."""
+        """Numeric inputs (DSL comparisons return Float64 0/1): non-zero is true; Float64 out; missing -> null."""
         dates = pl.date_range(date(2024, 1, 1), date(2024, 1, 6), eager=True)
         x = pl.DataFrame({"Date": dates, "A": [1.0, 1.0, 0.0, 0.0, None, float("nan")]})
         y = pl.DataFrame({"Date": dates, "A": [1.0, 0.0, 0.0, 2.0, 1.0, 0.0]})
-        assert or_(x, y)["A"].to_list() == [1.0, 1.0, 0.0, 1.0, 1.0, None]
-        assert and_(x, y)["A"].to_list() == [1.0, 0.0, 0.0, 0.0, None, 0.0]
+        assert or_(x, y)["A"].to_list() == [1.0, 1.0, 0.0, 1.0, None, None]
+        assert and_(x, y)["A"].to_list() == [1.0, 0.0, 0.0, 0.0, None, None]
         assert not_(x)["A"].to_list() == [0.0, 0.0, 1.0, 1.0, None, None]
         assert {or_(x, y).schema["A"], and_(x, y).schema["A"], not_(x).schema["A"]} == {pl.Float64}
         xb = pl.DataFrame({"Date": dates, "A": pl.Series([True, True, False, False, None, None], dtype=pl.Boolean)})
         mixed = or_(xb, y)  # Boolean with numeric -> numeric
-        assert mixed.schema["A"] == pl.Float64 and mixed["A"].to_list() == [1.0, 1.0, 0.0, 1.0, 1.0, None]
+        assert mixed.schema["A"] == pl.Float64 and mixed["A"].to_list() == [1.0, 1.0, 0.0, 1.0, None, None]
+
+    def test_and_or_not_null_operand_gives_null(self) -> None:
+        """Missing stays missing, also for Boolean inputs (no Kleene shortcut: null | True and null & False are null)."""
+        dates = pl.date_range(date(2024, 1, 1), date(2024, 1, 3), eager=True)
+        a = pl.DataFrame({"Date": dates, "A": pl.Series([None, None, True], dtype=pl.Boolean)})
+        b = pl.DataFrame({"Date": dates, "A": pl.Series([True, False, None], dtype=pl.Boolean)})
+        assert or_(a, b)["A"].to_list() == [None, None, None] and or_(a, b).schema["A"] == pl.Boolean
+        assert and_(a, b)["A"].to_list() == [None, None, None]
+        assert not_(a)["A"].to_list() == [None, None, False]
+
+    @pytest.mark.parametrize("fn", [lt, le, gt, ge, eq, ne])
+    def test_comparison_functions_null_on_missing(self, fn) -> None:
+        """lt/le/gt/ge/eq/ne: null where either operand is null or NaN (no polars NaN-is-largest ordering)."""
+        dates = pl.date_range(date(2024, 1, 1), date(2024, 1, 3), eager=True)
+        x = pl.DataFrame({"Date": dates, "A": [1.0, 1.0, None]})
+        y = pl.DataFrame({"Date": dates, "A": [float("nan"), 2.0, 2.0]})
+        assert fn(x, y)["A"].to_list()[::2] == [None, None] and fn(y, x)["A"].to_list()[::2] == [None, None]
+        assert fn(x, y)["A"][1] is not None
+        assert fn(y, 0.5)["A"][0] is None and fn(x, float("nan"))["A"].to_list() == [None, None, None]
 
     def test_if_else_df_df(self, bool_df_a: pl.DataFrame) -> None:
         """Test if_else with DataFrame then/else."""

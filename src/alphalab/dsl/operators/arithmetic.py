@@ -244,10 +244,27 @@ def log(x: pl.DataFrame) -> pl.DataFrame:
     )
 
 
+def extreme(args: tuple[Any, ...], largest: bool) -> pl.DataFrame:
+    """Element-wise min (``largest=False``) or max of DataFrames and scalars, as Float64.
+
+    Null where any operand is null or NaN, so the result does not depend on argument order. Columns and dates follow
+    the first DataFrame.
+    """
+    template = next(a for a in args if isinstance(a, pl.DataFrame))
+    horizontal = pl.max_horizontal if largest else pl.min_horizontal
+
+    def one(c: str) -> pl.Expr:
+        ops = [pl.lit(a[c] if isinstance(a, pl.DataFrame) else a).cast(pl.Float64).fill_nan(None) for a in args]
+        missing = pl.any_horizontal(*[o.is_null() for o in ops])
+        return pl.when(missing).then(None).otherwise(horizontal(*ops)).alias(c)
+
+    return template.select(pl.col(template.columns[0]), *[one(c) for c in _get_value_cols(template)])
+
+
 def max(*args: Any, **kwargs: Any) -> Any:
     """Element-wise maximum - compatible with Python built-in.
 
-    When called with DataFrames: element-wise max across inputs.
+    When called with DataFrames: element-wise max across inputs (null if any input is null or NaN).
     Otherwise: delegates to Python's built-in max().
 
     Args:
@@ -267,26 +284,16 @@ def max(*args: Any, **kwargs: Any) -> Any:
     if kwargs or not _has_dataframe(*args):
         return builtins.max(*args, **kwargs)
 
-    # Element-wise max for DataFrames
+    # Element-wise max for DataFrames (and scalars)
     if len(args) < 2:
         raise ValueError("max requires at least 2 DataFrames for element-wise operation")
-
-    date_col = args[0].columns[0]
-    value_cols = _get_value_cols(args[0])
-
-    return args[0].select(
-        pl.col(date_col),
-        *[
-            pl.max_horizontal(*[df[c] for df in args]).alias(c)
-            for c in value_cols
-        ],
-    )
+    return extreme(args, largest=True)
 
 
 def min(*args: Any, **kwargs: Any) -> Any:
     """Element-wise minimum - compatible with Python built-in.
 
-    When called with DataFrames: element-wise min across inputs.
+    When called with DataFrames: element-wise min across inputs (null if any input is null or NaN).
     Otherwise: delegates to Python's built-in min().
 
     Args:
@@ -306,20 +313,10 @@ def min(*args: Any, **kwargs: Any) -> Any:
     if kwargs or not _has_dataframe(*args):
         return builtins.min(*args, **kwargs)
 
-    # Element-wise min for DataFrames
+    # Element-wise min for DataFrames (and scalars)
     if len(args) < 2:
         raise ValueError("min requires at least 2 DataFrames for element-wise operation")
-
-    date_col = args[0].columns[0]
-    value_cols = _get_value_cols(args[0])
-
-    return args[0].select(
-        pl.col(date_col),
-        *[
-            pl.min_horizontal(*[df[c] for df in args]).alias(c)
-            for c in value_cols
-        ],
-    )
+    return extreme(args, largest=False)
 
 
 def power(x: pl.DataFrame | float | int, y: pl.DataFrame | float | int) -> pl.DataFrame | float:

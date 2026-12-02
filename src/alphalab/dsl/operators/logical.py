@@ -3,9 +3,11 @@
 All operators preserve the wide table structure:
 - First column (date) is unchanged
 - Operations applied column-wise to symbol columns
-- Comparison operators return Boolean dtype
+- Comparison operators return Boolean dtype; a null or NaN operand gives null (missing stays missing)
 """
 
+import operator
+from collections.abc import Callable
 
 import polars as pl
 
@@ -30,42 +32,49 @@ def _ensure_df(
     )
 
 
-def _as_bool(s: pl.Series) -> pl.Series:
-    """Boolean view of a value column: Boolean as is; numeric true where != 0, null/NaN -> null (unknown)."""
-    if s.dtype == pl.Boolean:
-        return s
-    if s.dtype.is_float():
-        s = s.fill_nan(None)
-    return s != 0
+def _truth(e: pl.Expr, dtype: pl.DataType) -> pl.Expr:
+    """Boolean view of a value column: Boolean as is; numeric true where != 0; null and NaN -> null."""
+    if dtype == pl.Boolean:
+        return e
+    return (e.fill_nan(None) if dtype.is_float() else e) != 0
 
 
-def _logical(out: dict[str, pl.Series], inputs: list[pl.DataFrame], template: pl.DataFrame) -> pl.DataFrame:
-    """Rebuild a wide frame from Boolean results; Float64 1/0 unless every input column was Boolean."""
-    numeric = any(df.schema[c] != pl.Boolean for df in inputs for c in out)
-    return template.select(pl.col(template.columns[0])).with_columns(
-        *[(v.cast(pl.Float64) if numeric else v).alias(c) for c, v in out.items()])
+def _logical(fn: Callable[..., pl.Expr], inputs: list[pl.DataFrame]) -> pl.DataFrame:
+    """``fn`` of the inputs' truth values per column; null where any input is null or NaN.
+
+    Float64 1/0 unless every input column is Boolean (then Boolean). Columns and dates follow ``inputs[0]``.
+    """
+    template = inputs[0]
+    cols = _get_value_cols(template)
+    schemas = [df.schema for df in inputs]  # built once: per-column lookups would rebuild it for every column
+    numeric = any(sch[c] != pl.Boolean for sch in schemas for c in cols)
+
+    def one(c: str) -> pl.Expr:
+        vals = [_truth(pl.col(c) if i == 0 else pl.lit(df[c]), sch[c])
+                for i, (df, sch) in enumerate(zip(inputs, schemas, strict=True))]
+        out = pl.when(pl.any_horizontal(*[v.is_null() for v in vals])).then(None).otherwise(fn(*vals))
+        return (out.cast(pl.Float64) if numeric else out).alias(c)
+
+    return template.select(pl.col(template.columns[0]), *[one(c) for c in cols])
 
 
 def and_(x: pl.DataFrame, y: pl.DataFrame) -> pl.DataFrame:
-    """Logical AND (Kleene: null & False = False, null & True = null).
+    """Logical AND; null where either input is null or NaN (missing stays missing, no Kleene shortcut).
 
     Boolean inputs give Boolean; numeric inputs (e.g. the Float64 0/1 that comparisons return) count as true
-    where != 0 (null/NaN unknown) and give Float64 1/0.
+    where != 0 and give Float64 1/0.
     """
-    cols = _get_value_cols(x)
-    return _logical({c: _as_bool(x[c]) & _as_bool(y[c]) for c in cols}, [x, y], x)
+    return _logical(operator.and_, [x, y])
 
 
 def or_(x: pl.DataFrame, y: pl.DataFrame) -> pl.DataFrame:
-    """Logical OR (Kleene: null | True = True, null | False = null); input/output types as ``and_``."""
-    cols = _get_value_cols(x)
-    return _logical({c: _as_bool(x[c]) | _as_bool(y[c]) for c in cols}, [x, y], x)
+    """Logical OR; missing values and input/output types as ``and_``."""
+    return _logical(operator.or_, [x, y])
 
 
 def not_(x: pl.DataFrame) -> pl.DataFrame:
-    """Logical NOT (null stays null); input/output types as ``and_``."""
-    cols = _get_value_cols(x)
-    return _logical({c: ~_as_bool(x[c]) for c in cols}, [x], x)
+    """Logical NOT; missing values and input/output types as ``and_``."""
+    return _logical(operator.invert, [x])
 
 
 def if_else(
@@ -129,6 +138,21 @@ def is_nan(x: pl.DataFrame) -> pl.DataFrame:
     )
 
 
+def _compare(
+    x: pl.DataFrame,
+    y: pl.DataFrame | float | int,
+    op: Callable[[pl.Expr, pl.Expr], pl.Expr],
+) -> pl.DataFrame:
+    """Boolean ``op(x, y)`` per column; null where either operand is null or NaN (not polars' NaN-is-largest order)."""
+    y_df = _ensure_df(y, x)
+
+    def num(e: pl.Expr) -> pl.Expr:
+        return e.cast(pl.Float64).fill_nan(None)
+
+    cols = _get_value_cols(x)
+    return x.select(pl.col(x.columns[0]), *[op(num(pl.col(c)), num(pl.lit(y_df[c]))).alias(c) for c in cols])
+
+
 def lt(
     x: pl.DataFrame,
     y: pl.DataFrame | float | int,
@@ -142,13 +166,7 @@ def lt(
     Returns:
         Wide DataFrame with boolean values
     """
-    y_df = _ensure_df(y, x)
-    date_col = x.columns[0]
-    value_cols = _get_value_cols(x)
-    return x.select(
-        pl.col(date_col),
-        *[(pl.col(c) < y_df[c]).alias(c) for c in value_cols],
-    )
+    return _compare(x, y, operator.lt)
 
 
 def le(
@@ -164,13 +182,7 @@ def le(
     Returns:
         Wide DataFrame with boolean values
     """
-    y_df = _ensure_df(y, x)
-    date_col = x.columns[0]
-    value_cols = _get_value_cols(x)
-    return x.select(
-        pl.col(date_col),
-        *[(pl.col(c) <= y_df[c]).alias(c) for c in value_cols],
-    )
+    return _compare(x, y, operator.le)
 
 
 def gt(
@@ -186,13 +198,7 @@ def gt(
     Returns:
         Wide DataFrame with boolean values
     """
-    y_df = _ensure_df(y, x)
-    date_col = x.columns[0]
-    value_cols = _get_value_cols(x)
-    return x.select(
-        pl.col(date_col),
-        *[(pl.col(c) > y_df[c]).alias(c) for c in value_cols],
-    )
+    return _compare(x, y, operator.gt)
 
 
 def ge(
@@ -208,13 +214,7 @@ def ge(
     Returns:
         Wide DataFrame with boolean values
     """
-    y_df = _ensure_df(y, x)
-    date_col = x.columns[0]
-    value_cols = _get_value_cols(x)
-    return x.select(
-        pl.col(date_col),
-        *[(pl.col(c) >= y_df[c]).alias(c) for c in value_cols],
-    )
+    return _compare(x, y, operator.ge)
 
 
 def eq(
@@ -230,13 +230,7 @@ def eq(
     Returns:
         Wide DataFrame with boolean values
     """
-    y_df = _ensure_df(y, x)
-    date_col = x.columns[0]
-    value_cols = _get_value_cols(x)
-    return x.select(
-        pl.col(date_col),
-        *[(pl.col(c) == y_df[c]).alias(c) for c in value_cols],
-    )
+    return _compare(x, y, operator.eq)
 
 
 def ne(
@@ -252,10 +246,4 @@ def ne(
     Returns:
         Wide DataFrame with boolean values
     """
-    y_df = _ensure_df(y, x)
-    date_col = x.columns[0]
-    value_cols = _get_value_cols(x)
-    return x.select(
-        pl.col(date_col),
-        *[(pl.col(c) != y_df[c]).alias(c) for c in value_cols],
-    )
+    return _compare(x, y, operator.ne)

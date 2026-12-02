@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import operator
+
 import polars as pl
 
 from alphalab.dsl.types import AlphaLike, Scalar
@@ -11,6 +13,27 @@ from alphalab.dsl.validation import _validate_alignment
 def _get_value_cols(df: pl.DataFrame) -> list[str]:
     """Get value columns (all except first which is date)."""
     return df.columns[1:]
+
+
+_COMPARE = {"<": operator.lt, "<=": operator.le, ">": operator.gt, ">=": operator.ge, "==": operator.eq,
+            "!=": operator.ne}
+
+
+def _num(e: pl.Expr) -> pl.Expr:
+    """Float64 view with NaN -> null, so a missing operand stays missing (polars orders NaN above every number)."""
+    return e.cast(pl.Float64).fill_nan(None)
+
+
+def _compare(left: pl.Expr, op: str, right: pl.Expr) -> pl.Expr:
+    """Comparison as Float64 1/0; null where either operand is null or NaN."""
+    return _COMPARE[op](_num(left), _num(right)).cast(pl.Float64)
+
+
+def _logic(left: pl.Expr, op: str, right: pl.Expr) -> pl.Expr:
+    """``&`` / ``|`` of truthiness (non-zero is true) as Float64 1/0; null where either operand is null or NaN."""
+    a, b = _num(left) != 0, _num(right) != 0
+    both = a & b if op == "&" else a | b
+    return pl.when(a.is_null() | b.is_null()).then(None).otherwise(both.cast(pl.Float64))
 
 
 def _scalar_expr(col: str, op: str, right: int | float) -> pl.Expr:
@@ -26,18 +49,8 @@ def _scalar_expr(col: str, op: str, right: int | float) -> pl.Expr:
         return c / right
     if op == "**":
         return c ** right
-    if op == "<":
-        return (c < right).cast(pl.Float64)
-    if op == "<=":
-        return (c <= right).cast(pl.Float64)
-    if op == ">":
-        return (c > right).cast(pl.Float64)
-    if op == ">=":
-        return (c >= right).cast(pl.Float64)
-    if op == "==":
-        return (c == right).cast(pl.Float64)
-    if op == "!=":
-        return (c != right).cast(pl.Float64)
+    if op in _COMPARE:
+        return _compare(c, op, pl.lit(right)).alias(col)
     raise ValueError(f"Unknown op: {op}")
 
 
@@ -54,22 +67,10 @@ def _df_expr(col: str, op: str, right_col: pl.Series) -> pl.Expr:
         return c / right_col
     if op == "**":
         return c ** right_col
-    if op == "<":
-        return (c < right_col).cast(pl.Float64)
-    if op == "<=":
-        return (c <= right_col).cast(pl.Float64)
-    if op == ">":
-        return (c > right_col).cast(pl.Float64)
-    if op == ">=":
-        return (c >= right_col).cast(pl.Float64)
-    if op == "==":
-        return (c == right_col).cast(pl.Float64)
-    if op == "!=":
-        return (c != right_col).cast(pl.Float64)
-    if op == "&":
-        return (c.cast(pl.Boolean) & right_col.cast(pl.Boolean)).cast(pl.Float64)
-    if op == "|":
-        return (c.cast(pl.Boolean) | right_col.cast(pl.Boolean)).cast(pl.Float64)
+    if op in _COMPARE:
+        return _compare(c, op, pl.lit(right_col)).alias(col)
+    if op in ("&", "|"):
+        return _logic(c, op, pl.lit(right_col)).alias(col)
     raise ValueError(f"Unknown op: {op}")
 
 
@@ -112,14 +113,8 @@ def _reverse_scalar_expr(col: str, left: Scalar, op: str) -> pl.Expr:
         return (left / c).alias(col)
     if op == "**":
         return (pl.lit(left) ** c).alias(col)
-    if op == "<":
-        return (pl.lit(left) < c).cast(pl.Float64).alias(col)
-    if op == "<=":
-        return (pl.lit(left) <= c).cast(pl.Float64).alias(col)
-    if op == ">":
-        return (pl.lit(left) > c).cast(pl.Float64).alias(col)
-    if op == ">=":
-        return (pl.lit(left) >= c).cast(pl.Float64).alias(col)
+    if op in _COMPARE:
+        return _compare(pl.lit(left), op, c).alias(col)
     raise ValueError(f"Unknown op: {op}")
 
 
@@ -222,7 +217,7 @@ class Alpha:
         )
         return Alpha(result)
 
-    # Comparison operators (return 0.0/1.0 for False/True)
+    # Comparison operators (return 0.0/1.0 for False/True; null if either operand is null or NaN)
 
     def __lt__(self, other: AlphaLike) -> Alpha:
         return _apply_binary_op(self, other, "<")
@@ -246,7 +241,7 @@ class Alpha:
             return NotImplemented
         return _apply_binary_op(self, other, "!=")
 
-    # Logical operators (treat non-zero as True)
+    # Logical operators (treat non-zero as True; null if either operand is null or NaN)
 
     def __and__(self, other: AlphaLike) -> Alpha:
         return _apply_binary_op(self, other, "&")
@@ -255,11 +250,11 @@ class Alpha:
         return _apply_binary_op(self, other, "|")
 
     def __invert__(self) -> Alpha:
-        """Logical NOT: ~alpha returns 1.0 where value is 0, else 0.0."""
+        """Logical NOT: ~alpha returns 1.0 where value is 0, else 0.0; null where it is null or NaN."""
         date_col = self._data.columns[0]
         value_cols = _get_value_cols(self._data)
         result = self._data.select(
             pl.col(date_col),
-            *[(pl.col(c) == 0).cast(pl.Float64) for c in value_cols],
+            *[(_num(pl.col(c)) == 0).cast(pl.Float64) for c in value_cols],
         )
         return Alpha(result)
