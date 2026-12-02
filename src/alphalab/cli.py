@@ -12,7 +12,8 @@ Commands:
     alab build equity-daily     Build equity_daily panel (CRSP CIZ + TAQ vwap), upload to alphalab/panel/
     alab build universe         Build TOPN universes from equity_daily, upload to alphalab/universe/
     alab build features         Build BRAIN pv1 wide features (--dataset pv1 [--years 2009-2026]), upload to alphalab/features/
-    alab sim calibrate          Grid-search simulator conventions against BRAIN ([--grid-size smoke] [--dry-run] [--resume]); exit 1 on FAIL
+    alab pool add|today|show|record  Private factor pool: evaluate and admit, daily BRAIN-UI export, inspect, record feedback
+    alab sim calibrate         Grid-search simulator conventions against BRAIN ([--grid-size smoke] [--dry-run] [--resume]); exit 1 on FAIL
     alab sim alpha101           Simulate the 101 Formulaic Alphas, write/upload alphalab/reports/alpha101_baseline_<date>.parquet ([--smoke]); exit 1 unless all run and trade
 """
 
@@ -244,6 +245,44 @@ def _cmd_sim_alpha101(args) -> int:
     return run(smoke=args.smoke)
 
 
+def _pool_cli():
+    from alphalab.brain.pool import cli as pool_cli
+
+    return pool_cli
+
+
+def _configure_pool_add(parser) -> None:
+    _pool_cli().configure_add(parser)
+
+
+def _configure_pool_today(parser) -> None:
+    _pool_cli().configure_today(parser)
+
+
+def _configure_pool_show(parser) -> None:
+    _pool_cli().configure_show(parser)
+
+
+def _configure_pool_record(parser) -> None:
+    _pool_cli().configure_record(parser)
+
+
+def _cmd_pool_add(args) -> int:
+    return _pool_cli().cmd_add(args)
+
+
+def _cmd_pool_today(args) -> int:
+    return _pool_cli().cmd_today(args)
+
+
+def _cmd_pool_show(args) -> int:
+    return _pool_cli().cmd_show(args)
+
+
+def _cmd_pool_record(args) -> int:
+    return _pool_cli().cmd_record(args)
+
+
 # Subcommand groups. To add `alab <group> <name>`: add a handler above and one entry here:
 # {group: {name: (help, handler(args) -> int | None)}} or (help, handler, configure(parser)) to add arguments.
 SUBCOMMANDS = {
@@ -258,7 +297,14 @@ SUBCOMMANDS = {
         "calibrate": ("Grid-search simulator conventions against BRAIN", _cmd_sim_calibrate, _configure_sim_calibrate),
         "alpha101": ("Baseline simulation of the 101 Formulaic Alphas", _cmd_sim_alpha101, _configure_sim_alpha101),
     },
-    "pool": {},
+    "pool": {
+        "add": ("Evaluate an expression BRAIN-style and admit it to the factor pool", _cmd_pool_add,
+                _configure_pool_add),
+        "today": ("Print today's top pooled alphas for the BRAIN UI; mark them handed_off", _cmd_pool_today,
+                  _configure_pool_today),
+        "show": ("Show one pool entry", _cmd_pool_show, _configure_pool_show),
+        "record": ("Record BRAIN feedback and move the entry's status", _cmd_pool_record, _configure_pool_record),
+    },
 }
 
 
