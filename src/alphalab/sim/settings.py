@@ -11,6 +11,9 @@ import yaml
 
 from alphalab.build.universe import UniverseRule
 
+CONFIG_DIR = Path(__file__).resolve().parents[3] / "configs"  # the repository's configs/, whatever the cwd
+CONVENTIONS_PATH = CONFIG_DIR / "sim_conventions.yaml"
+
 _NEUT_LABELS = {"MARKET": "Market", "SECTOR": "Sector", "INDUSTRY": "Industry",
                 "SUBINDUSTRY": "Subindustry", "NONE": "None"}
 
@@ -68,7 +71,7 @@ class Conventions:
     universe_rule: UniverseRule = field(default_factory=UniverseRule)
 
     @classmethod
-    def load(cls, path: str | Path = "configs/sim_conventions.yaml") -> Conventions:
+    def load(cls, path: str | Path = CONVENTIONS_PATH) -> Conventions:
         d = yaml.safe_load(Path(path).read_text(encoding="utf-8")) or {}
         if "excluded_windows" in d:
             d["excluded_windows"] = tuple((a, b) for a, b in d["excluded_windows"])

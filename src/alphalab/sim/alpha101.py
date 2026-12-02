@@ -33,10 +33,10 @@ import yaml
 
 from alphalab.sim.engine import SimResult, simulate
 from alphalab.sim.metrics import metrics
-from alphalab.sim.settings import Conventions, SimSettings
+from alphalab.sim.settings import CONFIG_DIR, Conventions, SimSettings
 from alphalab.sim.store import FeatureStore
 
-LIBRARY_PATH = Path("configs/alpha101_brain.yaml")
+LIBRARY_PATH = CONFIG_DIR / "alpha101_brain.yaml"
 BASELINE_START = "2010-01-04"
 REPORT_PREFIX = "alphalab/reports/"
 SMOKE_IDS = ("A001", "A012", "A101")

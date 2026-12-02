@@ -48,3 +48,17 @@ def test_committed_yaml_has_every_convention():
     committed = yaml.safe_load(Path("configs/sim_conventions.yaml").read_text(encoding="utf-8"))
     assert set(committed) == {f.name for f in fields(Conventions)}
     assert Conventions.load().pasteurize_inputs is True
+
+
+def test_config_paths_resolve_from_any_cwd(tmp_path, monkeypatch):
+    from alphalab.sim import alpha101, calibrate
+
+    repo = Path(__file__).resolve().parents[3]
+    expected = Conventions.load(repo / "configs" / "sim_conventions.yaml")
+    monkeypatch.chdir(tmp_path)  # no configs/ here
+    assert Conventions.load() == expected
+    assert len(alpha101.load_library()) == 101
+    configs = repo / "configs"
+    assert calibrate.CALIB_DIR == configs / "brain_calibration"
+    assert calibrate.CONVENTIONS_PATH == configs / "sim_conventions.yaml"
+    assert alpha101.LIBRARY_PATH == configs / "alpha101_brain.yaml"

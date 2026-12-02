@@ -55,11 +55,10 @@ from alphalab.build.universe import UniverseRule, build_universes
 from alphalab.sim.engine import WARMUP_SESSIONS, simulate
 from alphalab.sim.expr import referenced_fields
 from alphalab.sim.metrics import metrics, yearly
-from alphalab.sim.settings import Conventions, SimSettings
+from alphalab.sim.settings import CONFIG_DIR, CONVENTIONS_PATH, Conventions, SimSettings
 from alphalab.sim.store import FeatureStore
 
-CALIB_DIR = Path("configs/brain_calibration")
-CONVENTIONS_PATH = Path("configs/sim_conventions.yaml")
+CALIB_DIR = CONFIG_DIR / "brain_calibration"
 REPORT_PREFIX = "alphalab/reports/calibration/"
 WORKER_GB = 6.5  # peak committed memory per worker (smoke run: ~6.2 GB commit, ~5.0 GB RSS)
 POOL_BUDGET_GB = 20.0  # the pool's peak stays under this
