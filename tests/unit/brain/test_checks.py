@@ -248,3 +248,24 @@ def test_ladder_band_messages():
     assert _band(2.1, 0.5, 0.5, None) == "Improve Sharpe."
     assert _band(2.1, 0.5, 0.25, ok) == ""  # turnover < 30%: PASS[2] = 2.023 and 2.1 clears the full ladder
     assert _band(1.0, 0.5, 0.5, ok) == "Improve Sharpe."  # fails even 0.75x
+
+
+def test_ladder_short_history_fails_without_a_rung():
+    # 3 years at a constant 1.65: Sharpe[2] = Sharpe[3] = 1.65 < PASS (2.38 ... 2.38); N would reach 10 on 1.59
+    short = daily({y: 1.65 for y in (2021, 2022, 2023)})
+    ln = is_ladder(short, IS_END, 0.5, 1)
+    assert not ln.passed and "insufficient history" in ln.message
+    r = run_checks(replace(make_result(), pnl=short, pnl_extended=short), GOOD, SUB_OK, None, CFG)
+    assert r.status == "Improve Sharpe." and not r.passed
+
+
+def test_ladder_short_history_can_pass_within_available_years():
+    short = daily({2021: 1.0, 2022: 2.6, 2023: 2.6})  # Sharpe[2] ~2.6 > 2.38
+    ln = is_ladder(short, IS_END, 0.5, 1)
+    assert ln.passed and "N=2" in ln.message and ln.value == pytest.approx(2.6, abs=0.02)
+
+
+def test_ladder_ten_year_history_unchanged():
+    # constant 1.7 over 10 years: walks to N=9 (PASS 1.74 no), passes at N=10 (1.7 > 1.59)
+    ln = is_ladder(daily(1.7), IS_END, 0.5, 1)
+    assert ln.passed and "N=10" in ln.message and ln.cutoff == 1.59

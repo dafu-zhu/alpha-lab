@@ -8,7 +8,9 @@ weight < 10%), except the sub-universe test (>=).
 IS ladder (``is_ladder``): fail when the full-IS Sharpe < FAIL; then N = 2, 3, ...: fail when Sharpe[N] < FAIL, pass
 when Sharpe[N] > PASS[N], else go on to N + 1. Sharpe[N] covers the most recent N whole calendar years ending at
 ``is_end``. PASS is multiplied by ``scale`` (the 0.75x / 0.85x status bands) and by the low-turnover factor; FAIL
-never is. If N reaches 10 (PASS = FAIL) without a verdict, the alpha passes.
+never is. N only walks up to the whole calendar years of data (a first year starting by Jan 15 counts); if the
+history is shorter than 10 years and no rung passed, the ladder fails. With a full 10 years, reaching N = 10 without
+a verdict passes.
 """
 from __future__ import annotations
 
@@ -102,13 +104,18 @@ def is_ladder(
     full = _sharpe(df["pnl"].cast(pl.Float64).to_numpy(), annualization)
     if full < fail:
         return CheckLine("ladder", False, full, fail, f"IS ladder: full-IS Sharpe {full:.3f} < {fail}")
-    for n in range(2, top + 1):
+    first = df["date"].min()
+    avail = is_end.year - first.year + (1 if first <= date(first.year, 1, 15) else 0)  # whole years of data
+    for n in range(2, min(top, avail) + 1):
         s = sharpe_last(n)
         if s < fail:
             return CheckLine("ladder", False, s, fail, f"IS ladder: fail at N={n}, Sharpe {s:.3f} < {fail}")
         if s > passes[n]:
             return CheckLine("ladder", True, s, passes[n],
                              f"IS ladder: pass at N={n}, Sharpe {s:.3f} > {passes[n]:.3f}")
+    if avail < top:
+        return CheckLine("ladder", False, full, fail,
+                         f"IS ladder: insufficient history ({avail} whole years) to pass the ladder")
     return CheckLine("ladder", True, sharpe_last(top), passes[top], f"IS ladder: no fail through N={top}")
 
 
