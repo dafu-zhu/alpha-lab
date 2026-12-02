@@ -23,7 +23,7 @@ from pathlib import Path
 import polars as pl
 
 from alphalab.build.master import FAR_FUTURE, _git_commit, symbol_expr
-from alphalab.lake.client import LakeClient
+from alphalab.lake.client import LakeClient, clear_etag
 
 log = logging.getLogger(__name__)
 
@@ -232,8 +232,9 @@ def build_equity_daily(
             year, f"{df.height:,}", stats["dropped_unmapped"], stats["handoff_merged"], stats["duplicate_keys_dropped"], taq is not None,
         )
         path = out_root / f"year={year}.parquet"
-        df.write_parquet(path)
         meta = out_root / f"year={year}.meta.json"
+        clear_etag(path), clear_etag(meta)  # rewritten locally: the mirrored ETags no longer describe them
+        df.write_parquet(path)
         meta.write_text(
             json.dumps(
                 {

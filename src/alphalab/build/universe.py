@@ -34,7 +34,7 @@ from typing import Literal
 import polars as pl
 
 from alphalab.build.master import UTC_US, _git_commit, avail_at
-from alphalab.lake.client import LakeClient
+from alphalab.lake.client import LakeClient, clear_etag
 
 log = logging.getLogger(__name__)
 
@@ -159,8 +159,9 @@ def write_universes(
             if part.is_empty():
                 continue
             path = out_dir / f"year={year}.parquet"
-            part.write_parquet(path)
             meta = out_dir / f"year={year}.meta.json"
+            clear_etag(path), clear_etag(meta)  # rewritten locally: the mirrored ETags no longer describe them
+            part.write_parquet(path)
             meta.write_text(
                 json.dumps(
                     {

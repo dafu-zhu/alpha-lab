@@ -117,3 +117,55 @@ def test_get_bytes_missing_returns_none(lake, s3):
 def test_read_json(lake, s3):
     s3.get_object.return_value = {"Body": MagicMock(read=lambda: b'{"a": 1}')}
     assert lake.read_json("k.json") == {"a": 1}
+
+
+def _listing(s3, key: str, size: int, etag: str) -> None:
+    s3.get_paginator.return_value.paginate.return_value = [{"Contents": [{"Key": key, "Size": size, "ETag": etag}]}]
+
+
+def test_put_file_from_mirror_path_records_etag_so_mirror_skips(lake, s3, tmp_path):
+    local = lake.local_path("alphalab/features/close/year=2020.parquet")
+    local.parent.mkdir(parents=True)
+    local.write_bytes(b"built")
+    s3.head_object.return_value = {"ETag": '"e-built"'}
+    lake.put_file(local, "alphalab/features/close/year=2020.parquet")
+    s3.head_object.assert_called_once_with(Bucket="b", Key="alphalab/features/close/year=2020.parquet")
+    assert local.with_name(local.name + ".etag").read_text() == "e-built"
+    _listing(s3, "alphalab/features/close/year=2020.parquet", 5, '"e-built"')
+    lake.mirror("alphalab/features/")
+    s3.download_file.assert_not_called()  # the builder's own output is not downloaded again
+    assert local.read_bytes() == b"built"
+
+
+def test_put_file_from_elsewhere_records_nothing(lake, s3, tmp_path):
+    other = tmp_path / "scratch" / "pool.db"
+    other.parent.mkdir()
+    other.write_bytes(b"x")
+    lake.put_file(other, "alphalab/pool/pool.db")
+    s3.head_object.assert_not_called()
+    assert not list(tmp_path.rglob("*.etag"))
+
+
+def test_put_bytes_records_etag_only_for_identical_mirror_file(lake, s3, tmp_path):
+    key = "alphalab/reports/r.json"
+    s3.head_object.return_value = {"ETag": '"e-r"'}
+    lake.put_bytes(b"{}", key)  # no mirror file: nothing to record
+    assert not list(tmp_path.rglob("*.etag"))
+    mirror = lake.local_path(key)
+    mirror.parent.mkdir(parents=True)
+    mirror.write_bytes(b"{}")
+    lake.put_bytes(b"{}", key)
+    sidecar = mirror.with_name(mirror.name + ".etag")
+    assert sidecar.read_text() == "e-r"
+    lake.put_bytes(b"[1]", key)  # the mirror file is not what was uploaded: its sidecar is stale, drop it
+    assert not sidecar.exists()
+
+
+def test_clear_etag_drops_sidecar(tmp_path):
+    from alphalab.lake.client import clear_etag
+
+    p = tmp_path / "x.parquet"
+    (tmp_path / "x.parquet.etag").write_text("e")
+    clear_etag(p)
+    assert not (tmp_path / "x.parquet.etag").exists()
+    clear_etag(p)  # missing: no error

@@ -53,6 +53,7 @@ import numpy as np
 import polars as pl
 
 from alphalab.build.universe import UniverseRule, build_universes
+from alphalab.lake.client import clear_etag
 from alphalab.sim.engine import WARMUP_SESSIONS, simulate
 from alphalab.sim.expr import referenced_fields
 from alphalab.sim.metrics import metrics, yearly
@@ -394,6 +395,7 @@ def finish(results: list[tuple[Conventions, list[AlphaFit]]], brain: dict[str, B
         best.dump(conventions_path)
     path = Path(client.local_path(report_key))
     path.parent.mkdir(parents=True, exist_ok=True)
+    clear_etag(path)
     path.write_text(render_report(ranked, brain, best_yaml, dry_run=dry_run, conventions_path=conventions_path,
                                   meta=meta), encoding="utf-8")
     client.put_file(path, report_key)

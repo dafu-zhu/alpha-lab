@@ -148,3 +148,27 @@ def test_outputs_carry_source_and_available_at():
         dt.datetime(2015, 7, 1, 4, tzinfo=dt.timezone.utc)}  # EDT
     empty = build_universes(p, CAL[:1], sizes=(2,), rule=RULE)[2]
     assert empty.is_empty() and empty.columns == ["date", "sec_id", "source", "available_at"]
+
+
+def test_write_universes_drops_stale_sidecars_before_writing(tmp_path):
+    from alphalab.build.universe import write_universes
+
+    class Lake:
+        def __init__(self):
+            self.puts = []
+
+        def local_path(self, key):
+            return tmp_path / key
+
+        def put_file(self, local, key):
+            assert not local.with_name(local.name + ".etag").exists()  # gone before the upload
+            self.puts.append(key)
+
+    d = tmp_path / "alphalab" / "universe" / "top1"
+    d.mkdir(parents=True)
+    for name in ("year=2015.parquet.etag", "year=2015.meta.json.etag"):
+        (d / name).write_text("stale")
+    u = build_universes(panel({1: (10.0, 1000)}), CAL, sizes=(1,), rule=RULE)
+    lake = Lake()
+    write_universes(u, lake, RULE, {}, years=range(2015, 2016))
+    assert lake.puts == ["alphalab/universe/top1/year=2015.parquet", "alphalab/universe/top1/year=2015.meta.json"]

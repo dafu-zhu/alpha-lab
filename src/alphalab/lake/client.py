@@ -1,7 +1,10 @@
 """Thin boto3 client for the Hetzner S3 data lake.
 
 Reads are allowed everywhere; writes are restricted to the ``alphalab/`` prefix.
-Raw lake files are mirrored byte-for-byte to ``$LOCAL_STORAGE_PATH/lake/<key>``.
+Raw lake files are mirrored byte-for-byte to ``$LOCAL_STORAGE_PATH/lake/<key>``; ``<file>.etag`` next to a mirror
+file records the S3 ETag it matches (``mirror`` skips files whose sidecar and size match the listing). Uploading
+the mirror file itself records the new object's ETag; a builder about to rewrite a mirror file drops its sidecar
+first (``clear_etag``), so an interrupted build is downloaded again rather than trusted.
 """
 
 from __future__ import annotations
@@ -19,6 +22,15 @@ DEFAULT_BUCKET = "qr-data-2026"
 DEFAULT_PROFILE = "hetzner-fsn1"
 DEFAULT_ENDPOINT = "https://fsn1.your-objectstorage.com"
 WRITE_PREFIX = "alphalab/"
+
+
+def _sidecar(path: Path) -> Path:
+    return path.with_name(path.name + ".etag")
+
+
+def clear_etag(path: Path) -> None:
+    """Drop the ETag sidecar of mirror file ``path`` (call before rewriting it locally)."""
+    _sidecar(Path(path)).unlink(missing_ok=True)
 
 
 class LakeWriteError(Exception):
@@ -92,7 +104,7 @@ class LakeClient:
             if not info.key.endswith(suffixes):
                 continue
             dest = self.local_path(info.key)
-            sidecar = dest.with_name(dest.name + ".etag")
+            sidecar = _sidecar(dest)
             if (
                 dest.exists()
                 and sidecar.exists()
@@ -115,10 +127,28 @@ class LakeClient:
         ):
             raise LakeWriteError(f"writes allowed only under {WRITE_PREFIX!r}, got {key!r}")
 
+    def _record_etag(self, key: str) -> None:
+        """Write the uploaded object's ETag (head_object) to the mirror file's sidecar."""
+        etag = self._s3.head_object(Bucket=self.bucket, Key=key)["ETag"].strip('"')
+        _sidecar(self.local_path(key)).write_text(etag)
+
     def put_file(self, local: Path, key: str) -> None:
+        """Upload ``local`` to ``key``. When ``local`` is the mirror path of ``key``, record the new ETag in its
+        sidecar, so the next ``mirror`` does not download the file back."""
         self._check_writable(key)
         self._s3.upload_file(str(local), self.bucket, key)
+        if Path(local).resolve() == self.local_path(key).resolve():
+            self._record_etag(key)
 
     def put_bytes(self, data: bytes, key: str) -> None:
+        """Upload ``data`` to ``key``. A mirror file of ``key`` holding exactly ``data`` gets the new ETag in its
+        sidecar; one holding anything else loses its (now stale) sidecar."""
         self._check_writable(key)
         self._s3.put_object(Bucket=self.bucket, Key=key, Body=data)
+        mirror = self.local_path(key)
+        if not mirror.is_file():
+            return
+        if mirror.read_bytes() == data:
+            self._record_etag(key)
+        else:
+            clear_etag(mirror)

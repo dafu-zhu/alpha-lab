@@ -31,7 +31,7 @@ from pathlib import Path
 import polars as pl
 
 from alphalab.build.master import _git_commit
-from alphalab.lake.client import LakeClient
+from alphalab.lake.client import LakeClient, clear_etag
 
 log = logging.getLogger(__name__)
 
@@ -84,9 +84,11 @@ def _write(wide: pl.DataFrame, field: str, out_dir: Path, year: int, meta: dict 
     field_dir = Path(out_dir) / field
     field_dir.mkdir(parents=True, exist_ok=True)
     path = field_dir / f"year={year}.parquet"
+    meta_path = field_dir / f"year={year}.meta.json"
+    clear_etag(path), clear_etag(meta_path)  # rewritten locally: the mirrored ETags no longer describe them
     wide.write_parquet(path)
     info = {"field": field, "year": year, "rows": wide.height, "columns": wide.width - 1, **(meta or {})}
-    (field_dir / f"year={year}.meta.json").write_text(json.dumps(info, indent=2))
+    meta_path.write_text(json.dumps(info, indent=2))
     return path
 
 

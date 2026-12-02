@@ -269,3 +269,12 @@ def test_cli_configure_hook():
     assert cli._build_parser().parse_args(["build", "master"]).handler is cli._cmd_build_master  # 2-tuples work
     with pytest.raises(SystemExit):
         cli._build_parser().parse_args(["build", "features", "--dataset", "nope"])
+
+
+def test_rewrite_drops_stale_etag_sidecars(tmp_path):
+    for name in ("year=2020.parquet", "year=2020.meta.json"):
+        p = tmp_path / "close" / name
+        p.parent.mkdir(parents=True, exist_ok=True)
+        p.with_name(name + ".etag").write_text("stale")
+    build(tmp_path, make_panel({1: {}}))
+    assert not list((tmp_path / "close").glob("*.etag"))

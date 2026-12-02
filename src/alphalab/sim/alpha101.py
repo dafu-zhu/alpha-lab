@@ -31,6 +31,7 @@ import numpy as np
 import polars as pl
 import yaml
 
+from alphalab.lake.client import clear_etag
 from alphalab.sim.engine import SimResult, simulate
 from alphalab.sim.metrics import metrics
 from alphalab.sim.settings import CONFIG_DIR, Conventions, SimSettings
@@ -111,6 +112,7 @@ def run_baseline(
     df = pl.DataFrame(rows, schema=SCHEMA)
     path = Path(client.local_path(key))
     path.parent.mkdir(parents=True, exist_ok=True)
+    clear_etag(path)
     df.write_parquet(path)
     if upload:
         client.put_file(path, key)

@@ -19,7 +19,7 @@ from pathlib import Path
 
 import polars as pl
 
-from alphalab.lake.client import LakeClient
+from alphalab.lake.client import LakeClient, clear_etag
 from alphalab.lake.sessions import crsp_sessions
 
 log = logging.getLogger(__name__)
@@ -608,8 +608,9 @@ def build_master(client: LakeClient, out_root: Path | None = None) -> dict[str, 
     uploads: list[tuple[Path, str]] = []
     for name, df in tables.items():
         path = out_root / f"{name}.parquet"
-        df.write_parquet(path)
         meta = out_root / f"{name}.meta.json"
+        clear_etag(path), clear_etag(meta)  # rewritten locally: the mirrored ETags no longer describe them
+        df.write_parquet(path)
         meta.write_text(json.dumps({**meta_base, "table": name, "rows": df.height}, indent=2))
         uploads += [(path, UPLOAD_PREFIX + path.name), (meta, UPLOAD_PREFIX + meta.name)]
         paths[name] = path
