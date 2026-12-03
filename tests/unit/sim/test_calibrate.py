@@ -163,6 +163,28 @@ def test_load_brain_synthetic(synth):
     assert b["A1"].yearly_sharpe == dict(zip(*yearly(res).select("year", "sharpe")))
 
 
+def test_load_brain_reads_batch_dirs(synth):
+    root, calib, res = synth
+    cum = res.pnl.select("date", pnl=pl.col("pnl").cum_sum())
+    s2 = replace(SETTINGS, decay=2, neutralization="NONE")
+    bdir = calib / "batch9"
+    for sub in ("pnl", "yearly-stats"):
+        (bdir / sub).mkdir(parents=True)
+    pl.DataFrame([{"id": "B1", "round": 1, "expression": "rank(sig)"}]).write_csv(calib / "batch9.csv")
+    pl.DataFrame([{"id": "B1", "alpha_id": "xB1", "is.sharpe": 0.7, "is.fitness": 0.2, "is.turnover": 0.35,
+                   **{f"settings.{k}": v for k, v in s2.to_brain().items()}}]).write_csv(bdir / "matched.csv")
+    cum.write_csv(bdir / "pnl" / "B1.csv")
+    pl.DataFrame({"year": [2020, 2021], "sharpe": [0.5, 0.9], "longCount": [3, 3]}).write_csv(
+        bdir / "yearly-stats" / "B1.csv")
+    pl.DataFrame({"x": [1]}).write_csv(calib / "notes.csv")  # a csv without a batch dir is not a manifest
+    b = load_brain(calib)
+    assert list(b) == ["A1", "A2", "A3", "B1"]
+    b1 = b["B1"]
+    assert (b1.expression, b1.settings, b1.sharpe, b1.fitness, b1.turnover) == ("rank(sig)", s2, 0.7, 0.2, 0.35)
+    assert b1.yearly_sharpe == {2020: 0.5, 2021: 0.9}
+    assert b1.pnl["pnl"].to_list() == pytest.approx(res.pnl["pnl"].to_list())
+
+
 def test_evaluate_synthetic(synth):
     root, calib, res = synth
     fits = {f.id: f for f in evaluate(CONV, FeatureStore(root), calib)}
@@ -251,11 +273,13 @@ def test_load_brain_real():
     if not (CALIB / "pnl").is_dir():
         pytest.skip("configs/brain_calibration/ absent (local BRAIN data only)")
     b = load_brain(CALIB)
-    assert sorted(b) == sorted(CALIB_EXPRESSIONS)
-    assert {k: v.expression for k, v in b.items()} == CALIB_EXPRESSIONS
+    b1 = {k: v for k, v in b.items() if k in CALIB_EXPRESSIONS}  # batch 1; later batches come from manifests
+    assert sorted(b1) == sorted(CALIB_EXPRESSIONS)
+    assert {k: v.expression for k, v in b1.items()} == CALIB_EXPRESSIONS
+    for a in b1.values():
+        assert a.settings.universe == "TOP3000"
     for a in b.values():
-        assert (a.settings.universe, a.settings.delay, a.settings.startDate, a.settings.endDate) == (
-            "TOP3000", 1, "2019-01-01", "2023-12-31")
+        assert (a.settings.delay, a.settings.startDate, a.settings.endDate) == (1, "2019-01-01", "2023-12-31")
         assert a.pnl.height == 1236 and a.pnl["date"].dtype == pl.Date
         assert a.pnl.filter(pl.col("date").is_between(date(2020, 3, 2), date(2020, 3, 31))).is_empty()
         assert sorted(a.yearly_sharpe) == [2019, 2020, 2021, 2022, 2023]

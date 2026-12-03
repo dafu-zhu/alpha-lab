@@ -153,9 +153,27 @@ def _check_gap_steps(aid: str, daily: pl.DataFrame, sessions: np.ndarray) -> Non
             )
 
 
+def _daily(aid: str, cum: pl.DataFrame, sessions: Sequence[date] | np.ndarray | None) -> pl.DataFrame:
+    """BRAIN's cumulative PnL recordset -> daily dollars, after the post-gap check."""
+    cum = cum.select(pl.col("date").cast(pl.Date), pl.col("pnl").cast(pl.Float64)).sort("date")
+    daily = cum.select("date", pnl=pl.col("pnl").diff().fill_null(pl.col("pnl")))  # gap step = one day's PnL
+    if sessions is None:
+        span = np.arange(np.datetime64(daily["date"].min(), "D"), np.datetime64(daily["date"].max(), "D") + 1)
+        cal = span[np.is_busday(span)]
+    else:
+        cal = np.sort(np.asarray(sessions, dtype="datetime64[D]"))
+    _check_gap_steps(aid, daily, cal)
+    return daily
+
+
 def load_brain(calib_dir: Path = CALIB_DIR, sessions: Sequence[date] | np.ndarray | None = None
                ) -> dict[str, BrainAlpha]:
     """The calibration alphas by id (sorted): expression, BRAIN settings, overall/yearly stats and daily PnL.
+
+    Batch 1 is ``summary.csv`` + ``yearly.csv`` + ``matched.csv`` + ``pnl/``. Every later batch is a manifest
+    ``<name>.csv`` (id, expression, ...) next to a directory ``<name>/`` written by ``scripts/brain_pnl.py
+    --manifest``: ``matched.csv`` (``is.*`` stats, ``settings.*``), ``pnl/<id>.csv`` (cumulative) and
+    ``yearly-stats/<id>.csv``; only the manifest rows found in ``matched.csv`` are loaded.
 
     ``sessions``: the trading calendar for the post-gap check (``_check_gap_steps``); default weekdays, so rows
     after a holiday are checked too.
@@ -172,15 +190,7 @@ def load_brain(calib_dir: Path = CALIB_DIR, sessions: Sequence[date] | np.ndarra
             raise ValueError(f"{aid}: {m.height} rows in matched.csv, expected 1")
         brain_settings = {k.removeprefix("settings."): v for k, v in m.row(0, named=True).items()
                           if k.startswith("settings.")}
-        cum = pl.read_csv(calib_dir / "pnl" / f"{aid}.csv", try_parse_dates=True)
-        cum = cum.select(pl.col("date").cast(pl.Date), pl.col("pnl").cast(pl.Float64)).sort("date")
-        daily = cum.select("date", pnl=pl.col("pnl").diff().fill_null(pl.col("pnl")))  # gap step = one day's PnL
-        if sessions is None:
-            span = np.arange(np.datetime64(daily["date"].min(), "D"), np.datetime64(daily["date"].max(), "D") + 1)
-            cal = span[np.is_busday(span)]
-        else:
-            cal = np.sort(np.asarray(sessions, dtype="datetime64[D]"))
-        _check_gap_steps(aid, daily, cal)
+        daily = _daily(aid, pl.read_csv(calib_dir / "pnl" / f"{aid}.csv", try_parse_dates=True), sessions)
         y = by_year.filter(pl.col("id") == aid)
         out[aid] = BrainAlpha(
             id=aid, expression=s["expression"], settings=SimSettings.from_brain(brain_settings),
@@ -188,6 +198,35 @@ def load_brain(calib_dir: Path = CALIB_DIR, sessions: Sequence[date] | np.ndarra
             yearly_sharpe=dict(zip(y["year"].to_list(), y["sharpe"].cast(pl.Float64).to_list(), strict=True)),
             pnl=daily,
         )
+    for d in sorted(x for x in calib_dir.iterdir() if x.is_dir() and (x / "matched.csv").exists()):
+        manifest = calib_dir / f"{d.name}.csv"
+        if not manifest.exists():
+            continue
+        exprs = dict(pl.read_csv(manifest, infer_schema_length=0).select("id", "expression").iter_rows())
+        for r in pl.read_csv(d / "matched.csv", infer_schema_length=0).sort("id").iter_rows(named=True):
+            aid = r["id"]
+            if aid not in exprs or aid in out:
+                continue
+            settings = SimSettings.from_brain(_typed_settings(
+                {k.removeprefix("settings."): v for k, v in r.items() if k.startswith("settings.") and v is not None}))
+            y = pl.read_csv(d / "yearly-stats" / f"{aid}.csv")
+            out[aid] = BrainAlpha(
+                id=aid, expression=exprs[aid], settings=settings, sharpe=float(r["is.sharpe"]),
+                turnover=float(r["is.turnover"]), fitness=float(r["is.fitness"]),
+                yearly_sharpe=dict(zip(y["year"].to_list(), y["sharpe"].cast(pl.Float64).to_list(), strict=True)),
+                pnl=_daily(aid, pl.read_csv(d / "pnl" / f"{aid}.csv", try_parse_dates=True), sessions),
+            )
+    return dict(sorted(out.items()))
+
+
+def _typed_settings(d: dict) -> dict:
+    """String-typed settings (a csv read with infer_schema_length=0) back to SimSettings' field types."""
+    out = dict(d)
+    for k in ("delay", "decay"):
+        if k in out:
+            out[k] = int(float(out[k]))
+    if "truncation" in out:
+        out["truncation"] = float(out["truncation"])
     return out
 
 
