@@ -7,7 +7,7 @@ import polars as pl
 import pytest
 
 from alphalab.dsl import compute, operators
-from alphalab.sim.expr import BRAIN_TO_LOCAL, prepare, referenced_fields, unsupported_operators
+from alphalab.sim.expr import BRAIN_TO_LOCAL, prepare, referenced_fields, unsupported_operators, variable_names
 from tests.unit.sim.calib_expressions import CALIB_EXPRESSIONS
 
 KNOWN = {"open", "high", "low", "close", "volume", "vwap", "_vwap_all", "returns", "adv20", "cap", "sharesout",
@@ -70,6 +70,13 @@ def test_prepare_maps_brain_names_in_call_position_only():
     assert prepare("and(a, not(b)) + or(c, d) * ts_std_dev (x, 5)") == "and_(a, not_(b)) + or_(c, d) * ts_std (x, 5)"
     assert prepare("my_and(x) + ts_std_dev2(x) + ts_std(x, 3)") == "my_and(x) + ts_std_dev2(x) + ts_std(x, 3)"
     assert prepare("  rank(close)\n") == "rank(close)"
+
+
+def test_variable_names_reads_every_free_name():
+    assert variable_names("rank(operating_income / assets)") == {"operating_income", "assets"}
+    assert variable_names("d = ts_delta(close, 1); if_else(d > 0, d, -d)") == {"close"}  # assigned names are not free
+    assert variable_names("1") == set() and variable_names("2 * (3 - 1)") == set()
+    assert variable_names("group_rank(x, sector)") == {"x", "sector"}  # function names are not variables
 
 
 def test_referenced_fields_a058():

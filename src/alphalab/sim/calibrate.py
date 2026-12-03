@@ -56,7 +56,7 @@ import polars as pl
 from alphalab.build.universe import UniverseRule, build_universes, rule_meta
 from alphalab.lake.client import clear_etag
 from alphalab.sim.engine import WARMUP_SESSIONS, simulate
-from alphalab.sim.expr import referenced_fields
+from alphalab.sim.expr import referenced_fields, variable_names
 from alphalab.sim.metrics import metrics, yearly
 from alphalab.sim.settings import CONFIG_DIR, CONVENTIONS_PATH, Conventions, SimSettings
 from alphalab.sim.store import FeatureStore
@@ -251,10 +251,11 @@ def _sim_window(store: FeatureStore, s: SimSettings) -> tuple[date, date]:
 
 
 def _missing_fields(b: BrainAlpha, conv: Conventions, store: FeatureStore) -> tuple[str, ...]:
-    """Referenced fields with no value in [startDate, endDate], read as the engine reads them (cache-friendly)."""
+    """Referenced fields the store lacks (e.g. fundamentals before M3), then fields with no value in
+    [startDate, endDate], read as the engine reads them (cache-friendly)."""
     lo, _ = _sim_window(store, b.settings)
     start, end = date.fromisoformat(b.settings.startDate), date.fromisoformat(b.settings.endDate)
-    out = []
+    out = sorted(variable_names(b.expression) - store.fields())
     for f in sorted(referenced_fields(b.expression, store.fields())):
         src = "_vwap_all" if f == "vwap" and conv.vwap_source == "all" else f
         body = store.load(src, lo, end, adjust=conv.price_adjustment).filter(pl.col("date") >= start).drop("date")

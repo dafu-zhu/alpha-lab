@@ -56,7 +56,7 @@ import numpy as np
 import polars as pl
 
 from alphalab.dsl import compute
-from alphalab.sim.expr import prepare, referenced_fields
+from alphalab.sim.expr import prepare, referenced_fields, variable_names
 from alphalab.sim.settings import Conventions, SimSettings
 from alphalab.sim.store import FeatureStore
 
@@ -203,7 +203,11 @@ def _weights(
         df = _shift(store.load(src, lo, hi, adjust=conv.price_adjustment), delay)
         return _mask(df, member) if mask_inputs and name not in GROUP_INPUTS else df
 
-    used = sorted(referenced_fields(expr, store.fields()))
+    known = store.fields()
+    unknown = sorted(variable_names(expr) - known)
+    if unknown:
+        raise KeyError(f"unknown field(s) {', '.join(unknown)} in {expr!r}")
+    used = sorted(referenced_fields(expr, known))
     if used:
         out = compute(prepare(expr), **{f: field(f) for f in used})
     else:  # constant expression ("1"): the constant for every universe member, as BRAIN does

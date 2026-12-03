@@ -166,6 +166,13 @@ def test_load_brain_synthetic(synth):
     assert b["A1"].yearly_sharpe == dict(zip(*yearly(res).select("year", "sharpe")))
 
 
+def test_unknown_fields_are_not_evaluable(synth):
+    root, calib, res = synth
+    b = load_brain(calib)["A1"]
+    fit = calibrate._fit(replace(b, id="F", expression="rank(operating_income / sig)"), CONV, FeatureStore(root))
+    assert fit.missing == ("operating_income",) and math.isnan(fit.pnl_corr)
+
+
 def test_load_brain_reads_batch_dirs(synth):
     root, calib, res = synth
     cum = res.pnl.select("date", pnl=pl.col("pnl").cum_sum())

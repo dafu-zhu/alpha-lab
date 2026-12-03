@@ -136,6 +136,14 @@ def test_vwap_execution_needs_pnl_lag_1(make):
         simulate("sig", S(), store, replace(CONV, pnl_lag=0, execution="vwap"))
 
 
+def test_unknown_field_raises_before_constant_handling(make):
+    store = make({"close": [[1, 2, 3, 4]] * 6})
+    with pytest.raises(KeyError, match="operating_income"):
+        simulate("rank(operating_income / close)", S(), store, CONV)
+    with pytest.raises(KeyError, match="assets"):
+        simulate("rank(assets)", S(), store, CONV)  # no known field at all: still not a constant
+
+
 def test_constant_expression_weights_every_member(make):
     store = make({"close": [[1, N, 3, 4]] * 6}, universe={"top3000": [(d, s) for d in D for s in (1, 2, 3)]})
     res = simulate("1", S(), store, CONV)

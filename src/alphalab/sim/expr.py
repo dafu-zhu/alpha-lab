@@ -41,6 +41,15 @@ def referenced_fields(expr: str, known: set[str]) -> set[str]:
     }
 
 
+def variable_names(expr: str) -> set[str]:
+    """Every free name the expression reads (not function names, not names it assigns itself)."""
+    tree = _tree(expr)
+    calls = {id(n.func) for n in ast.walk(tree) if isinstance(n, ast.Call)}
+    names = [n for n in ast.walk(tree) if isinstance(n, ast.Name)]
+    assigned = {n.id for n in names if isinstance(n.ctx, ast.Store)}
+    return {n.id for n in names if isinstance(n.ctx, ast.Load) and id(n) not in calls and n.id not in assigned}
+
+
 def unsupported_operators(expr: str, allowed: set[str]) -> list[str]:
     """Called names, as written, that are neither in ``allowed`` nor map into it via ``BRAIN_TO_LOCAL``.
 
