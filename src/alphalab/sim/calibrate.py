@@ -10,9 +10,10 @@ correlation of daily PnL on the dates both series have; ``yearly_sign_match`` co
 An alpha referencing a field with no value in [startDate, endDate] (vwap until TAQ is aggregated) is not evaluable:
 its numbers are nan, its ``missing`` names the fields, and acceptance ignores it.
 
-Grid (``grid``): pnl_lag × price_adjustment × vwap_source × truncation_mode × universe rebalance ×
-pasteurize_inputs = 64 combinations ("smoke": pnl_lag × price_adjustment = 4); every other convention stays at its
-default. Universe variants are built in memory with ``build_universes`` from the equity_daily panel and served to
+Grid (``grid``), after BRAIN batch 2: ``GRID_BASE`` fixes what the probes settled (pnl_lag 1, truncation
+``clip_once_pre_neutralize``, execution ``vwap``, pasteurize_inputs on); the knobs are vwap_source × price_adjustment
+× universe rule (``UNIVERSE_RULES``) = 12 combinations ("smoke": price_adjustment = 2); every other convention stays
+at its ``GRID_BASE`` value. Universe variants are built in memory with ``build_universes`` from the equity_daily panel and served to
 the simulator through ``FeatureStore.with_universes`` (the default monthly rule reproduces the TOP3000 files).
 Ranking (``rank``): median ``pnl_corr`` over evaluable alphas with |BRAIN Sharpe| >= 0.5 (a nan correlation counts
 as -1); ties keep grid order. Acceptance (``accept``, spec §6.2) on the best combination; ``finish`` writes it to
@@ -52,7 +53,7 @@ from typing import Literal
 import numpy as np
 import polars as pl
 
-from alphalab.build.universe import UniverseRule, build_universes
+from alphalab.build.universe import UniverseRule, build_universes, rule_meta
 from alphalab.lake.client import clear_etag
 from alphalab.sim.engine import WARMUP_SESSIONS, simulate
 from alphalab.sim.expr import referenced_fields
@@ -77,15 +78,20 @@ MAX_TURNOVER_REL_ERR = 0.15
 MAX_FITNESS_ERR = 0.2
 MIN_YEARLY_SIGN = 4  # of the 5 calibration years
 
-FULL_GRID = {
-    "pnl_lag": (0, 1),
-    "price_adjustment": ("raw", "backadjusted"),
-    "vwap_source": ("rth", "all"),
-    "truncation_mode": ("clip_rescale_iter", "clip_once"),
-    "rebalance": ("monthly", "quarterly"),  # universe_rule.rebalance
-    "pasteurize_inputs": (True, False),
+# Batch 2 settled these (B10/B04/B05 truncation fingerprints; the vwap-execution fit on high-turnover alphas)
+GRID_BASE = Conventions(pnl_lag=1, truncation_mode="clip_once_pre_neutralize", execution="vwap",
+                        pasteurize_inputs=True)
+UNIVERSE_RULES = {  # name -> rule; BRAIN re-ranks daily and holds ~4-5% more than N (batch-2 probes)
+    "adv20_monthly": UniverseRule(),
+    "adv60_daily_b10": UniverseRule(lookback=60, rebalance="daily", buffer=0.1),
+    "cap_daily_b10": UniverseRule(metric="cap", rebalance="daily", buffer=0.1),
 }
-SMOKE_GRID = {"pnl_lag": (0, 1), "price_adjustment": ("raw", "backadjusted")}
+FULL_GRID = {
+    "vwap_source": ("rth", "all"),
+    "price_adjustment": ("raw", "backadjusted"),
+    "universe": tuple(UNIVERSE_RULES),  # -> universe_rule
+}
+SMOKE_GRID = {"price_adjustment": ("raw", "backadjusted")}
 _KNOBS = tuple(FULL_GRID)
 
 
@@ -118,17 +124,21 @@ def grid(size: Literal["full", "smoke"] = "full") -> list[Conventions]:
     knobs = {"full": FULL_GRID, "smoke": SMOKE_GRID}.get(size)
     if knobs is None:
         raise ValueError(f"grid size must be 'full' or 'smoke', got {size!r}")
-    base, out = Conventions(), []
+    out = []
     for values in itertools.product(*knobs.values()):
         kw = dict(zip(knobs, values, strict=True))
-        rule = replace(base.universe_rule, rebalance=kw.pop("rebalance", base.universe_rule.rebalance))
-        out.append(replace(base, universe_rule=rule, **kw))
+        rule = UNIVERSE_RULES[kw.pop("universe")] if "universe" in kw else GRID_BASE.universe_rule
+        out.append(replace(GRID_BASE, universe_rule=rule, **kw))
     return out
+
+
+def _universe_name(rule: UniverseRule) -> str:
+    return next((k for k, v in UNIVERSE_RULES.items() if v == rule), str(rule_meta(rule)))
 
 
 def _knobs(c: Conventions) -> dict:
     """The grid knobs of ``c`` in ``_KNOBS`` order."""
-    return {k: c.universe_rule.rebalance if k == "rebalance" else getattr(c, k) for k in _KNOBS}
+    return {k: _universe_name(c.universe_rule) if k == "universe" else getattr(c, k) for k in _KNOBS}
 
 
 def _check_gap_steps(aid: str, daily: pl.DataFrame, sessions: np.ndarray) -> None:

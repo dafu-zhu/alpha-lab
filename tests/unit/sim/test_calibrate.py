@@ -16,8 +16,8 @@ import pytest
 
 from alphalab.build.universe import UniverseRule
 from alphalab.sim import calibrate
-from alphalab.sim.calibrate import (AlphaFit, accept, conv_key, evaluate, finish, grid, load_brain,
-                                    load_checkpoint, rank)
+from alphalab.sim.calibrate import (GRID_BASE, UNIVERSE_RULES, AlphaFit, accept, conv_key, evaluate, finish, grid,
+                                    load_brain, load_checkpoint, rank)
 from alphalab.sim.engine import simulate
 from alphalab.sim.metrics import metrics, yearly
 from alphalab.sim.settings import Conventions, SimSettings
@@ -78,28 +78,31 @@ def test_accept_reports_not_evaluable_and_judges_the_rest():
     assert any(m.startswith("no evaluable alphas") for m in msgs)
 
 
-def test_grid_size_64():
+def test_grid_size_12():
     g = grid()
-    assert len(g) == 64 and len(set(g)) == 64
-    assert {c.pnl_lag for c in g} == {0, 1}
-    assert {c.price_adjustment for c in g} == {"raw", "backadjusted"}
+    assert len(g) == 12 and len(set(g)) == 12
     assert {c.vwap_source for c in g} == {"rth", "all"}
-    assert {c.truncation_mode for c in g} == {"clip_rescale_iter", "clip_once"}
-    assert {c.universe_rule.rebalance for c in g} == {"monthly", "quarterly"}
-    assert {c.pasteurize_inputs for c in g} == {True, False}
-    default = Conventions()
-    assert {replace(c, pnl_lag=1, price_adjustment="backadjusted", vwap_source="rth",
-                    truncation_mode="clip_rescale_iter", universe_rule=UniverseRule(), pasteurize_inputs=True)
-            for c in g} == {default}  # every other convention stays at its default
+    assert {c.price_adjustment for c in g} == {"raw", "backadjusted"}
+    assert {c.universe_rule for c in g} == set(UNIVERSE_RULES.values())
+    assert UNIVERSE_RULES["adv20_monthly"] == UniverseRule()  # today's lake universes stay a candidate
+    # batch 2 settled these: they are fixed, not searched
+    assert (GRID_BASE.pnl_lag, GRID_BASE.truncation_mode, GRID_BASE.execution, GRID_BASE.pasteurize_inputs) == (
+        1, "clip_once_pre_neutralize", "vwap", True)
+    assert {replace(c, vwap_source=GRID_BASE.vwap_source, price_adjustment=GRID_BASE.price_adjustment,
+                    universe_rule=GRID_BASE.universe_rule) for c in g} == {GRID_BASE}
 
 
-def test_grid_smoke_size_4():
+def test_grid_smoke_size_2():
     g = grid("smoke")
-    assert [(c.pnl_lag, c.price_adjustment) for c in g] == [
-        (0, "raw"), (0, "backadjusted"), (1, "raw"), (1, "backadjusted")]
-    assert {replace(c, pnl_lag=1, price_adjustment="backadjusted") for c in g} == {Conventions()}
+    assert [c.price_adjustment for c in g] == ["raw", "backadjusted"]
+    assert {replace(c, price_adjustment=GRID_BASE.price_adjustment) for c in g} == {GRID_BASE}
     with pytest.raises(ValueError, match="smoke"):
         grid("tiny")
+
+
+def _four() -> list[Conventions]:
+    """Four distinct conventions for the run_grid tests (task #2 is the third)."""
+    return [replace(GRID_BASE, vwap_source=v, price_adjustment=a) for v in ("rth", "all") for a in ("raw", "backadjusted")]
 
 
 def test_rank_by_median_corr_over_large_sharpe():
@@ -262,8 +265,8 @@ def test_finish_writes_report_and_conventions(tmp_path, dry_run):
     assert text.index("Not evaluable") < text.index("Per-alpha")  # listed prominently, before the tables
     assert "B: pnl_corr 0.600" in text and "B: sharpe_err +0.250" in text
     assert ("dry run" in text) == dry_run and "1 s" in text
-    assert "| pnl_lag | price_adjustment | vwap_source | truncation_mode | rebalance | pasteurize_inputs |" in text
-    assert "| 1 | 0 | raw | rth | clip_rescale_iter | monthly | True | 0.750 | 0.600 | 3 |" in text  # best first
+    assert "| rank | vwap_source | price_adjustment | universe | median corr |" in text
+    assert "| 1 | rth | raw | adv20_monthly | 0.750 | 0.600 | 3 |" in text  # best first
 
 
 # --- local-only checks: BRAIN calibration files and the lake mirror ---
@@ -380,7 +383,7 @@ def test_default_workers_without_psutil_is_1(monkeypatch):
 
 def test_conv_key_stable_and_distinct():
     g = grid()
-    assert len({conv_key(c) for c in g}) == 64
+    assert len({conv_key(c) for c in g}) == 12
     assert conv_key(replace(Conventions(), pnl_lag=1)) == conv_key(Conventions())
     assert conv_key(Conventions()) == PINNED_DEFAULT_KEY  # sha1 of the sorted JSON: same in every process
 
@@ -417,7 +420,7 @@ def fake_env(tmp_path, monkeypatch):
 
 
 def test_run_grid_resume_skips_finished_pairs(tmp_path, fake_env):
-    convs, ids = grid("smoke"), ["A1", "A2"]
+    convs, ids = _four(), ["A1", "A2"]
     run_file = tmp_path / "run.jsonl"
     finished = {(conv_key(convs[0]), "A1"): F("A1", corr=0.11), (conv_key(convs[0]), "A2"): F("A2", corr=0.12),
                 (conv_key(convs[1]), "A2"): F("A2", corr=0.13)}
@@ -438,7 +441,7 @@ def test_run_grid_resume_skips_finished_pairs(tmp_path, fake_env):
 
 def test_run_grid_retries_transient_failure_in_fresh_worker(tmp_path, fake_env, monkeypatch):
     monkeypatch.setenv("CALIB_TEST_MODE", "once")
-    convs, ids = grid("smoke"), ["A1"]
+    convs, ids = _four(), ["A1"]
     results, _ = calibrate.run_grid(convs, ids, tmp_path, {}, tmp_path, 1, checkpoint=tmp_path / "run.jsonl",
                                     task=_fake_task)  # real ProcessPoolExecutor
     assert [fits[0].pnl_corr for _, fits in results] == [pytest.approx(0.5 + i / 10) for i in range(4)]
@@ -450,7 +453,7 @@ def test_run_grid_retries_transient_failure_in_fresh_worker(tmp_path, fake_env, 
 
 def test_run_grid_two_failures_fail_the_run(tmp_path, fake_env, monkeypatch):
     monkeypatch.setenv("CALIB_TEST_MODE", "always")
-    convs, ids, made = grid("smoke"), ["A1"], []
+    convs, ids, made = _four(), ["A1"], []
     with pytest.raises(RuntimeError, match=r"#2 .*failed twice.*--resume"):
         calibrate.run_grid(convs, ids, tmp_path, {}, tmp_path, 2, checkpoint=tmp_path / "run.jsonl",
                            task=_fake_task, executor=_threads(made))
