@@ -26,7 +26,14 @@ Steps 4-12 run as numpy operations on the aligned sessions × sec_id matrix (the
  9. Truncate at cap = truncation × booksize (truncation <= 0: off). "clip_rescale_iter" clips and rescales to
     booksize until max|w| <= cap + 1e-9, at most 50 times; when the cap cannot be met (fewer than 1/truncation
     names) the row is left clipped (max|w| <= cap) with sum|w| < booksize. "clip_once" clips without rescaling.
+    "clip_once_pre_neutralize" (BRAIN, batch-2 calibration) moves the cap before step 7: the decayed alpha is
+    scaled to booksize, clipped once at the cap, neutralized (nulls stay null and out of the mean) and scaled to
+    booksize again, with no second clip; so a name can end above the cap (a lone name takes the whole book).
 10. pnl_t = sum_i w_{t-pnl_lag,i} · returns_{t,i}, ``returns`` unshifted and unadjusted, null and +-inf returns -> 0.
+    With ``conv.execution == "vwap"`` (BRAIN, batch-2 calibration; needs pnl_lag 1) the session's trades fill at its
+    vwap (``conv.vwap_source``) and are marked to its close: pnl_t += sum_i (w_{t,i} - w_{t-1,i}) · (close_{t,i} /
+    vwap_{t,i} - 1), unshifted raw prices; a null or non-finite ratio counts as a fill at the close (0). The
+    extended session (step 13) carries no execution term.
 11. traded_t = sum|w_t - w_{t-1}|.
 12. Trim to [startDate, endDate] and drop ``conv.excluded_windows`` (inclusive): rows removed, PnL not carried.
 13. ``pnl_extended`` = ``pnl`` plus the first calendar session after endDate (BRAIN's overall IS stats include
@@ -61,8 +68,9 @@ GROUP_FIELDS = {"SECTOR": "sector", "INDUSTRY": "industry", "SUBINDUSTRY": "subi
 GROUP_INPUTS = frozenset({"sector", "industry", "subindustry", "exchange", "market", "country", "currency"})
 NEUTRALIZATIONS = ("NONE", "MARKET", *GROUP_FIELDS)
 DECAY_STAGES = ("before_neutralize", "after_neutralize", "after_scale")
-TRUNCATION_MODES = ("clip_rescale_iter", "clip_once")
+TRUNCATION_MODES = ("clip_rescale_iter", "clip_once", "clip_once_pre_neutralize")
 VWAP_SOURCES = ("rth", "all")
+EXECUTIONS = ("close", "vwap")
 
 
 @dataclass(frozen=True, eq=False)
@@ -87,6 +95,7 @@ def _validate(s: SimSettings, c: Conventions) -> None:
         ("decay_stage", c.decay_stage, DECAY_STAGES),
         ("truncation_mode", c.truncation_mode, TRUNCATION_MODES),
         ("vwap_source", c.vwap_source, VWAP_SOURCES),
+        ("execution", c.execution, EXECUTIONS),
         ("region", s.region, ("USA",)),
     ]:
         if val not in ok:
@@ -95,6 +104,10 @@ def _validate(s: SimSettings, c: Conventions) -> None:
         raise NotImplementedError(f"nanHandling {s.nanHandling!r} is not implemented (OFF only)")
     if min(s.delay, s.decay, c.pnl_lag) < 0:
         raise ValueError("delay, decay and pnl_lag must be >= 0")
+    if c.execution == "vwap" and c.pnl_lag != 1:
+        raise ValueError("execution 'vwap' needs pnl_lag 1 (a row's weights are traded on that row's session)")
+    if c.truncation_mode == "clip_once_pre_neutralize" and c.decay_stage != "before_neutralize":
+        raise ValueError("truncation_mode 'clip_once_pre_neutralize' needs decay_stage 'before_neutralize'")
 
 
 def _shift(df: pl.DataFrame, n: int) -> pl.DataFrame:
@@ -190,7 +203,15 @@ def _weights(
         df = _shift(store.load(src, lo, hi, adjust=conv.price_adjustment), delay)
         return _mask(df, member) if mask_inputs and name not in GROUP_INPUTS else df
 
-    out = compute(prepare(expr), **{f: field(f) for f in sorted(referenced_fields(expr, store.fields()))})
+    used = sorted(referenced_fields(expr, store.fields()))
+    if used:
+        out = compute(prepare(expr), **{f: field(f) for f in used})
+    else:  # constant expression ("1"): the constant for every universe member, as BRAIN does
+        if ";" in expr or "\n" in expr.strip():
+            raise ValueError(f"constant multi-statement expressions are not supported: {expr!r}")
+        frame = _shift(store.load("close", lo, hi), delay)
+        ones = frame.with_columns(pl.lit(1.0).alias(c) for c in frame.columns if c != "date")
+        out = compute(f"({prepare(expr)}) * unit_", unit_=ones)
     if out.height != rows or out.columns[1:] != cols:
         raise ValueError(f"expression output {out.shape} is not aligned with the store window ({rows} rows)")
     a = _matrix(out, cols)
@@ -200,9 +221,21 @@ def _weights(
     n, stage, neut = settings.decay, conv.decay_stage, settings.neutralization
     if stage == "before_neutralize":
         a = _decay(a, n)
-    if neut != "NONE":
-        group = GROUP_FIELDS.get(neut)
-        a = _neutralize(a, _matrix(_shift(store.load(group, lo, hi), delay), cols) if group else None)
+    group = GROUP_FIELDS.get(neut)
+
+    def neutralized(x: np.ndarray) -> np.ndarray:
+        if neut == "NONE":
+            return x
+        return _neutralize(x, _matrix(_shift(store.load(group, lo, hi), delay), cols) if group else None)
+
+    if conv.truncation_mode == "clip_once_pre_neutralize":
+        cap, null = settings.truncation * book, np.isnan(a)
+        w = np.nan_to_num(_scale(a, book), nan=0.0)
+        if cap > 0:
+            np.clip(w, -cap, cap, out=w)
+        w[null] = np.nan  # nulls stay out of the neutralization mean
+        return cols, np.nan_to_num(_scale(neutralized(w), book), copy=False, nan=0.0)
+    a = neutralized(a)
     if stage == "after_neutralize":
         a = _decay(a, n)
     w = _scale(a, book)
@@ -242,6 +275,11 @@ def simulate(
     if lag < len(w):
         held[lag:] = w[: len(w) - lag]
     pnl = np.einsum("ij,ij->i", held, ret[: len(sess)])
+    if conv.execution == "vwap":  # step 10: today's trades fill at today's vwap, marked to today's close
+        px = _matrix(store.load("_vwap_all" if conv.vwap_source == "all" else "vwap", lo, end), cols)
+        with np.errstate(divide="ignore", invalid="ignore"):
+            fill = _finite_or_zero(_matrix(store.load("close", lo, end), cols) / px - 1.0)
+        pnl = pnl + np.einsum("ij,ij->i", np.diff(w, axis=0, prepend=0.0), fill)
     traded = np.abs(np.diff(w, axis=0, prepend=0.0)).sum(axis=1)
 
     keep = _kept(sess, start, conv.excluded_windows)

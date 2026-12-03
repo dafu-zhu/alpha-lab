@@ -84,6 +84,65 @@ def test_truncation_caps_weights(make):
     assert W(off, 0) == approx([10, 10, 10, 70])  # truncation 0 = off
 
 
+PRE = replace(CONV, truncation_mode="clip_once_pre_neutralize")
+
+
+def test_pre_neutralize_truncation_clips_once_then_rescales(make):
+    store = make({"sig": [[1, 1, 1, 7]] * 5 + [[5, N, N, N]]})
+    res = simulate("sig", S(truncation=0.4), store, PRE)
+    # scaled [10,10,10,70] -> clipped at 40 -> [10,10,10,40], Σ 70 -> rescaled to the book: the cap is not kept
+    assert W(res, 0) == approx([100 / 7, 100 / 7, 100 / 7, 400 / 7])
+    assert W(res, 5) == approx([100, 0, 0, 0])  # a lone name takes the whole book (BRAIN)
+
+
+def test_pre_neutralize_truncation_clips_before_market_neutralizing(make):
+    store = make({"sig": [[1, 2, 3, 10]] * 5 + [[2, N, 1, 1]]})
+    res = simulate("sig", S(truncation=0.4, neutralization="MARKET"), store, PRE)
+    # scaled [6.25,12.5,18.75,62.5] -> clipped [6.25,12.5,18.75,40] -> minus mean 19.375 ->
+    # [-13.125,-6.875,-0.625,20.625], Σ|.| 41.25 -> × 100/41.25
+    assert W(res, 0) == approx([-1312.5 / 41.25, -687.5 / 41.25, -62.5 / 41.25, 50.0])
+    assert W(res, 5) == approx([50, 0, -25, -25])  # a null stays unpositioned and out of the mean
+    assert res.weights.drop("date").sum_horizontal().to_list() == approx([0.0] * 6)
+
+
+def test_pre_neutralize_truncation_needs_decay_before_neutralize(make):
+    store = make({"sig": RAMP})
+    with pytest.raises(ValueError, match="decay_stage"):
+        simulate("sig", S(decay=2), store, replace(PRE, decay_stage="after_neutralize"))
+
+
+def test_vwap_execution_marks_todays_trades_to_close(make):
+    # weights [50,50] on day 0, [25,75] from day 1 on; returns 0, so only the execution term moves the PnL
+    store = make({"sig": [[1, 1, N, N]] + [[1, 3, N, N]] * 5, "close": [[10, 10, N, N]] * 6,
+                  "vwap": [[N] * 4] + [[8, 12.5, N, N]] * 5})
+    s = S()
+    assert simulate("sig", s, store, replace(CONV, pnl_lag=1)).pnl["pnl"].to_list() == approx([0.0] * 6)
+    res = simulate("sig", s, store, replace(CONV, pnl_lag=1, execution="vwap"))
+    # day 1 trades -25 of sec1 at 8 and +25 of sec2 at 12.5, marked to close 10: -25*(10/8-1) + 25*(10/12.5-1)
+    assert res.pnl["pnl"].to_list() == approx([0.0, -11.25, 0.0, 0.0, 0.0, 0.0])  # day 0: null vwap -> at close
+
+
+def test_vwap_execution_adds_to_held_pnl(make):
+    store = make({"sig": [[1, 1, N, N]] + [[1, 3, N, N]] * 5, "close": [[10, 10, N, N]] * 6,
+                  "vwap": [[N] * 4] + [[8, 12.5, N, N]] * 5, "returns": [[0.1, 0.0, N, N]] * 6})
+    res = simulate("sig", S(), store, replace(CONV, pnl_lag=1, execution="vwap"))
+    # day 1: held [50,50] earns 50*0.1 = 5, plus the -11.25 execution term; day 2: held [25,75] earns 2.5
+    assert res.pnl["pnl"].to_list()[:3] == approx([0.0, 5 - 11.25, 2.5])
+
+
+def test_vwap_execution_needs_pnl_lag_1(make):
+    store = make({"sig": RAMP})
+    with pytest.raises(ValueError, match="execution"):
+        simulate("sig", S(), store, replace(CONV, pnl_lag=0, execution="vwap"))
+
+
+def test_constant_expression_weights_every_member(make):
+    store = make({"close": [[1, N, 3, 4]] * 6}, universe={"top3000": [(d, s) for d in D for s in (1, 2, 3)]})
+    res = simulate("1", S(), store, CONV)
+    assert res.weights.columns == ["date", "1", "2", "3"]  # window columns are the universe's
+    assert W(res, 0) == approx([100 / 3] * 3)  # every member gets the constant, also sec 2 with no close
+
+
 def test_truncation_unreachable_cap_stays_clipped(make):
     # 4 names < 1/0.1: cap 10 can never sum to 100 -> stop after 50 iterations, leave clipped (Σ|w| = 40 < book)
     store = make({"sig": [[1, 2, 3, 4]] * 6})

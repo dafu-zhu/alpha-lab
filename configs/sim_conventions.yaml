@@ -3,6 +3,7 @@ decay_stage: before_neutralize
 truncation_mode: clip_rescale_iter
 price_adjustment: backadjusted
 vwap_source: rth
+execution: close
 pasteurize_inputs: true
 annualization: 250
 booksize: 20000000.0

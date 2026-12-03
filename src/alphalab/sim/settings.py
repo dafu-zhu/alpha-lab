@@ -68,6 +68,7 @@ class Conventions:
     truncation_mode: str = "clip_rescale_iter"
     price_adjustment: str = "backadjusted"
     vwap_source: str = "rth"
+    execution: str = "close"  # "vwap": a session's trades fill at its vwap and are marked to its close (engine)
     pasteurize_inputs: bool = True  # pasteurization ON also masks non-group inputs to the universe before the DSL
     annualization: int = 250  # BRAIN (calibrated: sim/metrics.py)
     booksize: float = 20_000_000.0

@@ -317,7 +317,7 @@ def test_default_workers_fit_budget_and_available_memory(monkeypatch, avail_gb, 
 
 # --- fix round 1: post-gap step guard, psutil fallback, checkpoint / resume / retry ---
 
-PINNED_DEFAULT_KEY = "bce49ecc518007e8"  # conv_key(Conventions()) as of this commit
+PINNED_DEFAULT_KEY = "10f7fc67d36588e7"  # changes whenever Conventions gains a field  # conv_key(Conventions()) as of this commit
 WEEKDAYS = [d for d in (date(2021, 3, 1) + timedelta(days=k) for k in range(90)) if d.weekday() < 5][:60]
 HOLE = range(30, 40)  # sessions BRAIN omits (like 2020-03); WEEKDAYS[40] = 2021-04-26 follows the hole
 
