@@ -215,7 +215,17 @@ def test_pnl_lag(make):
     assert lag0.pnl["pnl"].to_list() == approx([-0.5, 1.5, -0.5, 0.5, -0.5, 1.5])  # w_t · r_t, null r = 0
     lag1 = simulate("sig", S(), store, CONV)
     assert lag1.pnl["pnl"].to_list() == approx([0.0, -0.5, 1.5, 0.5, 1.5, -0.5])  # w_{t-1} · r_t
-    assert lag1.traded.to_list() == approx([100.0] * 6)
+    assert lag1.traded.to_list() == approx([0.0] + [100.0] * 5)  # the book held on day 0 is flat
+    assert lag0.traded.to_list() == approx([100.0] * 6)
+
+
+@pytest.mark.parametrize("lag", [0, 1])
+def test_turnover_counts_the_initial_build_not_warmup(make, lag):
+    # constant weights traded through the warm-up: the first in-window row counts the whole build, then nothing
+    store = make({"sig": [[1, 1, 1, 1]] * 6})
+    res = simulate("sig", S(startDate="2021-01-06"), store, replace(CONV, pnl_lag=lag))
+    assert res.dates == D[2:]
+    assert res.traded.to_list() == approx([100.0, 0.0, 0.0, 0.0])
 
 
 def test_excluded_window_dropped(make):
@@ -352,7 +362,8 @@ def test_nan_day_zero_weight(make):
     assert W(res, 1) == approx([25] * 4)
     assert W(res, 2) == approx([0, 100 / 3, 100 / 3, 100 / 3])
     assert W(res, 3) == approx([25] * 4)
-    assert res.traded.to_list() == approx([100, 0, 50, 50, 0, 0])  # entry, exit (25 + 3*25/3), re-entry
+    # the held book (one session behind): entry, exit (25 + 3*25/3), re-entry
+    assert res.traded.to_list() == approx([0, 100, 0, 50, 50, 0])
 
 
 def test_inf_treated_as_nan(make):
@@ -405,7 +416,7 @@ def test_delisted_position_goes_flat(make):
     assert W(res, 3) == approx([100 / 3] * 3 + [0])
     # delisting return -0.5 earned on day 2 by day-1 weights; day 3 earns w_2 · r_3 with sec4's null return = 0
     assert res.pnl["pnl"].to_list() == approx([0.0, 1.0, 0.75 - 12.5, 0.75, 1.0, 1.0])
-    assert res.traded[3] == approx(50.0)
+    assert res.traded[4] == approx(50.0)  # held book: day-3 weights are held on day 4
 
 
 def test_group_neutralize_by_sector(make):

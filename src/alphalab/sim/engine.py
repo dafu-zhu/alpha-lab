@@ -34,7 +34,9 @@ Steps 4-12 run as numpy operations on the aligned sessions × sec_id matrix (the
     vwap (``conv.vwap_source``) and are marked to its close: pnl_t += sum_i (w_{t,i} - w_{t-1,i}) · (close_{t,i} /
     vwap_{t,i} - 1), unshifted raw prices; a null or non-finite ratio counts as a fill at the close (0). The
     extended session (step 13) carries no execution term.
-11. traded_t = sum|w_t - w_{t-1}|.
+11. traded_t = sum|h_t - h_{t-1}|, the change in the book held on row t (h_t = w_{t-pnl_lag}), starting flat:
+    h is 0 before startDate, so the first in-window row counts the whole initial build and warm-up trading is
+    never counted (BRAIN: its IS turnover is the build plus its daily turnover recordset, over the PnL days).
 12. Trim to [startDate, endDate] and drop ``conv.excluded_windows`` (inclusive): rows removed, PnL not carried.
 13. ``pnl_extended`` = ``pnl`` plus the first calendar session after endDate (BRAIN's overall IS stats include
     it), unless that session is excluded or the calendar ends at endDate. Its PnL is the held weights times that
@@ -284,7 +286,9 @@ def simulate(
         with np.errstate(divide="ignore", invalid="ignore"):
             fill = _finite_or_zero(_matrix(store.load("close", lo, end), cols) / px - 1.0)
         pnl = pnl + np.einsum("ij,ij->i", np.diff(w, axis=0, prepend=0.0), fill)
-    traded = np.abs(np.diff(w, axis=0, prepend=0.0)).sum(axis=1)
+    book = held.copy()  # step 11: the held book, flat before startDate
+    book[: int(np.searchsorted(sess, np.datetime64(start, "D")))] = 0.0
+    traded = np.abs(np.diff(book, axis=0, prepend=0.0)).sum(axis=1)
 
     keep = _kept(sess, start, conv.excluded_windows)
     ext_days, ext_pnl = sess[keep], pnl[keep]
