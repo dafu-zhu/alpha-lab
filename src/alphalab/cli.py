@@ -219,7 +219,7 @@ def _cmd_build_features(args) -> int:
 
 def _configure_sim_calibrate(parser) -> None:
     parser.add_argument("--grid-size", choices=["full", "smoke"], default="full",
-                        help="full: 64 combinations; smoke: pnl_lag x price_adjustment (4)")
+                        help="full: vwap_source x price_adjustment x universe rule (12); smoke: price_adjustment (2)")
     parser.add_argument("--dry-run", action="store_true",
                         help="Do not write configs/sim_conventions.yaml (the report is still written)")
     parser.add_argument("--workers", type=int, default=None,
