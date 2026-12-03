@@ -9,7 +9,10 @@ Conventions
 * ``adv20_dollar`` = mean of ``close * volume`` over the ``lookback`` sessions ending at the previous
   session, ignoring null-close rows. A security with fewer than ``lookback`` valid sessions in the
   window still ranks if it has at least ``lookback // 2`` (10 for the default 20). ``cap`` = the previous
-  session's ``cap`` (a security without a row on that session does not rank).
+  session's ``cap`` (a security without a row on that session does not rank). ``cap_adv`` = the geometric mean
+  sqrt(previous session's cap x the ``lookback`` dollar-volume mean above): size and liquidity together (BRAIN's
+  TOP3000 holds more low-dollar-volume names than a liquidity ranking and more cheap/small names than a size
+  ranking; batch-2 calibration). It needs both parts, with a positive cap.
 * Eligibility: only panel rows whose ``security_subtype`` is in ``eligible_subtypes`` count. The real
   panel codes common stock as ``COM``; REIT and ADR are not coded separately (CRSP carries ETF/CEF/UNK
   for the rest), so the default is ``{"COM"}``. ETFs, funds and unknowns are excluded.
@@ -53,9 +56,12 @@ SOURCE = "alphalab_universe"
 SCHEMA = {"date": pl.Date, "sec_id": pl.Int64, "source": pl.String, "available_at": UTC_US}
 
 
+METRICS = ("adv20_dollar", "cap", "cap_adv")
+
+
 @dataclass(frozen=True)
 class UniverseRule:
-    metric: Literal["adv20_dollar", "cap"] = "adv20_dollar"
+    metric: Literal["adv20_dollar", "cap", "cap_adv"] = "adv20_dollar"
     lookback: int = 20
     rebalance: Literal["daily", "monthly", "quarterly"] = "monthly"
     eligible_subtypes: frozenset[str] = frozenset({"COM"})
@@ -85,7 +91,8 @@ def _rebalance_idx(calendar: list[dt.date], rebalance: str) -> list[int]:
 
 def _daily_ranked(rows: pl.DataFrame, n_sessions: int, rebal: list[int], window: int, min_obs: int, keep: int) -> pl.DataFrame:
     """Daily ranking (r, sec_id, rank, last_idx), top ``keep`` per rebalance, from a dense (session x security)
-    matrix. Score at r = mean of the non-null values over sessions [r - window, r - 1]."""
+    matrix. Score at r = mean of the non-null values over sessions [r - window, r - 1]; with a ``c`` (cap) column,
+    times the cap of session r - 1 (``cap_adv``: the product ranks as its square root)."""
     secs = rows["sec_id"].unique().sort().to_numpy()
     si = np.searchsorted(secs, rows["sec_id"].to_numpy())
     ix = rows["idx"].to_numpy()
@@ -97,6 +104,13 @@ def _daily_ranked(rows: pl.DataFrame, n_sessions: int, rebal: list[int], window:
     vz[ix[ok], si[ok]] = v[ok]
     nz = np.zeros((n_sessions, len(secs)), dtype=np.int16)
     nz[ix[ok], si[ok]] = 1
+    cz = None
+    if "c" in rows.columns:  # cap_adv: the previous session's cap, NaN where null or not positive
+        c = rows["c"].cast(pl.Float64).fill_nan(None).to_numpy()
+        cz = np.full((n_sessions, len(secs)), np.nan)
+        good = ~np.isnan(c) & (c > 0)
+        cz[ix[good], si[good]] = c[good]
+        del c, good
     del v, ok, si, ix
     rs, sids, ranks, lasts = [], [], [], []
     block = 128
@@ -118,6 +132,9 @@ def _daily_ranked(rows: pl.DataFrame, n_sessions: int, rebal: list[int], window:
             if not len(cand):
                 continue
             score = tot[r - rb[0], cand] / c[cand]
+            if cz is not None:
+                score = score * cz[r - 1, cand]
+                cand, score = cand[np.isfinite(score)], score[np.isfinite(score)]
             top = cand[np.argsort(-score, kind="stable")[:keep]]  # stable: ties keep the lower sec_id
             rs.append(np.full(len(top), r, dtype=np.int64))
             sids.append(secs[top])
@@ -165,15 +182,18 @@ def build_universes(
     if not rebal:
         return {n: empty for n in sizes}
 
-    adv = rule.metric == "adv20_dollar"
+    if rule.metric not in METRICS:
+        raise ValueError(f"unknown universe metric {rule.metric!r}; valid: {', '.join(METRICS)}")
+    adv = rule.metric in ("adv20_dollar", "cap_adv")
     window = rule.lookback if adv else 1
     min_obs = max(1, window // 2) if adv else 1
     value = pl.col("close") * pl.col("volume") if adv else pl.col("cap")
+    with_cap = rule.metric == "cap_adv"
 
     rows = (
         panel.filter(pl.col("security_subtype").is_in(list(rule.eligible_subtypes)))
         .join(cal.lazy(), on="date")
-        .select("sec_id", "idx", value.alias("v"))
+        .select("sec_id", "idx", value.alias("v"), *([pl.col("cap").alias("c")] if with_cap else []))
     )
     cap_n = max(_stay_cap(n, rule.buffer) for n in sizes)
     if rule.rebalance == "daily":
@@ -186,12 +206,18 @@ def build_universes(
             .join(pl.DataFrame({"k": range(window)}, schema={"k": pl.Int64}), how="cross")
             .select("r", (pl.col("r") - 1 - pl.col("k")).alias("idx"))
         )
-        ranked = (
+        scored = (
             wins.lazy()
             .join(rows.filter(pl.col("v").is_not_null()), on="idx")
             .group_by("r", "sec_id")
             .agg(pl.col("v").mean().alias("score"), pl.len().alias("n"))
             .filter(pl.col("n") >= min_obs)
+        )
+        if with_cap:  # times the cap of the session before the rebalance; a null or non-positive cap does not rank
+            prev_cap = rows.filter(pl.col("c") > 0).select("sec_id", (pl.col("idx") + 1).alias("r"), "c")
+            scored = scored.join(prev_cap, on=["r", "sec_id"]).with_columns(pl.col("score") * pl.col("c"))
+        ranked = (
+            scored
             .join(last_idx, on="sec_id")
             .filter(pl.col("last_idx") >= pl.col("r"))
             .sort(["r", "score", "sec_id"], descending=[False, True, False])

@@ -237,3 +237,39 @@ def test_daily_window_prior_data_only_and_min_obs():
     u2 = build_universes(p2, CAL, sizes=(1,), rule=UniverseRule(lookback=4, rebalance="daily"))[1]
     assert members(u2, D(2015, 2, 2)) == {1}
     assert members(u2, D(2015, 2, 3)) == {2}  # the 2/2 jump enters the window one session later
+
+
+def _cap(p: pl.LazyFrame, caps: dict) -> pl.LazyFrame:
+    """caps: sec_id -> cap (constant) or callable(date) -> cap."""
+    expr = pl.lit(None, pl.Float64)
+    for sec, c in caps.items():
+        val = pl.col("date").map_elements(c, return_dtype=pl.Float64) if callable(c) else pl.lit(float(c))
+        expr = pl.when(pl.col("sec_id") == sec).then(val).otherwise(expr)
+    return p.with_columns(expr.alias("cap"))
+
+
+def test_cap_adv_ranks_by_size_times_liquidity():
+    # dollar volume 1:2:3, cap 30:20:1 -> cap * adv = 30, 40, 3: sec 2 first, sec 1 second, sec 3 last
+    p = _cap(panel({1: (1.0, 1000), 2: (1.0, 2000), 3: (1.0, 3000)}), {1: 30.0, 2: 20.0, 3: 1.0})
+    for rebalance in ("monthly", "daily"):
+        rule = UniverseRule(metric="cap_adv", lookback=2, rebalance=rebalance)
+        u = build_universes(p, CAL, sizes=(1, 2), rule=rule)
+        assert members(u[1], D(2015, 2, 2)) == {2}, rebalance
+        assert members(u[2], D(2015, 2, 2)) == {1, 2}, rebalance
+
+
+def test_cap_adv_uses_previous_session_cap_and_needs_one():
+    # sec 2's cap jumps on 2/2: invisible to the 2/2 ranking, visible on 2/3 (daily); a null cap does not rank
+    p = _cap(panel({1: (1.0, 1000), 2: (1.0, 1000), 3: (1.0, 1e9)}),
+             {1: 10.0, 2: lambda d: 1.0 if d < D(2015, 2, 2) else 1e3, 3: lambda d: None})
+    u = build_universes(p, CAL, sizes=(1, 3), rule=UniverseRule(metric="cap_adv", lookback=2, rebalance="daily"))
+    assert members(u[1], D(2015, 2, 2)) == {1}
+    assert members(u[1], D(2015, 2, 3)) == {2}
+    assert members(u[3], D(2015, 2, 3)) == {1, 2}  # sec 3 (no cap) never ranks despite its volume
+
+
+def test_unknown_metric_raises():
+    import pytest
+
+    with pytest.raises(ValueError, match="metric"):
+        build_universes(panel({1: (1.0, 1)}), CAL, sizes=(1,), rule=UniverseRule(metric="bogus"))

@@ -81,10 +81,12 @@ MIN_YEARLY_SIGN = 4  # of the 5 calibration years
 # Batch 2 settled these (B10/B04/B05 truncation fingerprints; the vwap-execution fit on high-turnover alphas)
 GRID_BASE = Conventions(pnl_lag=1, truncation_mode="clip_once_pre_neutralize", execution="vwap",
                         pasteurize_inputs=True)
-UNIVERSE_RULES = {  # name -> rule; BRAIN re-ranks daily and holds ~4-5% more than N (batch-2 probes)
+# name -> rule. BRAIN re-ranks daily, holds ~4-5% more than N, and its probe counts sit between a liquidity and a
+# size ranking (batch-2 probes); of the in-memory candidates scored on the full fit, these two cap_adv rules led
+UNIVERSE_RULES = {
     "adv20_monthly": UniverseRule(),
-    "adv60_daily_b10": UniverseRule(lookback=60, rebalance="daily", buffer=0.1),
-    "cap_daily_b10": UniverseRule(metric="cap", rebalance="daily", buffer=0.1),
+    "capadv20_daily_b10": UniverseRule(metric="cap_adv", rebalance="daily", buffer=0.1),
+    "capadv60_daily_b05": UniverseRule(metric="cap_adv", lookback=60, rebalance="daily", buffer=0.05),
 }
 FULL_GRID = {
     "vwap_source": ("rth", "all"),
