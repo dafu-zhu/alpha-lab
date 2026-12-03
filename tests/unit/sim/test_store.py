@@ -212,6 +212,20 @@ def test_universe_rule_checked_against_file_meta(root):
     assert s.universe("TOP1000", D[0], D[3])["1"].to_list() == [True] * 4  # no rule given: not checked
 
 
+def test_universe_meta_without_buffer_counts_as_zero(root):
+    import json
+
+    from alphalab.build.universe import UniverseRule
+
+    meta = root / "universe" / "top1000" / "year=2021.meta.json"
+    d = json.loads(meta.read_text())
+    d["rule"].pop("buffer", None)
+    meta.write_text(json.dumps(d))
+    assert FeatureStore(root).universe("TOP1000", D[0], D[3], rule=UniverseRule())["1"].to_list() == [True] * 4
+    with pytest.raises(ValueError, match="buffer"):
+        FeatureStore(root).universe("TOP1000", D[0], D[3], rule=UniverseRule(buffer=0.1))
+
+
 def test_universe_file_without_meta_fails_the_rule_check(root):
     from alphalab.build.universe import UniverseRule
 

@@ -16,6 +16,11 @@ Conventions
 * A security whose last panel row precedes the rebalance date is not ranked (already gone).
 * Rebalance: ``daily`` every session, ``monthly`` first session of each month, ``quarterly`` first
   session of Jan/Apr/Jul/Oct. The first session has no previous session and never rebalances.
+* ``buffer`` (stay-in hysteresis, any rebalance): on a rebalance a security is a member if its rank is
+  ``<= N``, or if it was a member at the previous rebalance and its rank is ``<= floor(N * (1 + buffer))``.
+  Each size keeps its own state (nested sizes stay nested only for ``buffer == 0``).
+* Daily rebalance skips the (rebalance x window x security) join: scores come from a dense
+  (session x security) matrix, mean of the non-null values over sessions ``[r - lookback, r - 1]``.
 * Membership holds until the next rebalance and ends early after the security's last panel row
   (delisting pseudo-rows are panel rows). Ties break by lower ``sec_id``.
 * Every membership row carries ``source`` = ``SOURCE`` and ``available_at`` = 00:00 America/New_York (in UTC)
@@ -31,6 +36,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Literal
 
+import numpy as np
 import polars as pl
 
 from alphalab.build.master import UTC_US, _git_commit, avail_at
@@ -53,6 +59,7 @@ class UniverseRule:
     lookback: int = 20
     rebalance: Literal["daily", "monthly", "quarterly"] = "monthly"
     eligible_subtypes: frozenset[str] = frozenset({"COM"})
+    buffer: float = 0.0
 
 
 def rule_meta(rule: UniverseRule) -> dict:
@@ -62,6 +69,7 @@ def rule_meta(rule: UniverseRule) -> dict:
         "lookback": rule.lookback,
         "rebalance": rule.rebalance,
         "eligible_subtypes": sorted(rule.eligible_subtypes),
+        "buffer": rule.buffer,
     }
 
 
@@ -73,6 +81,74 @@ def _rebalance_idx(calendar: list[dt.date], rebalance: str) -> list[int]:
         if rebalance == "daily" or (new_month and (rebalance == "monthly" or d.month in (1, 4, 7, 10))):
             out.append(i)
     return out
+
+
+def _daily_ranked(rows: pl.DataFrame, n_sessions: int, rebal: list[int], window: int, min_obs: int, keep: int) -> pl.DataFrame:
+    """Daily ranking (r, sec_id, rank, last_idx), top ``keep`` per rebalance, from a dense (session x security)
+    matrix. Score at r = mean of the non-null values over sessions [r - window, r - 1]."""
+    secs = rows["sec_id"].unique().sort().to_numpy()
+    si = np.searchsorted(secs, rows["sec_id"].to_numpy())
+    ix = rows["idx"].to_numpy()
+    v = rows["v"].cast(pl.Float64).fill_nan(None).to_numpy()  # nulls (and NaN) become NaN
+    last = np.full(len(secs), -1, dtype=np.int64)
+    np.maximum.at(last, si, ix)
+    ok = ~np.isnan(v)
+    vz = np.zeros((n_sessions, len(secs)))
+    vz[ix[ok], si[ok]] = v[ok]
+    nz = np.zeros((n_sessions, len(secs)), dtype=np.int16)
+    nz[ix[ok], si[ok]] = 1
+    del v, ok, si, ix
+    rs, sids, ranks, lasts = [], [], [], []
+    block = 128
+    for lo in range(0, len(rebal), block):  # blocks bound the window-sum temporaries
+        rb = rebal[lo : lo + block]
+        span = rb[-1] - rb[0] + 1
+        tot = np.zeros((span, len(secs)))
+        cnt = np.zeros((span, len(secs)), dtype=np.int16)
+        for k in range(1, window + 1):  # tot[r] = sum of sessions r-window .. r-1
+            src_lo, src_hi = rb[0] - k, rb[-1] - k + 1  # sessions feeding rows rb[0] .. rb[-1]
+            if src_hi <= 0:
+                continue
+            d0 = max(0, -src_lo)
+            tot[d0:] += vz[max(src_lo, 0) : src_hi]
+            cnt[d0:] += nz[max(src_lo, 0) : src_hi]
+        for r in rb:
+            c = cnt[r - rb[0]]
+            cand = np.flatnonzero((c >= min_obs) & (last >= r))
+            if not len(cand):
+                continue
+            score = tot[r - rb[0], cand] / c[cand]
+            top = cand[np.argsort(-score, kind="stable")[:keep]]  # stable: ties keep the lower sec_id
+            rs.append(np.full(len(top), r, dtype=np.int64))
+            sids.append(secs[top])
+            ranks.append(np.arange(1, len(top) + 1, dtype=np.int64))
+            lasts.append(last[top])
+    if not rs:
+        return pl.DataFrame(schema={"r": pl.Int64, "sec_id": pl.Int64, "rank": pl.Int64, "last_idx": pl.Int64})
+    return pl.DataFrame(
+        {"r": np.concatenate(rs), "sec_id": np.concatenate(sids), "rank": np.concatenate(ranks), "last_idx": np.concatenate(lasts)}
+    ).cast({"sec_id": pl.Int64})
+
+
+def _stay_cap(n: int, buffer: float) -> int:
+    return int(n * (1 + buffer) + 1e-9)  # floor, robust to float error (500 * 1.1 = 550.0000000000001)
+
+
+def _stay_in_mask(ranked: pl.DataFrame, rebal: list[int], n: int, cap: int) -> np.ndarray:
+    """Row mask over ``ranked`` (sorted by r, rank): rank <= n, or a member at the previous rebalance with rank <= cap."""
+    r, sec, rank = ranked["r"].to_numpy(), ranked["sec_id"].to_numpy(), ranked["rank"].to_numpy()
+    keep = rank <= n
+    pos = {x: i for i, x in enumerate(rebal)}
+    bounds = np.flatnonzero(np.diff(r)) + 1
+    starts, ends = np.r_[0, bounds], np.r_[bounds, len(r)]
+    prev, prev_pos = np.empty(0, dtype=sec.dtype), -2
+    for a, b in zip(starts, ends):
+        if pos[int(r[a])] != prev_pos + 1:
+            prev = np.empty(0, dtype=sec.dtype)  # a rebalance with nobody ranked broke the chain
+        if len(prev):
+            keep[a:b] |= np.isin(sec[a:b], prev) & (rank[a:b] <= cap)
+        prev, prev_pos = sec[a:b][keep[a:b]], pos[int(r[a])]
+    return keep
 
 
 def build_universes(
@@ -99,34 +175,50 @@ def build_universes(
         .join(cal.lazy(), on="date")
         .select("sec_id", "idx", value.alias("v"))
     )
-    last_idx = rows.group_by("sec_id").agg(pl.col("idx").max().alias("last_idx"))
-    # one row per (rebalance, offset): the window sessions ending at the previous session
-    wins = (
-        pl.DataFrame({"r": rebal}, schema={"r": pl.Int64})
-        .join(pl.DataFrame({"k": range(window)}, schema={"k": pl.Int64}), how="cross")
-        .select("r", (pl.col("r") - 1 - pl.col("k")).alias("idx"))
-    )
-    ranked = (
-        wins.lazy()
-        .join(rows.filter(pl.col("v").is_not_null()), on="idx")
-        .group_by("r", "sec_id")
-        .agg(pl.col("v").mean().alias("score"), pl.len().alias("n"))
-        .filter(pl.col("n") >= min_obs)
-        .join(last_idx, on="sec_id")
-        .filter(pl.col("last_idx") >= pl.col("r"))
-        .sort(["r", "score", "sec_id"], descending=[False, True, False])
-        .with_columns((pl.int_range(pl.len()).over("r") + 1).alias("rank"))
-        .select("r", "sec_id", "rank", "last_idx")
-        .collect()
-    )
+    cap_n = max(_stay_cap(n, rule.buffer) for n in sizes)
+    if rule.rebalance == "daily":
+        ranked = _daily_ranked(rows.collect(), len(calendar), rebal, window, min_obs, cap_n)
+    else:
+        last_idx = rows.group_by("sec_id").agg(pl.col("idx").max().alias("last_idx"))
+        # one row per (rebalance, offset): the window sessions ending at the previous session
+        wins = (
+            pl.DataFrame({"r": rebal}, schema={"r": pl.Int64})
+            .join(pl.DataFrame({"k": range(window)}, schema={"k": pl.Int64}), how="cross")
+            .select("r", (pl.col("r") - 1 - pl.col("k")).alias("idx"))
+        )
+        ranked = (
+            wins.lazy()
+            .join(rows.filter(pl.col("v").is_not_null()), on="idx")
+            .group_by("r", "sec_id")
+            .agg(pl.col("v").mean().alias("score"), pl.len().alias("n"))
+            .filter(pl.col("n") >= min_obs)
+            .join(last_idx, on="sec_id")
+            .filter(pl.col("last_idx") >= pl.col("r"))
+            .sort(["r", "score", "sec_id"], descending=[False, True, False])
+            .with_columns((pl.int_range(pl.len()).over("r") + 1).alias("rank"))
+            .select("r", "sec_id", "rank", "last_idx")
+            .collect()
+        )
     nxt = pl.DataFrame(
         {"r": rebal, "nxt": rebal[1:] + [len(calendar)]}, schema={"r": pl.Int64, "nxt": pl.Int64}
     )
     out: dict[int, pl.DataFrame] = {}
     for n in sizes:
-        top = ranked.filter(pl.col("rank") <= n).join(nxt, on="r")
+        if rule.buffer > 0:
+            keep = _stay_in_mask(ranked, rebal, n, _stay_cap(n, rule.buffer))
+            top = ranked.filter(pl.Series(keep)).join(nxt, on="r")
+        else:
+            top = ranked.filter(pl.col("rank") <= n).join(nxt, on="r")
         if top.is_empty():
             out[n] = empty
+            continue
+        if rule.rebalance == "daily":  # a membership period is the rebalance session itself: no per-day expansion
+            out[n] = (
+                top.select("sec_id", "r")
+                .join(cal.select(pl.col("idx").alias("r"), "date", avail_at("date")), on="r")
+                .select("date", "sec_id", pl.lit(SOURCE).alias("source"), "available_at")
+                .sort("date", "sec_id")
+            )
             continue
         out[n] = (
             top.select(

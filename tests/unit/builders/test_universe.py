@@ -127,7 +127,7 @@ def test_rule_meta_round_trip():
     from alphalab.build.universe import rule_meta
 
     r = UniverseRule(metric="cap", eligible_subtypes=frozenset({"ETF", "COM"}))
-    assert rule_meta(r) == {"metric": "cap", "lookback": 20, "rebalance": "monthly", "eligible_subtypes": ["COM", "ETF"]}
+    assert rule_meta(r) == {"metric": "cap", "lookback": 20, "rebalance": "monthly", "eligible_subtypes": ["COM", "ETF"], "buffer": 0.0}
 
 
 def test_outputs_carry_source_and_available_at():
@@ -172,3 +172,68 @@ def test_write_universes_drops_stale_sidecars_before_writing(tmp_path):
     lake = Lake()
     write_universes(u, lake, RULE, {}, years=range(2015, 2016))
     assert lake.puts == ["alphalab/universe/top1/year=2015.parquet", "alphalab/universe/top1/year=2015.meta.json"]
+
+
+def _swap_panel(a_rank_feb: float):
+    """sec 1 always top; sec 2 and 3 trade places: 2 > 3 in January, then ``a_rank_feb`` decides sec 3's level."""
+    return panel(
+        {
+            1: (100.0, 1000),
+            2: (lambda d: 10.0 if d < D(2015, 2, 2) else 1.0, 1000),
+            3: (lambda d: 5.0 if d < D(2015, 2, 2) else 3.0, 1000),
+            4: (lambda d: 1.0 if d < D(2015, 2, 2) else a_rank_feb, 1000),
+        }
+    )
+
+
+def test_buffer_keeps_member_slipping_within_cap_and_drops_beyond():
+    rule = UniverseRule(lookback=2, buffer=0.5)  # N=2 -> stay while rank <= 3
+    # January: 1, 2 members. February: 2 drops to rank 3 (3 at 3.0 > 1.0 so order 1,3,2) -> stays
+    p = _swap_panel(0.5)
+    u = build_universes(p, CAL, sizes=(2,), rule=rule)[2]
+    assert members(u, D(2015, 2, 2)) == {1, 2}  # sec 2 ranked 2nd, still a member (monthly: Feb rank uses Jan)
+    assert members(u, D(2015, 3, 2)) == {1, 2, 3}  # Feb: 1, 3 top two; 2 was a member at rank 3 -> stays
+    # without buffer sec 2 leaves
+    u0 = build_universes(p, CAL, sizes=(2,), rule=UniverseRule(lookback=2))[2]
+    assert members(u0, D(2015, 3, 2)) == {1, 3}
+
+
+def test_buffer_drops_member_ranked_beyond_cap_and_does_not_admit_outsider():
+    rule = UniverseRule(lookback=2, buffer=0.5)
+    # Feb: 1 (100), 3 (3.0), 4 (2.0), 2 (1.0): sec 2 ranked 4th -> leaves; sec 4 ranked 3rd is not a member -> no entry
+    p = _swap_panel(2.0)
+    u = build_universes(p, CAL, sizes=(2,), rule=rule)[2]
+    assert members(u, D(2015, 3, 2)) == {1, 3}
+
+
+def test_buffer_zero_daily_matches_plain_ranking():
+    p = panel({1: (10.0, 1000), 2: (lambda d: 1.0 if d < D(2015, 2, 2) else 1e6, 1000)})
+    a = build_universes(p, CAL, sizes=(1,), rule=UniverseRule(lookback=1, rebalance="daily"))[1]
+    b = build_universes(p, CAL, sizes=(1,), rule=UniverseRule(lookback=1, rebalance="daily", buffer=0.0))[1]
+    assert a.equals(b)
+    assert a["date"].n_unique() == len(CAL) - 1
+
+
+def test_daily_buffer_hysteresis():
+    # sec 1 is rank 1 until sec 2 jumps (visible from 2/3); buffer 1.0 with N=1 keeps sec 1 (rank 2) a member
+    p = panel({1: (10.0, 1000), 2: (lambda d: 1.0 if d < D(2015, 2, 2) else 100.0, 1000), 3: (5.0, 1000)})
+    rule = UniverseRule(lookback=1, rebalance="daily", buffer=1.0)  # N=1, cap 2
+    u = build_universes(p, CAL, sizes=(1,), rule=rule)[1]
+    assert members(u, D(2015, 2, 2)) == {1}
+    assert members(u, D(2015, 2, 3)) == {1, 2}  # sec 2 ranked 1st on 2/2's data; sec 1 ranked 2nd stays
+    # sec 1 ranked 2nd afterwards: previous member within cap -> stays
+    assert members(u, D(2015, 2, 4)) == {1, 2}
+
+
+def test_daily_window_prior_data_only_and_min_obs():
+    rule = UniverseRule(lookback=4, rebalance="daily")  # needs 2 non-null sessions
+    p = panel({1: (10.0, 1000), 2: (lambda d: 50.0 if d >= D(2015, 2, 3) else None, 1000)})
+    u = build_universes(p, CAL, sizes=(2,), rule=rule)[2]
+    assert members(u, D(2015, 2, 3)) == {1}  # sec 2 has no prior valid session
+    assert members(u, D(2015, 2, 4)) == {1}  # one valid session (2/3) < 2
+    assert members(u, D(2015, 2, 5)) == {1, 2}  # 2/3 and 2/4
+    # score uses sessions [r-4, r-1] only: sec 2's jump on 2/2 is invisible to the 2/2 ranking
+    p2 = panel({1: (10.0, 1000), 2: (lambda d: 1.0 if d < D(2015, 2, 2) else 1e6, 1000)})
+    u2 = build_universes(p2, CAL, sizes=(1,), rule=UniverseRule(lookback=4, rebalance="daily"))[1]
+    assert members(u2, D(2015, 2, 2)) == {1}
+    assert members(u2, D(2015, 2, 3)) == {2}  # the 2/2 jump enters the window one session later

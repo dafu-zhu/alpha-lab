@@ -285,6 +285,8 @@ class FeatureStore:
                 meta = d / f"year={y}.meta.json"
                 self._urules[(key, y)] = json.loads(meta.read_text()).get("rule") if meta.exists() else None
             got = self._urules[(key, y)]
+            if isinstance(got, dict) and "buffer" not in got:
+                got = {**got, "buffer": 0.0}  # files built before the stay-in buffer existed
             if got != want:
                 built = "has no recorded rule (no meta JSON)" if got is None else f"was built with rule {got}"
                 raise ValueError(
