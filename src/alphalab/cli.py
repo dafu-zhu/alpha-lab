@@ -326,6 +326,8 @@ def _cmd_fields_probes(args) -> int:
 
 
 def _cmd_fields_score(args) -> int:
+    from datetime import date
+
     import polars as pl
 
     from alphalab.fields.field_map import FIELD_MAP_PATH
@@ -339,11 +341,13 @@ def _cmd_fields_score(args) -> int:
         print(f"{path} not found: run `alab fields probes` and simulate the batch on BRAIN first")
         return 1
     manifest = pl.read_csv(path)
+    conv, store = Conventions.load(), FeatureStore.from_env()
     dropped: list[str] = []
-    loaded = load_brain(CALIB_DIR, batches=("batch6",), strict=False, dropped=dropped)
+    # the trading calendar, so a market holiday is not a missing session for the post-gap check
+    loaded = load_brain(CALIB_DIR, store.sessions(date.min, date.max), batches=("batch6",), strict=False,
+                        dropped=dropped)
     ids = set(manifest["id"])
     brain = {k: v for k, v in loaded.items() if k in ids}
-    conv, store = Conventions.load(), FeatureStore.from_env()
     return score_batch(manifest, brain, lambda b: _fit(b, conv, store), FIELD_MAP_PATH,
                        CALIB_DIR / "batch6_scores.csv", gap_dropped={d for d in dropped if d in ids})
 

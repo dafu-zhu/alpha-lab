@@ -199,6 +199,36 @@ def test_cli_fields_score_without_a_manifest_exits_1(tmp_path, monkeypatch, caps
     assert "batch6.csv not found" in capsys.readouterr().out
 
 
+def test_cli_fields_score_passes_the_trading_calendar(tmp_path, monkeypatch):
+    """The post-gap check must see market holidays as sessions that do not exist, not as missing ones."""
+    from datetime import date
+
+    from alphalab import cli
+    from alphalab.fields import validate
+    from alphalab.sim import calibrate, settings, store
+
+    pl.DataFrame({"id": ["a1"]}).write_csv(tmp_path / "batch6.csv")
+    cal = [date(2020, 5, 22), date(2020, 5, 26)]  # Memorial Day 2020-05-25 is not a session
+
+    class _Store:
+        def sessions(self, lo, hi):
+            return cal
+
+    seen = {}
+
+    def _load(calib_dir, sessions=None, batches=None, strict=True, dropped=None):
+        seen["sessions"], seen["strict"] = sessions, strict
+        return {}
+
+    monkeypatch.setattr(calibrate, "CALIB_DIR", tmp_path)
+    monkeypatch.setattr(calibrate, "load_brain", _load)
+    monkeypatch.setattr(store.FeatureStore, "from_env", classmethod(lambda cls: _Store()))
+    monkeypatch.setattr(settings.Conventions, "load", classmethod(lambda cls: None))
+    monkeypatch.setattr(validate, "score_batch", lambda *a, **k: 0)
+    assert cli._run_subcommand(["fields", "score"]) == 0
+    assert seen == {"sessions": cal, "strict": False}
+
+
 def test_family_key_follows_the_recipe_sub_path():
     from alphalab.fields.validate import family_key
 
