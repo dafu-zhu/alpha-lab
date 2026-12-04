@@ -11,7 +11,7 @@ Commands:
     alab build master           Build alphalab master from lake + CRSP, upload to alphalab/master/
     alab build equity-daily     Build equity_daily panel (CRSP CIZ + TAQ vwap), upload to alphalab/panel/
     alab build universe         Build TOPN universes from equity_daily, upload to alphalab/universe/
-    alab build features         Build BRAIN pv1 wide features (--dataset pv1|fundamental6|analyst4 [--years 2009-2026]), upload to alphalab/features/
+    alab build features         Build BRAIN pv1 wide features (--dataset pv1|fundamental6|analyst4|model51 [--years 2009-2026]), upload to alphalab/features/
     alab pool add|today|show|record  Private factor pool: evaluate and admit, daily BRAIN-UI export, inspect, record feedback
     alab sim calibrate         Grid-search simulator conventions against BRAIN ([--grid-size smoke] [--dry-run] [--resume]); exit 1 on FAIL
     alab sim alpha101           Simulate the 101 Formulaic Alphas, write/upload alphalab/reports/alpha101_baseline_<date>.parquet ([--smoke]); exit 1 unless all run and trade
@@ -200,7 +200,7 @@ def _parse_years(text: str) -> range:
 
 
 def _configure_build_features(parser) -> None:
-    parser.add_argument("--dataset", required=True, choices=["pv1", "fundamental6", "analyst4"], help="Feature dataset to build")
+    parser.add_argument("--dataset", required=True, choices=["pv1", "fundamental6", "analyst4", "model51"], help="Feature dataset to build")
     parser.add_argument("--years", default="2009-2026", help="Year or inclusive range, e.g. 2009-2026")
     parser.add_argument("--fields", help="Comma-separated subset of fields to rebuild (default: all)")
 
@@ -215,6 +215,8 @@ def _cmd_build_features(args) -> int:
         from alphalab.build.features_fnd6 import build_features_fnd6 as build
     elif args.dataset == "analyst4":
         from alphalab.build.features_anl4 import build_features_anl4 as build
+    elif args.dataset == "model51":
+        from alphalab.build.features_model51 import build_features_model51 as build
     else:
         from alphalab.build.features_pv1 import build_features_pv1 as build
 
