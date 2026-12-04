@@ -1,0 +1,27 @@
+pnl_lag: 1
+decay_stage: before_neutralize
+truncation_mode: clip_once_pre_neutralize
+price_adjustment: raw
+vwap_source: rth
+execution: vwap
+pasteurize_inputs: true
+pasteurize_scope: inputs
+annualization: 250
+booksize: 20000000.0
+excluded_windows:
+- - '2020-03-02'
+  - '2020-03-31'
+universe_rule:
+  metric: adv20_dollar
+  lookback: 60
+  rebalance: daily
+  eligible_subtypes:
+  - COM
+  buffer: 0.03
+  cap_gate: 150.0
+  size_buffers:
+  - - 3000
+    - 0.05
+  confirm: 3
+  min_stay: 0
+  require_close: true

@@ -9,6 +9,7 @@ __pycache__/
 # Distribution / packaging
 .Python
 build/
+!src/alphalab/build/
 develop-eggs/
 dist/
 downloads/
@@ -231,3 +232,9 @@ tmp.py
 
 # Git worktrees
 .worktrees/plans/
+
+# BRAIN-derived data and personal paths: never commit (repo is public)
+configs/brain_calibration/
+configs/brain_fields/
+configs/wq_field_mapping.xlsx
+scripts/wrds_cloud/

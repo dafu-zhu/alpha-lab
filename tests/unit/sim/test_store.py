@@ -1,0 +1,252 @@
+from datetime import date
+
+import polars as pl
+import pytest
+
+from alphalab.sim.store import FeatureStore
+from tests.unit.sim.conftest import put_field as _put
+from tests.unit.sim.conftest import put_universe as _universe
+from tests.unit.sim.conftest import write_calendar
+
+D = [date(2020, 12, 30), date(2020, 12, 31), date(2021, 1, 4), date(2021, 1, 5)]
+
+
+@pytest.fixture
+def root(tmp_path):
+    write_calendar(tmp_path, D)
+    _put(tmp_path, "close", [(d, s, 10.0 * s + i) for i, d in enumerate(D) for s in (1, 2) if not (s == 2 and d == D[0])])
+    _universe(tmp_path, "top3000", [(d, 1) for d in D] + [(d, 2) for d in D[1:]] + [(D[3], 3)])
+    _universe(tmp_path, "top1000", [(d, 1) for d in D])
+    return tmp_path
+
+
+def test_load_spans_years(root):
+    df = FeatureStore(root).load("close", D[0], D[3])
+    assert df.columns == ["date", "1", "2", "3"]
+    assert df["date"].to_list() == D
+    assert df["1"].to_list() == [10.0, 11.0, 12.0, 13.0]
+    assert df["2"].to_list() == [None, 21.0, 22.0, 23.0]  # absent row -> null
+
+
+def test_frames_align_columns(root):
+    _put(root, "open", [(D[1], 1, 5.0)])
+    s = FeatureStore(root)
+    a, b = s.load("close", D[1], D[3]), s.load("open", D[1], D[3])
+    assert a.columns == b.columns == ["date", "1", "2", "3"] == s.universe("TOP3000", D[1], D[3]).columns
+    assert a["date"].to_list() == b["date"].to_list()
+    assert b.schema["3"] == pl.Float64 and b["3"].null_count() == 3
+    assert s.columns(D[1], D[2]) == ["1", "2"]
+
+
+def test_universe_mask(root):
+    m = FeatureStore(root).universe("TOP1000", D[0], D[3])
+    assert m.columns == ["date", "1", "2", "3"]
+    assert m.schema["1"] == pl.Boolean
+    assert m["1"].to_list() == [True] * 4 and m["2"].to_list() == [False] * 4
+
+
+def test_unknown_field_raises_keyerror(root):
+    s = FeatureStore(root)
+    with pytest.raises(KeyError):
+        s.load("nope", D[0], D[3])
+    assert s.fields() == {"close"}
+
+
+def test_split_continuity_synthetic(root):
+    # 2-for-1 split between D[1] and D[2]: raw close 100 -> 50, adjfactor 2 -> 1, cumfacshr 2 -> 1
+    rows = lambda vals: [(d, 1, v) for d, v in zip(D, vals)]  # noqa: E731
+    _put(root, "close", rows([100.0, 100.0, 50.0, 50.0]))
+    _put(root, "adjfactor", rows([2.0, 2.0, 1.0, 1.0]))
+    _put(root, "_cumfacshr", rows([2.0, 2.0, 1.0, 1.0]))
+    _put(root, "volume", rows([1000.0, 1000.0, 2000.0, 2000.0]))
+    _put(root, "returns", rows([0.0, 0.0, 0.0, 0.0]))
+    s = FeatureStore(root)
+    raw = s.load("close", D[0], D[3])
+    assert raw["1"].to_list() == [100.0, 100.0, 50.0, 50.0]
+    adj = s.load("close", D[0], D[3], adjust="backadjusted")
+    assert adj["1"].to_list() == [50.0] * 4  # raw_t / adjfactor_t * adjfactor_end
+    vol = s.load("volume", D[0], D[3], adjust="backadjusted")
+    assert vol["1"].to_list() == [2000.0] * 4  # volume * cumfacshr_t / cumfacshr_end
+    assert s.load("returns", D[0], D[3], adjust="backadjusted")["1"].to_list() == [0.0] * 4
+    assert s.load("adjfactor", D[0], D[3], adjust="backadjusted")["1"].to_list() == [2.0, 2.0, 1.0, 1.0]
+
+
+def test_sharesout_and_dividend_follow_split_adjustment(root):
+    # 4:1 split between D[1] and D[2]: close 40 -> 10, sharesout 5 -> 20, volume 100 -> 400, factors 4 -> 1
+    rows = lambda vals: [(d, 1, v) for d, v in zip(D, vals)]  # noqa: E731
+    _put(root, "close", rows([40.0, 40.0, 10.0, 10.0]))
+    _put(root, "sharesout", rows([5.0, 5.0, 20.0, 20.0]))
+    _put(root, "cap", rows([200.0] * 4))
+    _put(root, "volume", rows([100.0, 100.0, 400.0, 400.0]))
+    _put(root, "dividend", rows([0.4, 0.0, 0.1, 0.0]))
+    _put(root, "adjfactor", rows([4.0, 4.0, 1.0, 1.0]))
+    _put(root, "_cumfacshr", rows([4.0, 4.0, 1.0, 1.0]))
+    s = FeatureStore(root)
+    for mode in ("raw", "backadjusted"):
+        get = lambda f: s.load(f, D[0], D[3], adjust=mode)["1"].to_numpy()  # noqa: E731
+        assert (get("close") * get("sharesout")).tolist() == pytest.approx(get("cap").tolist()), mode
+        assert (get("volume") / get("sharesout")).tolist() == pytest.approx([20.0] * 4), mode
+        assert get("cap").tolist() == [200.0] * 4, mode  # cap is never adjusted
+    adj = lambda f: s.load(f, D[0], D[3], adjust="backadjusted")["1"].to_list()  # noqa: E731
+    assert adj("sharesout") == [20.0] * 4  # sharesout * cumfacshr_t / cumfacshr_anchor
+    assert adj("dividend") == pytest.approx([0.1, 0.0, 0.1, 0.0])  # dividend / adjfactor_t * adjfactor_anchor
+    assert s.load("dividend", D[0], D[3])["1"].to_list() == [0.4, 0.0, 0.1, 0.0]  # raw unchanged
+
+
+def _split_on_last_day(root):
+    # sec 1: 2-for-1 split on D[3] (the calendar's last session), in the next calendar year than D[0..1]
+    rows = lambda vals: [(d, 1, v) for d, v in zip(D, vals)]  # noqa: E731
+    _put(root, "close", rows([100.0, 100.0, 100.0, 50.0]))
+    _put(root, "volume", rows([10.0, 10.0, 10.0, 20.0]))
+    _put(root, "adjfactor", rows([2.0, 2.0, 2.0, 1.0]))
+    _put(root, "_cumfacshr", rows([2.0, 2.0, 2.0, 1.0]))
+
+
+def test_backadjusted_value_independent_of_window_end(root):
+    _split_on_last_day(root)
+    s = FeatureStore(root)
+    for field, want in (("close", 50.0), ("volume", 20.0)):
+        by_end = [s.load(field, D[0], end, adjust="backadjusted")["1"][0] for end in D]
+        assert by_end == [want] * 4, field  # anchored at the store's last calendar session, whatever the window end
+
+
+def test_anchor_reads_factors_after_window(root):
+    _split_on_last_day(root)
+    out = FeatureStore(root).load("close", D[0], D[1], adjust="backadjusted")  # window in 2020, split in 2021
+    assert out["1"].to_list() == [50.0, 50.0]
+
+
+def test_leading_null_factor_backfilled_from_after_window(root):
+    # no factor until D[2]: the leading nulls take the first later factor even when the window ends before it
+    _put(root, "close", [(d, 1, 100.0) for d in D])
+    _put(root, "adjfactor", [(D[2], 1, 4.0), (D[3], 1, 2.0)])
+    s = FeatureStore(root)
+    short = s.load("close", D[0], D[1], adjust="backadjusted")["1"].to_list()
+    assert short == [50.0, 50.0] == s.load("close", D[0], D[3], adjust="backadjusted")["1"].to_list()[:2]
+
+
+def test_end_factor_uses_last_non_null_in_window(root):
+    # sec 1 delisted after D[1]: its own last factor (2.0) is the anchor factor
+    _put(root, "close", [(D[0], 1, 100.0), (D[1], 1, 100.0), (D[2], 2, 5.0), (D[3], 2, 5.0)])
+    _put(root, "adjfactor", [(D[0], 1, 4.0), (D[1], 1, 2.0), (D[2], 2, 1.0), (D[3], 2, 1.0)])
+    out = FeatureStore(root).load("close", D[0], D[3], adjust="backadjusted")
+    assert out["1"].to_list() == [50.0, 100.0, None, None]
+
+
+def test_bad_adjust_raises(root):
+    with pytest.raises(ValueError):
+        FeatureStore(root).load("close", D[0], D[3], adjust="x")
+
+
+def test_null_factor_is_filled_not_dropped(root):
+    # factor null mid-window and leading: ffill, then bfill leading; price must survive
+    _put(root, "close", [(d, 1, 100.0) for d in D])
+    _put(root, "adjfactor", [(D[1], 1, 2.0), (D[3], 1, 2.0)])
+    _put(root, "volume", [(d, 1, 10.0) for d in D])
+    out = FeatureStore(root).load("close", D[0], D[3], adjust="backadjusted")
+    assert out["1"].to_list() == [100.0] * 4  # factor constant 2.0 after fill -> ratio 1
+
+
+def test_null_factor_mid_window_changes_ratio(root):
+    _put(root, "close", [(d, 1, 100.0) for d in D])
+    rows = [(D[0], 1, 4.0), (D[3], 1, 2.0)]  # D[1], D[2] null -> carry 4.0
+    _put(root, "adjfactor", rows)
+    out = FeatureStore(root).load("close", D[0], D[3], adjust="backadjusted")
+    assert out["1"].to_list() == [50.0, 50.0, 50.0, 100.0]
+
+
+def test_no_factor_in_window_is_unadjusted(root):
+    _put(root, "close", [(d, 1, 100.0) for d in D])
+    _put(root, "adjfactor", [(D[0], 2, 3.0)])  # only sec 2 has a factor
+    out = FeatureStore(root).load("close", D[0], D[3], adjust="backadjusted")
+    assert out["1"].to_list() == [100.0] * 4
+
+
+def test_unknown_universe_raises_keyerror(root):
+    with pytest.raises(KeyError, match="TOP3000"):
+        FeatureStore(root).universe("TOP999", D[0], D[3])
+
+
+def _members(rows) -> pl.DataFrame:
+    return pl.DataFrame({"date": [r[0] for r in rows], "sec_id": [r[1] for r in rows]},
+                        schema={"date": pl.Date, "sec_id": pl.Int64})
+
+
+def test_with_universes_serves_memory_membership_and_columns(root):
+    s = FeatureStore(root)
+    view = s.with_universes({"top3000": _members([(d, 1) for d in D] + [(D[2], 4)])})
+    assert view.columns(D[0], D[3]) == ["1", "4"]  # window columns from the in-memory TOP3000
+    m = view.universe("TOP3000", D[0], D[3])
+    assert m.columns == ["date", "1", "4"]
+    assert m["1"].to_list() == [True] * 4 and m["4"].to_list() == [False, False, True, False]
+    close = view.load("close", D[0], D[3])
+    assert close.columns == ["date", "1", "4"] and close["1"].to_list() == [10.0, 11.0, 12.0, 13.0]
+    assert close["4"].null_count() == 4
+    # names not given come from files; the base store is unchanged
+    assert view.universe("TOP1000", D[0], D[3])["1"].to_list() == [True] * 4
+    assert s.columns(D[0], D[3]) == ["1", "2", "3"]
+    assert s.universe("TOP3000", D[0], D[3]).columns == ["date", "1", "2", "3"]
+
+
+def test_with_universes_shares_feature_year_cache(root):
+    s = FeatureStore(root)
+    s.load("close", D[0], D[3])
+    for p in (root / "features" / "close").glob("*.parquet"):
+        p.unlink()  # from now on only the shared year cache can serve close
+    view = s.with_universes({"TOP3000": _members([(d, 2) for d in D])})
+    assert view.load("close", D[0], D[3])["2"].to_list() == [None, 21.0, 22.0, 23.0]
+
+
+def test_with_universes_rejects_unknown_name(root):
+    with pytest.raises(KeyError, match="TOP3000"):
+        FeatureStore(root).with_universes({"TOP999": _members([(D[0], 1)])})
+
+
+def test_universe_rule_checked_against_file_meta(root):
+    from alphalab.build.universe import UniverseRule
+
+    s = FeatureStore(root)
+    assert s.universe("TOP1000", D[0], D[3], rule=UniverseRule())["1"].to_list() == [True] * 4  # meta matches
+    with pytest.raises(ValueError, match=r"TOP1000.*rebalance.*quarterly.*alab build universe"):
+        s.universe("TOP1000", D[0], D[3], rule=UniverseRule(rebalance="quarterly"))
+    assert s.universe("TOP1000", D[0], D[3])["1"].to_list() == [True] * 4  # no rule given: not checked
+
+
+def test_universe_meta_without_buffer_counts_as_zero(root):
+    import json
+
+    from alphalab.build.universe import UniverseRule
+
+    meta = root / "universe" / "top1000" / "year=2021.meta.json"
+    d = json.loads(meta.read_text())
+    d["rule"].pop("buffer", None)
+    meta.write_text(json.dumps(d))
+    assert FeatureStore(root).universe("TOP1000", D[0], D[3], rule=UniverseRule())["1"].to_list() == [True] * 4
+    with pytest.raises(ValueError, match="buffer"):
+        FeatureStore(root).universe("TOP1000", D[0], D[3], rule=UniverseRule(buffer=0.1))
+
+
+def test_universe_file_without_meta_fails_the_rule_check(root):
+    from alphalab.build.universe import UniverseRule
+
+    (root / "universe" / "top1000" / "year=2021.meta.json").unlink()
+    with pytest.raises(ValueError, match=r"TOP1000.*year=2021.*no recorded rule"):
+        FeatureStore(root).universe("TOP1000", D[0], D[3], rule=UniverseRule())
+
+
+def test_in_memory_universe_exempt_from_rule_check(root):
+    from alphalab.build.universe import UniverseRule
+
+    view = FeatureStore(root).with_universes({"TOP3000": _members([(d, 1) for d in D])})
+    m = view.universe("TOP3000", D[0], D[3], rule=UniverseRule(rebalance="quarterly"))
+    assert m["1"].to_list() == [True] * 4
+    with pytest.raises(ValueError, match="TOP1000"):  # names not served from memory are still checked
+        view.universe("TOP1000", D[0], D[3], rule=UniverseRule(rebalance="quarterly"))
+
+
+def test_universe_file_extra_columns_ignored(root):
+    p = root / "universe" / "top1000" / "year=2021.parquet"
+    df = pl.read_parquet(p)
+    df.with_columns(source=pl.lit("alphalab_universe"), available_at=pl.lit(None, dtype=pl.Datetime("us", "UTC"))
+                    ).write_parquet(p)
+    assert FeatureStore(root).universe("TOP1000", D[0], D[3])["1"].to_list() == [True] * 4

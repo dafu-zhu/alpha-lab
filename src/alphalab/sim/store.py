@@ -1,0 +1,323 @@
+"""FeatureStore: BRAIN-named wide feature matrices for a date window, aligned and optionally back-adjusted.
+
+Year files are cached as numpy 2-D arrays (NaN = null); windows are assembled by numpy indexing and the
+polars frame is built once at the end.
+
+Back-adjustment (``adjust="backadjusted"``) is anchored at a FIXED date, the store's last calendar session
+("as of data end", like BRAIN's adjfactor): on day t, a per-share field (``PRICE_FIELDS``) is
+``raw_t / adjfactor_t × adjfactor_anchor`` and a share count (``VOLUME_FIELDS``) is
+``raw_t × _cumfacshr_t / _cumfacshr_anchor``. The anchor factor of a security is its last non-null factor on or
+before the last calendar session (a security delisted earlier keeps its own last factor). A day's adjusted value
+therefore does not depend on the window's end date, but it does depend on corporate actions after that day: price
+and share LEVELS carry a look-ahead (a 2020 close is scaled by later splits; e.g. ``close < 5`` or a rank of close
+can differ from what was knowable then), the same look-ahead BRAIN's back-adjusted data has. Ratios between days
+with no action in between, returns and ``cap`` are unaffected. For the adjustment only, a null factor is carried
+within the security: forward-filled across the window, then leading nulls take the next factor on or after them
+(also after the window end); a security without any factor in or after the window is left unadjusted.
+"""
+
+from __future__ import annotations
+
+import json
+from collections import OrderedDict
+from datetime import date
+from pathlib import Path
+from typing import Literal
+
+import numpy as np
+import polars as pl
+
+# back-adjusted classes: per-share amounts (÷ adjfactor_t × adjfactor_anchor) and share counts
+# (× _cumfacshr_t / _cumfacshr_anchor); every other field (cap, returns, groups, factors) is never adjusted
+PRICE_FIELDS = ("open", "high", "low", "close", "vwap", "_vwap_all", "dividend")
+VOLUME_FIELDS = ("volume", "adv20", "sharesout")
+UNIVERSES = ("TOP3000", "TOP2000", "TOP1000", "TOP500", "TOP200")
+_YEAR_CACHE = 48
+_WINDOW_CACHE = 6
+
+
+class _LRU(OrderedDict):
+    def __init__(self, size: int):
+        super().__init__()
+        self.size = size
+
+    def lookup(self, key, make):
+        if key in self:
+            self.move_to_end(key)
+            return self[key]
+        val = make()
+        self[key] = val
+        if len(self) > self.size:
+            self.popitem(last=False)
+        return val
+
+
+def _d64(d: date) -> np.datetime64:
+    return np.datetime64(d, "D")
+
+
+def _positions(src: np.ndarray, dst: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+    """Indices into ascending ``dst`` for each ``src`` value, and a mask of those actually present."""
+    if len(dst) == 0:
+        return np.zeros(len(src), dtype=np.intp), np.zeros(len(src), dtype=bool)
+    i = np.minimum(np.searchsorted(dst, src), len(dst) - 1)
+    return i, dst[i] == src
+
+
+def _ffill(a: np.ndarray) -> np.ndarray:
+    idx = np.where(np.isnan(a), 0, np.arange(a.shape[0])[:, None])
+    np.maximum.accumulate(idx, axis=0, out=idx)
+    return np.take_along_axis(a, idx, axis=0)
+
+
+def _fill_factor(f: np.ndarray) -> np.ndarray:
+    """Forward-fill then back-fill leading nulls per column; all-null columns stay NaN."""
+    return _ffill(_ffill(f)[::-1])[::-1]
+
+
+class FeatureStore:
+    def __init__(self, root: Path):
+        self.root = Path(root)
+        self._years = _LRU(_YEAR_CACHE)  # (field, year) -> (dates, sec_ids, values, dtype) | None
+        self._uyears = _LRU(32)  # (name, year) -> (dates, sec_ids) | None
+        self._arrays = _LRU(_WINDOW_CACHE)  # (field, start, end) -> (ndarray, dtype)
+        self._frames = _LRU(_WINDOW_CACHE)  # (kind, name, start, end, adjust) -> DataFrame
+        self._meta = _LRU(32)  # (start, end) -> (sessions, sec_ids)
+        self._calendar: np.ndarray | None = None
+        self._memory: dict[str, pl.DataFrame] = {}  # universe name -> long (date, sec_id); see with_universes
+        self._urules: dict[tuple[str, int], dict | None] = {}  # (name, year) -> meta "rule" of the universe file
+
+    @classmethod
+    def from_env(cls) -> FeatureStore:
+        from alphalab.lake.client import LakeClient
+
+        return cls(LakeClient.from_env().local_path("alphalab"))
+
+    def with_universes(self, universes: dict[str, pl.DataFrame]) -> FeatureStore:
+        """A view of this store whose universes ``universes`` (name -> long ``date``, ``sec_id`` membership) are
+        served from memory instead of ``universe/`` files; other names still come from files.
+
+        The view's ``universe()`` and its window columns (``columns()`` and every frame's columns, which follow
+        TOP3000) use them. It shares this store's feature year cache; window caches are its own.
+        """
+        memory = dict(self._memory)
+        for name, df in universes.items():
+            key = name.upper()
+            if key not in UNIVERSES:
+                raise KeyError(f"unknown universe {name!r}; valid: {', '.join(UNIVERSES)}")
+            memory[key] = df.select(pl.col("date").cast(pl.Date), pl.col("sec_id").cast(pl.Int64))
+        view = FeatureStore(self.root)
+        view._years, view._calendar, view._memory = self._years, self._calendar, memory
+        return view
+
+    def fields(self) -> set[str]:
+        d = self.root / "features"
+        return {p.name for p in d.iterdir() if p.is_dir()} if d.exists() else set()
+
+    # --- internals ---
+    def _cal(self) -> np.ndarray:
+        if self._calendar is None:
+            cal = pl.read_parquet(self.root / "master" / "calendar.parquet", columns=["date"])["date"]
+            self._calendar = np.unique(cal.to_numpy())
+        return self._calendar
+
+    def _sessions(self, start: date, end: date) -> np.ndarray:
+        c = self._cal()
+        return c[(c >= _d64(start)) & (c <= _d64(end))]
+
+    def _year(self, field: str, year: int):
+        def make():
+            path = self.root / "features" / field / f"year={year}.parquet"
+            if not path.exists():
+                return None
+            df = pl.read_parquet(path)
+            sec = np.array(df.columns[1:], dtype=np.int64)
+            dtype = df.schema[df.columns[1]] if len(sec) else pl.Float64
+            vals = df.select(pl.exclude("date")).to_numpy(order="fortran").astype(np.float64, copy=False)
+            return df["date"].to_numpy(), sec, vals, dtype
+
+        return self._years.lookup((field, year), make)
+
+    def _uyear(self, name: str, year: int):
+        def make():
+            if name in self._memory:
+                df = self._memory[name].filter(pl.col("date").dt.year() == year)
+                if df.is_empty():
+                    return None
+            else:
+                p = self.root / "universe" / name.lower() / f"year={year}.parquet"
+                if not p.exists():
+                    return None
+                df = pl.read_parquet(p, columns=["date", "sec_id"])
+            return df["date"].to_numpy(), df["sec_id"].to_numpy().astype(np.int64)
+
+        return self._uyears.lookup((name, year), make)
+
+    def _after(self, field: str, end: date, cols: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+        """Per column of ``cols``: the first and the last non-null ``field`` value on the sessions after ``end``
+        through the calendar's last session (NaN where there is none)."""
+        cal = self._cal()
+        cal_end = cal[-1] if len(cal) else _d64(end)
+        first, last = np.full(len(cols), np.nan), np.full(len(cols), np.nan)
+        for y in range(end.year, cal_end.astype(object).year + 1):
+            yr = self._year(field, y)
+            if yr is None:
+                continue
+            dates, sec, vals, _ = yr
+            rows = np.flatnonzero((dates > _d64(end)) & (dates <= cal_end))
+            ci, cok = _positions(sec, cols)
+            csel = np.flatnonzero(cok)
+            if not len(rows) or not len(csel):
+                continue
+            ok = ~np.isnan(vals[np.ix_(rows, csel)])
+            has, k = ok.any(axis=0), np.arange(len(csel))
+            fv = vals[rows[ok.argmax(axis=0)], csel]
+            lv = vals[rows[len(rows) - 1 - ok[::-1].argmax(axis=0)], csel]
+            tgt = ci[csel]
+            new = has & np.isnan(first[tgt])  # years ascend: keep the earliest first value
+            first[tgt[new]] = fv[k[new]]
+            last[tgt[has]] = lv[k[has]]  # later years overwrite: the latest last value
+        return first, last
+
+    def _adjustment(self, field: str, start: date, end: date) -> np.ndarray:
+        """Multiplier of ``field``'s raw window values in back-adjusted mode (see the module docstring): anchor =
+        the last non-null factor through the calendar's last session; window factors filled for adjustment only."""
+        is_price = field in PRICE_FIELDS
+        name = "adjfactor" if is_price else "_cumfacshr"
+        cols = self._window(start, end)[1]
+        win = self._array(name, start, end)[0]
+        first_after, last_after = self._after(name, end, cols)
+        f = _fill_factor(np.vstack([win, first_after[None, :]]))  # leading nulls may take a later factor
+        anchor = np.where(np.isnan(last_after), f[-2] if len(win) else last_after, last_after)
+        f = f[:-1]
+        with np.errstate(invalid="ignore", divide="ignore"):
+            ratio = anchor / f if is_price else f / anchor
+        return np.where(np.isfinite(ratio), ratio, 1.0)  # no factor in or after the window -> unadjusted
+
+    def _window(self, start: date, end: date):
+        def make():
+            sessions = self._sessions(start, end)
+            lo, hi = _d64(start), _d64(end)
+            ids = [np.empty(0, np.int64)]
+            for y in range(start.year, end.year + 1):
+                u = self._uyear("TOP3000", y)
+                if u is not None:
+                    ids.append(u[1][(u[0] >= lo) & (u[0] <= hi)])
+            return sessions, np.unique(np.concatenate(ids))
+
+        return self._meta.lookup((start, end), make)
+
+    def _array(self, field: str, start: date, end: date) -> tuple[np.ndarray, pl.DataType]:
+        sessions, cols = self._window(start, end)
+
+        def make():
+            out = np.full((len(sessions), len(cols)), np.nan)
+            dtype = None
+            for y in range(start.year, end.year + 1):
+                yr = self._year(field, y)
+                if yr is None:
+                    continue
+                dates, sec, vals, dt = yr
+                dtype = dtype or dt
+                ri, rok = _positions(dates, sessions)
+                ci, cok = _positions(sec, cols)
+                rsel, csel = np.flatnonzero(rok), np.flatnonzero(cok)
+                if len(rsel) and len(csel):
+                    out[np.ix_(ri[rsel], ci[csel])] = vals[np.ix_(rsel, csel)]
+            return out, dtype or pl.Float64
+
+        return self._arrays.lookup((field, start, end), make)
+
+    def _frame(self, arr: np.ndarray, start: date, end: date, dtype) -> pl.DataFrame:
+        sessions, cols = self._window(start, end)
+        names = [str(c) for c in cols]
+        date_s = pl.Series("date", sessions)
+        if arr.shape[1] == 0:
+            return pl.DataFrame([date_s])
+        if dtype == pl.Boolean:
+            body = pl.DataFrame(arr, schema=names, orient="row")
+        else:
+            body = pl.DataFrame(arr, schema=names, orient="row", nan_to_null=True)
+            if dtype != pl.Float64:
+                body = body.cast(dtype)
+        return body.insert_column(0, date_s)
+
+    # --- public ---
+    def sessions(self, start: date, end: date) -> np.ndarray:
+        """Master-calendar sessions in [start, end], ascending ``datetime64[D]`` (the rows of every frame)."""
+        return self._sessions(start, end).copy()
+
+    def columns(self, start: date, end: date) -> list[str]:
+        return [str(c) for c in self._window(start, end)[1]]
+
+    def load(
+        self,
+        field: str,
+        start: date,
+        end: date,
+        adjust: Literal["raw", "backadjusted"] = "raw",
+    ) -> pl.DataFrame:
+        if adjust not in ("raw", "backadjusted"):
+            raise ValueError(f"adjust must be 'raw' or 'backadjusted', got {adjust!r}")
+        if field not in self.fields():
+            raise KeyError(f"unknown field {field!r}")
+        if field not in PRICE_FIELDS and field not in VOLUME_FIELDS:
+            adjust = "raw"
+
+        def make():
+            arr, dtype = self._array(field, start, end)
+            if adjust == "backadjusted":
+                arr = arr * self._adjustment(field, start, end)
+            return self._frame(arr, start, end, dtype)
+
+        return self._frames.lookup(("f", field, start, end, adjust), make)
+
+    def _check_rule(self, key: str, start: date, end: date, rule) -> None:
+        """Raise unless every ``universe/<key>/year=Y`` file of the window records ``rule`` in its meta JSON."""
+        from alphalab.build.universe import rule_meta
+
+        want = rule_meta(rule)
+        for y in range(start.year, end.year + 1):
+            d = self.root / "universe" / key.lower()
+            if not (d / f"year={y}.parquet").exists():
+                continue
+            if (key, y) not in self._urules:
+                meta = d / f"year={y}.meta.json"
+                self._urules[(key, y)] = json.loads(meta.read_text()).get("rule") if meta.exists() else None
+            got = self._urules[(key, y)]
+            if isinstance(got, dict) and "buffer" not in got:
+                got = {**got, "buffer": 0.0}  # files built before the stay-in buffer existed
+            if got != want:
+                built = "has no recorded rule (no meta JSON)" if got is None else f"was built with rule {got}"
+                raise ValueError(
+                    f"universe {key} year={y} ({d / f'year={y}.parquet'}) {built}, but the conventions expect "
+                    f"{want}; rebuild the universes with `alab build universe` (it uses configs/sim_conventions.yaml)"
+                )
+
+    def universe(self, name: str, start: date, end: date, rule=None) -> pl.DataFrame:
+        """Boolean membership mask of universe ``name`` on the window (frame layout as ``load``).
+
+        ``rule`` (a ``UniverseRule``; the engine passes ``conv.universe_rule``): a file-backed universe must record
+        exactly this rule in its year meta JSON, else ``ValueError`` (no check when None). Universes served from
+        memory (``with_universes``) are exempt.
+        """
+        key = name.upper()
+        if key not in UNIVERSES:
+            raise KeyError(f"unknown universe {name!r}; valid: {', '.join(UNIVERSES)}")
+        if rule is not None and key not in self._memory:
+            self._check_rule(key, start, end, rule)
+
+        def make():
+            sessions, cols = self._window(start, end)
+            mask = np.zeros((len(sessions), len(cols)), dtype=bool)
+            for y in range(start.year, end.year + 1):
+                u = self._uyear(key, y)
+                if u is None:
+                    continue
+                ri, rok = _positions(u[0], sessions)
+                ci, cok = _positions(u[1], cols)
+                ok = rok & cok
+                mask[ri[ok], ci[ok]] = True
+            return self._frame(mask, start, end, pl.Boolean)
+
+        return self._frames.lookup(("u", key, start, end, ""), make)

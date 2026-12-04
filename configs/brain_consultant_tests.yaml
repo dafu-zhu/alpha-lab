@@ -1,0 +1,28 @@
+# WorldQuant BRAIN research-consultant submission tests, USA, delay 1 (public thresholds only).
+# Source: brain-mcp-docs consultant-submission-tests.md. Strict comparisons as BRAIN words them,
+# except the sub-universe test (>=).
+sharpe_min: 1.58          # Sharpe > 1.58
+fitness_min: 1.0          # fitness > 1.0
+turnover: {min: 0.01, max: 0.70}   # 1% < turnover < 70%
+universe_size: 3000
+sub_universes: {TOP1000: 1000, TOP500: 500}
+sub_universe_factor: 0.75 # sub_sharpe >= 0.75 * sqrt(sub_size / universe_size) * sharpe
+weight:
+  max_weight: 0.10        # max single-stock weight < 10% of the book
+  # PLACEHOLDERS: BRAIN does not publish the stock-count rule. Replace both values once BRAIN
+  # feedback on pool alphas is available.
+  min_instruments: 100
+  min_day_share: 0.9
+correlation:
+  max_corr: 0.7           # PnL correlation < 0.7, or ...
+  sharpe_margin: 1.10     # ... Sharpe >= 1.10 x each correlated alpha
+ladder:                   # IS ladder, delay 1
+  fail: 1.59
+  low_turnover_below: 0.30
+  low_turnover_factor: 0.85   # PASS x 0.85 when turnover < 30%
+  pass: {2: 2.38, 3: 2.38, 4: 2.38, 5: 2.38, 6: 2.22, 7: 2.06, 8: 1.90, 9: 1.74, 10: 1.59}
+status_bands:             # status-message conditions
+  scales: [0.75, 0.85]    # ladder PASS multipliers tried before the full ladder
+  turnover_improve: 0.10  # "Improve Sharpe or reduce turnover." needs turnover > 10%
+  turnover_corr: 0.30     # third message needs turnover > 30% ...
+  corr: 0.30              # ... and max correlation > 0.3

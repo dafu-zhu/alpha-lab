@@ -896,3 +896,43 @@ class TestAlphaOperatorsCoverage:
         assert result.data["A"][0] == 1.0  # 10 >= 10
         assert result.data["A"][1] == 1.0  # 10 >= 5
         assert result.data["A"][2] == 0.0  # 10 >= 15 is False
+
+
+class TestMissingValues:
+    """Missing data stays missing: a null or NaN operand gives null from comparisons, min/max and logic ops."""
+
+    @pytest.fixture
+    def xy(self) -> dict[str, pl.DataFrame]:
+        dates = pl.date_range(date(2024, 1, 1), date(2024, 1, 4), eager=True)
+        return {
+            "x": pl.DataFrame({"Date": dates, "A": [1.0, 1.0, None, 1.0]}),
+            "n": pl.DataFrame({"Date": dates, "A": [float("nan"), None, 2.0, 2.0]}),
+        }
+
+    @pytest.mark.parametrize("op", ["<", "<=", ">", ">=", "==", "!="])
+    def test_comparisons_null_on_missing_operand(self, xy, op) -> None:
+        for expr in (f"x {op} n", f"n {op} x"):
+            out = alpha_eval(expr, xy).data["A"].to_list()
+            assert out[:3] == [None, None, None], expr  # NaN, null, null operand
+            assert out[3] in (0.0, 1.0), expr
+
+    def test_one_less_than_nan_is_null(self, xy) -> None:
+        assert alpha_eval("x < n", xy).data["A"][0] is None  # polars ordering would say 1 < NaN is True
+        assert alpha_eval("n > 0.5", xy).data["A"][0] is None
+        assert alpha_eval("0.5 < n", xy).data["A"][0] is None
+        assert alpha_eval("x < 0.5 * n", xy).data["A"].to_list()[:2] == [None, None]
+
+    @pytest.mark.parametrize("fn", ["min", "max"])
+    def test_min_max_null_if_any_operand_missing(self, xy, fn) -> None:
+        a = alpha_eval(f"{fn}(x, n)", xy).data["A"].to_list()
+        b = alpha_eval(f"{fn}(n, x)", xy).data["A"].to_list()
+        assert a == b == [None, None, None, 1.0 if fn == "min" else 2.0]  # symmetric
+        three = alpha_eval(f"{fn}(x, x + 1, n)", xy).data["A"].to_list()
+        assert three == [None, None, None, 1.0 if fn == "min" else 2.0]
+        assert alpha_eval(f"{fn}(n, 1.5)", xy).data["A"].to_list() == [None, None, *([1.5] * 2 if fn == "min" else [2.0] * 2)]
+
+    def test_logic_ops_null_on_missing_operand(self, xy) -> None:
+        assert alpha_eval("(x > 0) & (n > 0)", xy).data["A"].to_list() == [None, None, None, 1.0]
+        assert alpha_eval("(x > 0) | (n > 0)", xy).data["A"].to_list() == [None, None, None, 1.0]
+        assert alpha_eval("(x > 0) or (n < 0)", xy).data["A"].to_list() == [None, None, None, 1.0]
+        assert alpha_eval("~n", xy).data["A"].to_list() == [None, None, 0.0, 0.0]

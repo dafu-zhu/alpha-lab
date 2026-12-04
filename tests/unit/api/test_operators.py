@@ -380,16 +380,12 @@ class TestCrossSectionalOperators:
         assert result["GOOGL"][0] == 0.5
         assert result["MSFT"][0] == 1.0  # Largest
 
-    def test_rank_approximate(self, wide_df: pl.DataFrame) -> None:
-        """Test approximate ranking with rate>0."""
-        result = rank(wide_df, rate=2)  # Bucket-based ranking
+    def test_rank_rate_is_ignored(self, wide_df: pl.DataFrame) -> None:
+        """rate>0 is accepted for BRAIN compatibility; ranking stays exact (was: approximate bucket ranking)."""
+        result = rank(wide_df, rate=2)
 
         assert result.columns == wide_df.columns
-        # Values should be in [0, 1]
-        for col in ["AAPL", "MSFT", "GOOGL"]:
-            for val in result[col]:
-                if val is not None:
-                    assert 0.0 <= val <= 1.0
+        assert result.equals(rank(wide_df, rate=0))
 
     def test_zscore(self, wide_df: pl.DataFrame) -> None:
         """Test cross-sectional z-score."""
@@ -772,6 +768,17 @@ class TestArithmeticOperators:
         with pytest.raises(ValueError, match="at least 2"):
             op_min(arith_df)
 
+    @pytest.mark.parametrize("fn", [op_min, op_max])
+    def test_min_max_null_if_any_operand_missing(self, fn) -> None:
+        """Element-wise min/max: null if any operand is null or NaN, whatever the argument order."""
+        dates = pl.date_range(date(2024, 1, 1), date(2024, 1, 3), eager=True)
+        x = pl.DataFrame({"Date": dates, "A": [1.0, 1.0, 1.0]})
+        n = pl.DataFrame({"Date": dates, "A": [None, float("nan"), 3.0]})
+        want = [None, None, 1.0 if fn is op_min else 3.0]
+        assert fn(x, n)["A"].to_list() == fn(n, x)["A"].to_list() == want
+        assert fn(x, x, n)["A"].to_list() == fn(n, x, x)["A"].to_list() == want
+        assert fn(n, 2.0)["A"].to_list() == [None, None, 2.0 if fn is op_min else 3.0]
+
     def test_power_basic(self) -> None:
         """Test basic power computation."""
         df_base = pl.DataFrame({
@@ -1017,6 +1024,38 @@ class TestLogicalOperators:
         assert result["AAPL"][3] is True
         assert result["AAPL"][4] is False
 
+    def test_and_or_not_numeric(self) -> None:
+        """Numeric inputs (DSL comparisons return Float64 0/1): non-zero is true; Float64 out; missing -> null."""
+        dates = pl.date_range(date(2024, 1, 1), date(2024, 1, 6), eager=True)
+        x = pl.DataFrame({"Date": dates, "A": [1.0, 1.0, 0.0, 0.0, None, float("nan")]})
+        y = pl.DataFrame({"Date": dates, "A": [1.0, 0.0, 0.0, 2.0, 1.0, 0.0]})
+        assert or_(x, y)["A"].to_list() == [1.0, 1.0, 0.0, 1.0, None, None]
+        assert and_(x, y)["A"].to_list() == [1.0, 0.0, 0.0, 0.0, None, None]
+        assert not_(x)["A"].to_list() == [0.0, 0.0, 1.0, 1.0, None, None]
+        assert {or_(x, y).schema["A"], and_(x, y).schema["A"], not_(x).schema["A"]} == {pl.Float64}
+        xb = pl.DataFrame({"Date": dates, "A": pl.Series([True, True, False, False, None, None], dtype=pl.Boolean)})
+        mixed = or_(xb, y)  # Boolean with numeric -> numeric
+        assert mixed.schema["A"] == pl.Float64 and mixed["A"].to_list() == [1.0, 1.0, 0.0, 1.0, None, None]
+
+    def test_and_or_not_null_operand_gives_null(self) -> None:
+        """Missing stays missing, also for Boolean inputs (no Kleene shortcut: null | True and null & False are null)."""
+        dates = pl.date_range(date(2024, 1, 1), date(2024, 1, 3), eager=True)
+        a = pl.DataFrame({"Date": dates, "A": pl.Series([None, None, True], dtype=pl.Boolean)})
+        b = pl.DataFrame({"Date": dates, "A": pl.Series([True, False, None], dtype=pl.Boolean)})
+        assert or_(a, b)["A"].to_list() == [None, None, None] and or_(a, b).schema["A"] == pl.Boolean
+        assert and_(a, b)["A"].to_list() == [None, None, None]
+        assert not_(a)["A"].to_list() == [None, None, False]
+
+    @pytest.mark.parametrize("fn", [lt, le, gt, ge, eq, ne])
+    def test_comparison_functions_null_on_missing(self, fn) -> None:
+        """lt/le/gt/ge/eq/ne: null where either operand is null or NaN (no polars NaN-is-largest ordering)."""
+        dates = pl.date_range(date(2024, 1, 1), date(2024, 1, 3), eager=True)
+        x = pl.DataFrame({"Date": dates, "A": [1.0, 1.0, None]})
+        y = pl.DataFrame({"Date": dates, "A": [float("nan"), 2.0, 2.0]})
+        assert fn(x, y)["A"].to_list()[::2] == [None, None] and fn(y, x)["A"].to_list()[::2] == [None, None]
+        assert fn(x, y)["A"][1] is not None
+        assert fn(y, 0.5)["A"][0] is None and fn(x, float("nan"))["A"].to_list() == [None, None, None]
+
     def test_if_else_df_df(self, bool_df_a: pl.DataFrame) -> None:
         """Test if_else with DataFrame then/else."""
         then_df = pl.DataFrame({
@@ -1044,6 +1083,29 @@ class TestLogicalOperators:
         assert result["AAPL"][0] == 1.0
         assert result["AAPL"][1] == 0.0
         assert result["AAPL"][2] == 1.0
+
+    def test_if_else_numeric_condition(self) -> None:
+        """Non-Boolean condition (DSL comparisons return Float64 0/1): true where non-null and != 0."""
+        cond = pl.DataFrame({
+            "Date": pl.date_range(date(2024, 1, 1), date(2024, 1, 5), eager=True),
+            "AAPL": [1.0, 0.0, 2.5, -1.0, 0.0],
+            "MSFT": pl.Series([0, 3, 0, 1, -2], dtype=pl.Int64),
+        })
+        result = if_else(cond, 100.0, -1.0)
+        assert result["AAPL"].to_list() == [100.0, -1.0, 100.0, 100.0, -1.0]
+        assert result["MSFT"].to_list() == [-1.0, 100.0, -1.0, 100.0, 100.0]
+
+    def test_if_else_null_or_nan_condition_takes_else(self) -> None:
+        """Null or NaN condition counts as false (IEEE NaN comparison semantics)."""
+        cond = pl.DataFrame({
+            "Date": pl.date_range(date(2024, 1, 1), date(2024, 1, 3), eager=True),
+            "AAPL": [None, float("nan"), 1.0],
+            "MSFT": pl.Series([None, True, False], dtype=pl.Boolean),
+        })
+        then_df = cond.select("Date", pl.lit(7.0).alias("AAPL"), pl.lit(7.0).alias("MSFT"))
+        result = if_else(cond, then_df, 0.0)
+        assert result["AAPL"].to_list() == [0.0, 0.0, 7.0]
+        assert result["MSFT"].to_list() == [0.0, 7.0, 0.0]
 
     def test_is_nan_null(self) -> None:
         """Test is_nan with null values."""
@@ -1260,6 +1322,48 @@ class TestGroupOperators:
             # fin: min(C,D)=0, max(C,D)=1
             assert result["C"][i] == 0.0
             assert result["D"][i] == 1.0
+
+    def test_group_ops_sparse_large_codes(self) -> None:
+        """Sparse, large integer codes are factorized: same results as dense codes 0..K-1, no code-sized buffers.
+
+        GICS-like codes (45102010, 10101010) plus one beyond int32 (9_000_000_001) and nulls.
+        """
+        import numpy as np
+
+        dates = pl.date_range(date(2024, 1, 1), date(2024, 1, 4), eager=True)
+        rng = np.random.default_rng(3)
+        vals = rng.normal(size=(4, 6))
+        vals[1, 2] = np.nan
+        x = pl.DataFrame({"Date": dates, **{f"S{j}": vals[:, j] for j in range(6)}}).fill_nan(None)
+        sparse = [45102010, 45102010, 10101010, 10101010, 9_000_000_001, None]
+        dense = [2, 2, 0, 0, 1, None]
+
+        def grp(codes):
+            return pl.DataFrame({"Date": dates, **{f"S{j}": pl.Series([c] * 4, dtype=pl.Int64)
+                                                   for j, c in enumerate(codes)}})
+
+        gs, gd = grp(sparse), grp(dense)
+        w = x.select("Date", *[pl.lit(1.0).alias(c) for c in x.columns[1:]])
+        for op in (group_neutralize, group_zscore, group_scale, group_rank):
+            assert op(x, gs).equals(op(x, gd)), op.__name__
+        assert group_mean(x, w, gs).equals(group_mean(x, w, gd))
+        assert group_backfill(x, gs, 2).equals(group_backfill(x, gd, 2))
+        out = group_neutralize(x, gs)
+        assert out["S0"][0] == pytest.approx((vals[0, 0] - vals[0, 1]) / 2)
+        assert out["S5"].is_nan().all()  # null group -> NaN (kernel output)
+
+    def test_group_neutralize_partial_and_disjoint_columns(self) -> None:
+        """Group columns missing for x's symbols count as null groups; output keeps x's shape."""
+        import numpy as np
+
+        dates = pl.date_range(date(2024, 1, 1), date(2024, 1, 3), eager=True)
+        x = pl.DataFrame({"Date": dates, "A": [1.0, 2.0, 3.0], "B": [3.0, 4.0, 5.0], "C": [9.0, 9.0, 9.0]})
+        partial = pl.DataFrame({"Date": dates, "A": [7, 7, 7], "B": [7, 7, 7]})
+        out = group_neutralize(x, partial)
+        assert out["A"].to_list() == [-1.0, -1.0, -1.0] and out["B"].to_list() == [1.0, 1.0, 1.0]
+        assert out["C"].is_nan().all()  # no group column for C
+        disjoint = group_neutralize(x, pl.DataFrame({"Date": dates, "Z": [1, 1, 1]}))
+        assert disjoint.shape == x.shape and np.isnan(disjoint.drop("Date").to_numpy()).all()
 
     def test_group_rank(self, group_df: tuple[pl.DataFrame, pl.DataFrame]) -> None:
         """Test group rank in [0, 1]."""
@@ -1980,22 +2084,61 @@ class TestTsQuantileUniform:
 
 
 class TestRankLargeUniverse:
-    """Test rank with large universe to trigger bucket-based ranking."""
+    """Rank with a large universe (rate>0 formerly took an approximate bucket path; now exact)."""
 
     def test_rank_bucket_based(self) -> None:
-        """Test rank with 33+ symbols to trigger bucket-based path."""
+        """Test rank with 33+ symbols and rate>0."""
         n_symbols = 40
         data = {"Date": [date(2024, 1, 1), date(2024, 1, 2)]}
         for i in range(n_symbols):
             data[f"S{i:03d}"] = [float(i), float(n_symbols - i)]
         df = pl.DataFrame(data)
-        result = rank(df, rate=2)  # rate>0 with n_symbols>=32 triggers bucket path
+        result = rank(df, rate=2)
         assert result.columns == df.columns
         # Values should be in [0, 1]
         for col in df.columns[1:]:
             for val in result[col]:
                 if val is not None:
                     assert 0.0 <= val <= 1.0
+
+
+    def test_rank_ties_get_average_rank(self) -> None:
+        """Tied values share their average rank, independent of column order; NaN stays NaN; scale unchanged."""
+        import numpy as np
+
+        dates = pl.date_range(date(2024, 1, 1), date(2024, 1, 3), eager=True)
+        df = pl.DataFrame({
+            "Date": dates,
+            "A": [1.0, 5.0, 0.0], "B": [2.0, 5.0, -0.0], "C": [2.0, 5.0, 1.0], "D": [3.0, 5.0, None],
+            "E": [None, 5.0, 1.0],
+        })
+        out = rank(df)
+        assert out.row(0)[1:4] == (0.0, 0.5, 0.5) and out.row(0)[4] == 1.0 and np.isnan(out["E"][0])
+        assert out.row(1)[1:] == (0.5,) * 5  # constant row: one tie block
+        # row 2 valid (0, -0, 1, 1): 0.0 == -0.0 tie -> (0+1)/2, 1.0 tie -> (2+3)/2, over n-1 = 3
+        assert out.row(2)[1:4] == pytest.approx((1 / 6, 1 / 6, 5 / 6)) and out["E"][2] == pytest.approx(5 / 6)
+        assert np.isnan(out["D"][2])
+        reordered = rank(df.select("Date", "E", "D", "C", "B", "A"))
+        assert reordered.select(df.columns).equals(out)  # column order does not matter
+
+    def test_rank_exact_and_deterministic_for_any_rate(self) -> None:
+        """rank ignores rate for precision: exact ordinal rank / (n_valid - 1), identical across calls."""
+        import numpy as np
+
+        rng = np.random.default_rng(11)
+        vals = rng.normal(size=(5, 300))
+        vals[rng.random(vals.shape) < 0.1] = np.nan
+        df = pl.DataFrame({"Date": pl.date_range(date(2024, 1, 1), date(2024, 1, 5), eager=True),
+                           **{f"S{j:03d}": vals[:, j] for j in range(300)}}).fill_nan(None)
+        first, second = rank(df, rate=2), rank(df, rate=2)
+        assert first.equals(second)
+        assert first.equals(rank(df, rate=0)) and first.equals(rank(df))
+        got = first.drop("Date").to_numpy()
+        for i in range(5):
+            ok = ~np.isnan(vals[i])
+            expected = np.full(300, np.nan)
+            expected[ok] = vals[i, ok].argsort().argsort() / (ok.sum() - 1)
+            np.testing.assert_array_equal(got[i], expected)
 
 
 # =============================================================================
@@ -2213,7 +2356,7 @@ class TestCrossSectionalEdgeCases:
         assert result.columns == df.columns
 
     def test_rank_bucket_single_valid(self) -> None:
-        """Test bucket rank with single valid value."""
+        """Test rank (rate>0) with single valid value."""
         n_symbols = 40
         data = {"Date": [date(2024, 1, 1)]}
         for i in range(n_symbols):
@@ -2224,7 +2367,7 @@ class TestCrossSectionalEdgeCases:
 
 
 class TestBucketRankCoverage:
-    """Additional tests for cross_sectional bucket_rank inner function."""
+    """rank with rate>0 on larger universes (formerly the bucket_rank path)."""
 
     def test_bucket_rank_all_null(self) -> None:
         """Test bucket rank with all null values."""
@@ -2627,46 +2770,35 @@ class TestTimeSeriesModuleLevelHelpers:
 class TestCrossSectionalModuleLevelHelpers:
     """Direct tests for cross_sectional module-level helper functions."""
 
-    def test_bucket_rank_basic(self) -> None:
-        """Test _bucket_rank with normal values."""
+    def test_rank_rows_basic(self) -> None:
+        """_rank_rows: exact ordinal rank / (n - 1) (replaces the removed sampling _bucket_rank)."""
         import numpy as np
-        from alphalab.dsl.operators.cross_sectional import _bucket_rank
-        values = np.array([1.0, 5.0, 3.0, 2.0, 4.0])
-        result = _bucket_rank(values, rate=2)
-        # All values should be in [0, 1]
-        assert all(0 <= r <= 1 for r in result)
+        from alphalab.dsl.operators.cross_sectional import _rank_rows
+        result = _rank_rows(np.array([[1.0, 5.0, 3.0, 2.0, 4.0]]))
+        np.testing.assert_array_equal(result[0], [0.0, 1.0, 0.5, 0.25, 0.75])
 
-    def test_bucket_rank_with_nan(self) -> None:
-        """Test _bucket_rank preserves NaN positions."""
+    def test_rank_rows_with_nan(self) -> None:
+        """_rank_rows keeps NaN positions and ranks the rest among themselves."""
         import numpy as np
-        from alphalab.dsl.operators.cross_sectional import _bucket_rank
-        values = np.array([1.0, np.nan, 3.0, 2.0, np.nan])
-        result = _bucket_rank(values, rate=2)
-        # NaN positions should remain NaN
-        assert np.isnan(result[1])
-        assert np.isnan(result[4])
-        # Valid positions should have valid ranks
-        assert not np.isnan(result[0])
-        assert not np.isnan(result[2])
-        assert not np.isnan(result[3])
+        from alphalab.dsl.operators.cross_sectional import _rank_rows
+        result = _rank_rows(np.array([[1.0, np.nan, 3.0, 2.0, np.nan]]))[0]
+        assert np.isnan(result[1]) and np.isnan(result[4])
+        np.testing.assert_array_equal(result[[0, 2, 3]], [0.0, 1.0, 0.5])
 
-    def test_bucket_rank_single_valid(self) -> None:
-        """Test _bucket_rank with single valid value."""
+    def test_rank_rows_single_valid(self) -> None:
+        """_rank_rows: a single valid value gets rank 0."""
         import numpy as np
-        from alphalab.dsl.operators.cross_sectional import _bucket_rank
-        values = np.array([np.nan, 5.0, np.nan])
-        result = _bucket_rank(values, rate=2)
-        # Single valid value gets rank 0
+        from alphalab.dsl.operators.cross_sectional import _rank_rows
+        result = _rank_rows(np.array([[np.nan, 5.0, np.nan]]))[0]
         assert result[1] == 0.0
         assert np.isnan(result[0])
         assert np.isnan(result[2])
 
-    def test_bucket_rank_all_nan(self) -> None:
-        """Test _bucket_rank with all NaN."""
+    def test_rank_rows_all_nan(self) -> None:
+        """_rank_rows with all NaN."""
         import numpy as np
-        from alphalab.dsl.operators.cross_sectional import _bucket_rank
-        values = np.array([np.nan, np.nan, np.nan])
-        result = _bucket_rank(values, rate=2)
+        from alphalab.dsl.operators.cross_sectional import _rank_rows
+        result = _rank_rows(np.array([[np.nan, np.nan, np.nan]]))[0]
         assert all(np.isnan(r) for r in result)
 
     def test_quantile_transform_gaussian(self) -> None:

@@ -1,0 +1,212 @@
+"""Factor pool registry: every admitted alpha with its exact BRAIN expression and settings, rationale, local IS/OS
+metrics, check results and daily PnL. PRIVATE: lives under the lake mirror (``alphalab/pool/``), backed up to the
+private S3 bucket, never in git.
+
+Layout under ``root`` (default ``LakeClient.from_env().local_path("alphalab/pool")``):
+
+- ``pool.db``: SQLite, table ``alphas`` (``pool_seq`` INTEGER PRIMARY KEY AUTOINCREMENT; pool_id = ``P%06d`` of it).
+  Columns: ``dedup_key`` UNIQUE (sha1 of whitespace-stripped expression + ``SimSettings.key(dates=False)``: the
+  same alpha simulated over other dates is the same entry), ``expression``,
+  ``settings`` / ``fields`` / ``is_metrics`` / ``os_metrics`` / ``checks`` / ``feedback`` as JSON text, ``rationale``,
+  ``card_id``, ``status``, ``trial_count`` INTEGER, ``max_corr`` REAL, ``max_corr_id`` TEXT (both NULL until
+  admission, Task 16, fills them), ``created_at`` ISO-8601 UTC text.
+- ``pnl/<pool_id>_IS.parquet`` and ``pnl/<pool_id>_OS.parquet``: the daily PnL frames, as given.
+
+``feedback`` holds the latest BRAIN feedback dict (a later ``record_feedback`` overwrites it).
+Statuses: candidate -> pooled | rejected; pooled -> handed_off; handed_off -> brain_checked;
+brain_checked -> submitted | rejected; any non-rejected status -> rejected. ``rejected`` is terminal.
+"""
+from __future__ import annotations
+
+import hashlib
+import json
+import re
+import sqlite3
+import tempfile
+from contextlib import closing
+from dataclasses import asdict, dataclass
+from datetime import datetime, timezone
+from pathlib import Path
+from typing import Any, Literal
+
+import polars as pl
+
+from alphalab.brain.checks import CheckLine, CheckReport
+from alphalab.sim.metrics import Metrics
+from alphalab.sim.settings import SimSettings
+
+_TRANSITIONS = {
+    "candidate": {"pooled", "rejected"},
+    "pooled": {"handed_off", "rejected"},
+    "handed_off": {"brain_checked", "rejected"},
+    "brain_checked": {"submitted", "rejected"},
+    "submitted": {"rejected"},
+    "rejected": set(),
+}
+_SCHEMA = """
+CREATE TABLE IF NOT EXISTS alphas (
+    pool_seq INTEGER PRIMARY KEY AUTOINCREMENT,
+    dedup_key TEXT NOT NULL UNIQUE,
+    expression TEXT NOT NULL,
+    settings TEXT NOT NULL,
+    rationale TEXT NOT NULL,
+    fields TEXT NOT NULL,
+    card_id TEXT,
+    status TEXT NOT NULL,
+    trial_count INTEGER NOT NULL,
+    is_metrics TEXT NOT NULL,
+    os_metrics TEXT NOT NULL,
+    checks TEXT NOT NULL,
+    max_corr REAL,
+    max_corr_id TEXT,
+    feedback TEXT,
+    created_at TEXT NOT NULL
+)"""
+
+
+class PoolStateError(Exception):
+    """Illegal status transition."""
+
+
+@dataclass(frozen=True)
+class PoolEntry:
+    pool_id: str
+    expression: str
+    settings: SimSettings
+    rationale: str
+    fields: list[str]
+    card_id: str | None
+    status: str
+    trial_count: int
+    is_metrics: Metrics
+    os_metrics: Metrics
+    checks: CheckReport
+    max_corr: float | None
+    max_corr_id: str | None
+    feedback: dict | None
+    created_at: str
+
+
+def _pid(seq: int) -> str:
+    return f"P{seq:06d}"
+
+
+def _seq(pool_id: str) -> int:
+    if not re.fullmatch(r"P\d{6,}", pool_id):
+        raise KeyError(pool_id)
+    return int(pool_id[1:])
+
+
+def _checks_from_json(s: str) -> CheckReport:
+    d = json.loads(s)
+    return CheckReport(lines=[CheckLine(**ln) for ln in d["lines"]], passed=d["passed"], status=d["status"])
+
+
+class Pool:
+    def __init__(self, root: Path | str | None = None, *, client: Any = None):
+        if root is None:
+            if client is None:
+                from alphalab.lake.client import LakeClient
+                client = LakeClient.from_env()
+            root = client.local_path("alphalab/pool")
+        self.root = Path(root)
+        (self.root / "pnl").mkdir(parents=True, exist_ok=True)
+        self.db_path = self.root / "pool.db"
+        with closing(self._conn()) as c, c:
+            c.execute(_SCHEMA)
+
+    def _conn(self) -> sqlite3.Connection:
+        return sqlite3.connect(self.db_path)
+
+    def _pnl_path(self, pool_id: str, window: str) -> Path:
+        if window not in ("IS", "OS"):
+            raise ValueError(f"window must be IS or OS, got {window!r}")
+        return self.root / "pnl" / f"{pool_id}_{window}.parquet"
+
+    def add_candidate(
+        self, expr: str, settings: SimSettings, rationale: str, fields: list[str], card_id: str | None,
+        is_pnl: pl.DataFrame, os_pnl: pl.DataFrame, is_m: Metrics, os_m: Metrics, checks: CheckReport,
+        trial_count: int,
+    ) -> str:
+        key = hashlib.sha1((re.sub(r"\s+", "", expr) + settings.key(dates=False)).encode()).hexdigest()
+        with closing(self._conn()) as c:
+            row = c.execute("SELECT pool_seq FROM alphas WHERE dedup_key=?", (key,)).fetchone()
+            if row:
+                return _pid(row[0])
+            with c:
+                cur = c.execute(
+                    "INSERT INTO alphas (dedup_key, expression, settings, rationale, fields, card_id, status,"
+                    " trial_count, is_metrics, os_metrics, checks, created_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)",
+                    (key, expr, json.dumps(settings.to_brain()), rationale, json.dumps(fields), card_id,
+                     "candidate", int(trial_count), json.dumps(asdict(is_m)), json.dumps(asdict(os_m)),
+                     json.dumps(asdict(checks)), datetime.now(timezone.utc).isoformat()))
+                pid = _pid(cur.lastrowid)
+                is_pnl.write_parquet(self._pnl_path(pid, "IS"))
+                os_pnl.write_parquet(self._pnl_path(pid, "OS"))
+        return pid
+
+    @staticmethod
+    def _entry(row: sqlite3.Row) -> PoolEntry:
+        return PoolEntry(
+            pool_id=_pid(row["pool_seq"]), expression=row["expression"],
+            settings=SimSettings.from_brain(json.loads(row["settings"])), rationale=row["rationale"],
+            fields=json.loads(row["fields"]), card_id=row["card_id"], status=row["status"],
+            trial_count=row["trial_count"], is_metrics=Metrics(**json.loads(row["is_metrics"])),
+            os_metrics=Metrics(**json.loads(row["os_metrics"])), checks=_checks_from_json(row["checks"]),
+            max_corr=row["max_corr"], max_corr_id=row["max_corr_id"],
+            feedback=json.loads(row["feedback"]) if row["feedback"] else None, created_at=row["created_at"])
+
+    def _select(self, where: str = "", args: tuple = ()) -> list[PoolEntry]:
+        with closing(self._conn()) as c:
+            c.row_factory = sqlite3.Row
+            return [self._entry(r) for r in c.execute(f"SELECT * FROM alphas {where} ORDER BY pool_seq", args)]
+
+    def get(self, pool_id: str) -> PoolEntry:
+        rows = self._select("WHERE pool_seq=?", (_seq(pool_id),))
+        if not rows:
+            raise KeyError(pool_id)
+        return rows[0]
+
+    def set_status(self, pool_id: str, status: str) -> None:
+        cur = self.get(pool_id).status
+        if status not in _TRANSITIONS[cur]:
+            raise PoolStateError(f"{pool_id}: illegal transition {cur} -> {status}")
+        with closing(self._conn()) as c, c:
+            c.execute("UPDATE alphas SET status=? WHERE pool_seq=?", (status, _seq(pool_id)))
+
+    def set_correlation(self, pool_id: str, max_corr: float | None, max_corr_id: str | None) -> None:
+        self.get(pool_id)
+        with closing(self._conn()) as c, c:
+            c.execute("UPDATE alphas SET max_corr=?, max_corr_id=? WHERE pool_seq=?",
+                      (max_corr, max_corr_id, _seq(pool_id)))
+
+    def pnl(self, pool_id: str, window: Literal["IS", "OS"]) -> pl.DataFrame:
+        return pl.read_parquet(self._pnl_path(pool_id, window))
+
+    def members(self, statuses: set[str]) -> list[PoolEntry]:
+        if not statuses:
+            return []
+        ph = ",".join("?" * len(statuses))
+        return self._select(f"WHERE status IN ({ph})", tuple(sorted(statuses)))
+
+    def record_feedback(
+        self, pool_id: str, brain_alpha_id: str | None, sharpe: float | None, fitness: float | None,
+        turnover: float | None, checks: dict | None, prod_corr_passed: bool | None,
+        source: Literal["api", "manual"],
+    ) -> None:
+        self.get(pool_id)
+        fb = {"brain_alpha_id": brain_alpha_id, "sharpe": sharpe, "fitness": fitness, "turnover": turnover,
+              "checks": checks, "prod_corr_passed": prod_corr_passed, "source": source,
+              "recorded_at": datetime.now(timezone.utc).isoformat()}
+        with closing(self._conn()) as c, c:
+            c.execute("UPDATE alphas SET feedback=? WHERE pool_seq=?", (json.dumps(fb), _seq(pool_id)))
+
+    def backup(self, client: Any) -> None:
+        """Upload a consistent snapshot of ``pool.db`` plus ``pnl/*`` to ``alphalab/pool/`` (same relative keys)."""
+        with tempfile.TemporaryDirectory() as td:
+            snap = Path(td) / "pool.db"
+            with closing(self._conn()) as src, closing(sqlite3.connect(snap)) as dst:
+                src.backup(dst)
+            client.put_file(snap, "alphalab/pool/pool.db")
+        for f in sorted((self.root / "pnl").glob("*.parquet")):
+            client.put_file(f, f"alphalab/pool/pnl/{f.name}")

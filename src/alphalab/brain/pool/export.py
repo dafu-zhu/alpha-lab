@@ -1,0 +1,88 @@
+"""Pool scoring, local evaluation and the daily copy-paste export for the WorldQuant BRAIN UI.
+
+``evaluate_and_add`` runs the BRAIN-style local evaluation (IS 2014-01-01..2023-12-31 with TOP1000/TOP500
+sub-universes, OS 2024-01-01..latest session), the consultant checks with correlation against the pool, then stores
+the candidate and runs admission. ``today`` ranks pooled entries; OS is never part of the score. Every pool metric
+is in-window (``metrics(..., extended=False)``): unlike BRAIN's IS totals, the IS numbers do not include the first
+OS session.
+"""
+from __future__ import annotations
+
+import math
+from dataclasses import replace
+from datetime import date
+
+from alphalab.brain.checks import CheckReport, CorrResult, load_config, run_checks
+from alphalab.brain.pool.admission import DEFAULT_AGAINST, admit, correlation_check
+from alphalab.brain.pool.registry import Pool, PoolEntry
+from alphalab.sim.engine import simulate
+from alphalab.sim.expr import referenced_fields
+from alphalab.sim.metrics import metrics, pct
+from alphalab.sim.settings import SimSettings
+
+IS_START, IS_END, OS_START = "2014-01-01", "2023-12-31", "2024-01-01"
+SUB_UNIVERSES = ("TOP1000", "TOP500")
+SEPARATOR = "-" * 60
+
+
+def score(e: PoolEntry, max_corr_submitted: float | None) -> float:
+    m = e.is_metrics
+    return ((m.sharpe - 1.58) / 1.58 + (m.fitness - 1.0) - 0.05 * math.log(1 + e.trial_count)
+            - max(0.0, (max_corr_submitted or 0.0) - 0.3))
+
+
+def max_corr_to_submitted(pool: Pool, e: PoolEntry) -> float | None:
+    """Max IS-PnL correlation of ``e`` with the submitted alphas (None when there are none to compare with)."""
+    others = {m.pool_id: (pool.pnl(m.pool_id, "IS"), m.is_metrics.sharpe)
+              for m in pool.members({"submitted"}) if m.pool_id != e.pool_id}
+    return correlation_check(pool.pnl(e.pool_id, "IS"), e.is_metrics.sharpe, others).max_corr
+
+
+def today(pool: Pool, n: int = 5) -> list[PoolEntry]:
+    """Top ``n`` ``pooled`` entries by score (ties by pool_id)."""
+    ranked = [(score(e, max_corr_to_submitted(pool, e)), e) for e in pool.members({"pooled"})]
+    ranked.sort(key=lambda t: (-t[0], t[1].pool_id))
+    return [e for _, e in ranked[:n]]
+
+
+def format_entry(e: PoolEntry, max_corr_submitted: float | None = None) -> str:
+    i, o = e.is_metrics, e.os_metrics
+    corr = f"{e.max_corr:.2f} ({e.max_corr_id})" if e.max_corr is not None else "n/a"
+    return "\n".join([
+        f"{e.pool_id}  score {score(e, max_corr_submitted):.2f}",
+        "Expression:",
+        e.expression,
+        "Settings:",
+        e.settings.ui_block(),
+        f"Why: {e.rationale}",
+        f"Local IS 2014–2023: Sharpe {i.sharpe:.2f} | Fitness {i.fitness:.2f} | Turnover {pct(i.turnover):.1f}% | "
+        f"Returns {pct(i.returns):.1f}% | Drawdown {pct(i.drawdown):.1f}% | Max corr {corr}",
+        f"Local OS 2024–: Sharpe {o.sharpe:.2f} | Returns {pct(o.returns):.1f}%",
+    ])
+
+
+def evaluate_and_add(
+    expr: str, settings: SimSettings, rationale: str, store, conv, pool: Pool,
+    card_id: str | None = None, trial_count: int = 1, against: set[str] = DEFAULT_AGAINST,
+) -> tuple[str, CheckReport, CorrResult]:
+    is_s = replace(settings, startDate=IS_START, endDate=IS_END)
+    last: date = store.sessions(date.min, date.max)[-1].item()
+    os_s = replace(settings, startDate=OS_START, endDate=last.isoformat())
+
+    is_res = simulate(expr, is_s, store, conv)
+    is_m = metrics(is_res, extended=False)  # selection never sees an OS day
+    sub = {u: metrics(simulate(expr, is_s, store, conv, universe_override=u), extended=False)
+           for u in SUB_UNIVERSES}
+    os_res = simulate(expr, os_s, store, conv)
+    os_m = metrics(os_res, extended=False)
+
+    others = {m.pool_id: (pool.pnl(m.pool_id, "IS"), m.is_metrics.sharpe) for m in pool.members(set(against))}
+    corr = correlation_check(is_res.pnl, is_m.sharpe, others)
+    report = run_checks(is_res, is_m, sub, corr, load_config())
+
+    fields = sorted(referenced_fields(expr, store.fields()))
+    pid = pool.add_candidate(expr, is_s, rationale, fields, card_id, is_res.pnl, os_res.pnl, is_m, os_m,
+                             report, trial_count)  # stored settings = the IS settings simulated
+    if pool.get(pid).status == "candidate":  # an existing duplicate keeps its earlier outcome
+        corr = admit(pool, pid, against=set(against))
+    return pid, report, corr
