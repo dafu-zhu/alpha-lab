@@ -120,3 +120,48 @@ def test_plan_statuses(tmp_path):
 def test_seed_skips_non_m3_datasets(seeded):
     assert "country" not in seeded and "close" not in seeded
     assert {s.dataset for s in seeded.values()} == {"fundamental6", "analyst4", "model51"}
+
+
+def _seed_rows(tmp_path, rows):
+    """rows: (id, dataset, type, description); a synthetic catalog (descriptions with commas are quoted)."""
+    import csv as _csv
+
+    p = tmp_path / "cat2.csv"
+    with open(p, "w", newline="", encoding="utf-8") as fh:
+        w = _csv.writer(fh)
+        w.writerow(["id", "description", "dataset.id", "type", "alphaCount"])
+        w.writerows([(i, desc, d, t, 1) for i, d, t, desc in rows])
+    return seed_field_map(p, IBES_MEASURES, {"q": set(), "a": set()})
+
+
+def test_seed_quarterly_marker_is_a_substring_and_guidance_values_are_guidance(tmp_path):
+    s = _seed_rows(tmp_path, [
+        ("anl4_qfv4_eps_mean", "analyst4", "MATRIX", "x"),
+        ("anl4_fs_actual_1qf_v4_nd_ptp_value", "analyst4", "MATRIX", "x"),
+        ("anl4_qfd1_netprofit_high", "analyst4", "MATRIX", "x"),
+        ("anl4_fs_guidances_x_eps_value", "analyst4", "MATRIX", "x"),
+        ("anl4_fs_guidances_basic_qf_nd_sales_value", "analyst4", "MATRIX", "x"),
+        ("anl4_afv4_eps_mean", "analyst4", "MATRIX", "x"),
+    ])
+    # qf inside a token (qfv4, 1qf, qfd1) is quarterly: fpi 6 / QTR, not the FY1 / ANN of an unmarked id
+    assert s["anl4_qfv4_eps_mean"].params == {"measure": "EPS", "fpi": 6, "stat": "mean"}
+    assert (s["anl4_fs_actual_1qf_v4_nd_ptp_value"].family,
+            s["anl4_fs_actual_1qf_v4_nd_ptp_value"].params) == ("ibes_actual", {"measure": "PRE", "pdicity": "QTR"})
+    assert s["anl4_qfd1_netprofit_high"].params == {"measure": "NET", "fpi": 6, "stat": "high"}
+    # a guidance id with the value stat is the guidance midpoint, not an actual
+    g = s["anl4_fs_guidances_x_eps_value"]
+    assert (g.family, g.params) == ("ibes_guidance", {"measure": "EPS", "pdicity": "ANN", "stat": "mid"})
+    gq = s["anl4_fs_guidances_basic_qf_nd_sales_value"]
+    assert (gq.family, gq.params) == ("ibes_guidance", {"measure": "SAL", "pdicity": "QTR", "stat": "mid"})
+    assert s["anl4_afv4_eps_mean"].params == {"measure": "EPS", "fpi": 1, "stat": "mean"}  # annual marker: FY1
+
+
+def test_seed_fy2_from_description(tmp_path):
+    s = _seed_rows(tmp_path, [
+        ("anl4_eps_median", "analyst4", "MATRIX", "Median estimate, FY2, of a synthetic measure"),
+        ("anl4_capex_low", "analyst4", "MATRIX", "Lowest estimate for the next fiscal year"),
+        ("est_sales", "analyst4", "MATRIX", "Sales consensus (fy2)"),
+    ])
+    assert s["anl4_eps_median"].params == {"measure": "EPS", "fpi": 2, "stat": "median"}
+    assert s["anl4_capex_low"].params == {"measure": "CPX", "fpi": 1, "stat": "low"}
+    assert s["est_sales"].params == {"measure": "SAL", "fpi": 2, "stat": "mean"}

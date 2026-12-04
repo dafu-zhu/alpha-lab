@@ -51,7 +51,10 @@ def _measure(tokens: list[str], ibes_measures: set[str]) -> str | None:
 
 
 def _analyst(fid: str, desc: str, ibes_measures: set[str]) -> tuple[str, dict]:
-    quarterly = "quarterly" in fid or re.search(r"(^|_)qf(_|$)", fid) is not None
+    """Recipe of an analyst4 MATRIX id. Horizon: an id containing ``quarterly`` or ``qf`` anywhere (``qfv4``, ``1qf``,
+    ``qfd1``, ``_qf_``) is quarterly (fpi 6, pdicity QTR); else a description naming FY2 gives fpi 2; else FY1 / ANN.
+    A ``value`` id containing ``guidance`` is a guidance value (``ibes_guidance``, stat ``mid``), not an actual."""
+    quarterly = "quarterly" in fid or "qf" in fid
     fpi = 6 if quarterly else (2 if _FY2.search(desc) else 1)
     pdicity = "QTR" if quarterly else "ANN"
     if fid.startswith("est_"):
@@ -69,6 +72,8 @@ def _analyst(fid: str, desc: str, ibes_measures: set[str]) -> tuple[str, dict]:
     if last in _STATS:
         return "ibes_stat", {"measure": m, "fpi": fpi, "stat": last}
     if last == "value":
+        if "guidance" in fid:
+            return "ibes_guidance", {"measure": m, "pdicity": pdicity, "stat": "mid"}
         return "ibes_actual", {"measure": m, "pdicity": pdicity}
     if last in _GUIDE:
         return "ibes_guidance", {"measure": m, "pdicity": pdicity, "stat": _GUIDE[last]}
