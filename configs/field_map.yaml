@@ -11557,10 +11557,12 @@ assets_curr:
 bookvalue_ps:
   dataset: fundamental6
   kind: MATRIX
-  family: brain_only
-  params: {}
+  family: compustat_expr
+  params:
+    table: a
+    expr: bkvlps
   status:
-  - brain_only
+  - unvalidated
 capex:
   dataset: fundamental6
   kind: MATRIX
@@ -11576,16 +11578,18 @@ cash:
   family: compustat_expr
   params:
     table: q
-    expr: cheq
+    expr: chq
   status:
-  - replicated
+  - unvalidated
 cash_st:
   dataset: fundamental6
   kind: MATRIX
-  family: brain_only
-  params: {}
+  family: compustat_expr
+  params:
+    table: q
+    expr: cheq
   status:
-  - brain_only
+  - unvalidated
 cashflow:
   dataset: fundamental6
   kind: MATRIX
@@ -11598,24 +11602,30 @@ cashflow:
 cashflow_dividends:
   dataset: fundamental6
   kind: MATRIX
-  family: brain_only
-  params: {}
+  family: compustat_expr
+  params:
+    table: a
+    expr: dv
   status:
-  - brain_only
+  - unvalidated
 cashflow_fin:
   dataset: fundamental6
   kind: MATRIX
-  family: brain_only
-  params: {}
+  family: compustat_expr
+  params:
+    table: a
+    expr: fincf
   status:
-  - brain_only
+  - unvalidated
 cashflow_invst:
   dataset: fundamental6
   kind: MATRIX
-  family: brain_only
-  params: {}
+  family: compustat_expr
+  params:
+    table: a
+    expr: ivncf
   status:
-  - brain_only
+  - unvalidated
 cashflow_op:
   dataset: fundamental6
   kind: MATRIX
@@ -11637,10 +11647,12 @@ cogs:
 current_ratio:
   dataset: fundamental6
   kind: MATRIX
-  family: brain_only
-  params: {}
+  family: compustat_expr
+  params:
+    table: q
+    expr: actq / lctq
   status:
-  - brain_only
+  - unvalidated
 debt:
   dataset: fundamental6
   kind: MATRIX
@@ -11671,10 +11683,12 @@ debt_st:
 depre_amort:
   dataset: fundamental6
   kind: MATRIX
-  family: brain_only
-  params: {}
+  family: compustat_expr
+  params:
+    table: q
+    expr: dpq
   status:
-  - brain_only
+  - unvalidated
 ebit:
   dataset: fundamental6
   kind: MATRIX
@@ -11696,10 +11710,12 @@ ebitda:
 employee:
   dataset: fundamental6
   kind: MATRIX
-  family: brain_only
-  params: {}
+  family: compustat_expr
+  params:
+    table: a
+    expr: emp
   status:
-  - brain_only
+  - unvalidated
 enterprise_value:
   dataset: fundamental6
   kind: MATRIX
@@ -12265,136 +12281,174 @@ fnd6_cptnewqeventv110_saleq:
 fnd6_cptnewqv1300_actq:
   dataset: fundamental6
   kind: MATRIX
-  family: brain_only
-  params: {}
+  family: compustat_item
+  params:
+    table: q
+    item: actq
   status:
-  - brain_only
+  - unvalidated
 fnd6_cptnewqv1300_apq:
   dataset: fundamental6
   kind: MATRIX
-  family: brain_only
-  params: {}
+  family: compustat_item
+  params:
+    table: q
+    item: apq
   status:
-  - brain_only
+  - unvalidated
 fnd6_cptnewqv1300_atq:
   dataset: fundamental6
   kind: MATRIX
-  family: brain_only
-  params: {}
+  family: compustat_item
+  params:
+    table: q
+    item: atq
   status:
-  - brain_only
+  - unvalidated
 fnd6_cptnewqv1300_ceqq:
   dataset: fundamental6
   kind: MATRIX
-  family: brain_only
-  params: {}
+  family: compustat_item
+  params:
+    table: q
+    item: ceqq
   status:
-  - brain_only
+  - unvalidated
 fnd6_cptnewqv1300_dlttq:
   dataset: fundamental6
   kind: MATRIX
-  family: brain_only
-  params: {}
+  family: compustat_item
+  params:
+    table: q
+    item: dlttq
   status:
-  - brain_only
+  - unvalidated
 fnd6_cptnewqv1300_dpq:
   dataset: fundamental6
   kind: MATRIX
-  family: brain_only
-  params: {}
+  family: compustat_item
+  params:
+    table: q
+    item: dpq
   status:
-  - brain_only
+  - unvalidated
 fnd6_cptnewqv1300_epsf12:
   dataset: fundamental6
   kind: MATRIX
-  family: brain_only
-  params: {}
+  family: compustat_item
+  params:
+    table: q
+    item: epsf12
   status:
-  - brain_only
+  - unvalidated
 fnd6_cptnewqv1300_epsfxq:
   dataset: fundamental6
   kind: MATRIX
-  family: brain_only
-  params: {}
+  family: compustat_item
+  params:
+    table: q
+    item: epsfxq
   status:
-  - brain_only
+  - unvalidated
 fnd6_cptnewqv1300_epsx12:
   dataset: fundamental6
   kind: MATRIX
-  family: brain_only
-  params: {}
+  family: compustat_item
+  params:
+    table: q
+    item: epsx12
   status:
-  - brain_only
+  - unvalidated
 fnd6_cptnewqv1300_lctq:
   dataset: fundamental6
   kind: MATRIX
-  family: brain_only
-  params: {}
+  family: compustat_item
+  params:
+    table: q
+    item: lctq
   status:
-  - brain_only
+  - unvalidated
 fnd6_cptnewqv1300_ltq:
   dataset: fundamental6
   kind: MATRIX
-  family: brain_only
-  params: {}
+  family: compustat_item
+  params:
+    table: q
+    item: ltq
   status:
-  - brain_only
+  - unvalidated
 fnd6_cptnewqv1300_nopiq:
   dataset: fundamental6
   kind: MATRIX
-  family: brain_only
-  params: {}
+  family: compustat_item
+  params:
+    table: q
+    item: nopiq
   status:
-  - brain_only
+  - unvalidated
 fnd6_cptnewqv1300_oeps12:
   dataset: fundamental6
   kind: MATRIX
-  family: brain_only
-  params: {}
+  family: compustat_item
+  params:
+    table: q
+    item: oeps12
   status:
-  - brain_only
+  - unvalidated
 fnd6_cptnewqv1300_oiadpq:
   dataset: fundamental6
   kind: MATRIX
-  family: brain_only
-  params: {}
+  family: compustat_item
+  params:
+    table: q
+    item: oiadpq
   status:
-  - brain_only
+  - unvalidated
 fnd6_cptnewqv1300_oibdpq:
   dataset: fundamental6
   kind: MATRIX
-  family: brain_only
-  params: {}
+  family: compustat_item
+  params:
+    table: q
+    item: oibdpq
   status:
-  - brain_only
+  - unvalidated
 fnd6_cptnewqv1300_opepsq:
   dataset: fundamental6
   kind: MATRIX
-  family: brain_only
-  params: {}
+  family: compustat_item
+  params:
+    table: q
+    item: opepsq
   status:
-  - brain_only
+  - unvalidated
 fnd6_cptnewqv1300_rectq:
   dataset: fundamental6
   kind: MATRIX
-  family: brain_only
-  params: {}
+  family: compustat_item
+  params:
+    table: q
+    item: rectq
   status:
-  - brain_only
+  - unvalidated
 fnd6_cptnewqv1300_req:
   dataset: fundamental6
   kind: MATRIX
-  family: brain_only
-  params: {}
+  family: compustat_item
+  params:
+    table: q
+    item: req
   status:
-  - brain_only
+  - unvalidated
 fnd6_cptnewqv1300_saleq:
   dataset: fundamental6
   kind: MATRIX
-  family: brain_only
-  params: {}
+  family: compustat_item
+  params:
+    table: q
+    item: saleq
   status:
-  - brain_only
+  - unvalidated
 fnd6_cptrank_gvkeymap:
   dataset: fundamental6
   kind: MATRIX
@@ -13809,731 +13863,939 @@ fnd6_naicss:
 fnd6_newa1v1300_aco:
   dataset: fundamental6
   kind: MATRIX
-  family: brain_only
-  params: {}
+  family: compustat_item
+  params:
+    table: a
+    item: aco
   status:
-  - brain_only
+  - unvalidated
 fnd6_newa1v1300_acominc:
   dataset: fundamental6
   kind: MATRIX
-  family: brain_only
-  params: {}
+  family: compustat_item
+  params:
+    table: a
+    item: acominc
   status:
-  - brain_only
+  - unvalidated
 fnd6_newa1v1300_act:
   dataset: fundamental6
   kind: MATRIX
-  family: brain_only
-  params: {}
+  family: compustat_item
+  params:
+    table: a
+    item: act
   status:
-  - brain_only
+  - unvalidated
 fnd6_newa1v1300_ano:
   dataset: fundamental6
   kind: MATRIX
-  family: brain_only
-  params: {}
+  family: compustat_item
+  params:
+    table: a
+    item: ano
   status:
-  - brain_only
+  - unvalidated
 fnd6_newa1v1300_ao:
   dataset: fundamental6
   kind: MATRIX
-  family: brain_only
-  params: {}
+  family: compustat_item
+  params:
+    table: a
+    item: ao
   status:
-  - brain_only
+  - unvalidated
 fnd6_newa1v1300_aocidergl:
   dataset: fundamental6
   kind: MATRIX
-  family: brain_only
-  params: {}
+  family: compustat_item
+  params:
+    table: a
+    item: aocidergl
   status:
-  - brain_only
+  - unvalidated
 fnd6_newa1v1300_aociother:
   dataset: fundamental6
   kind: MATRIX
-  family: brain_only
-  params: {}
+  family: compustat_item
+  params:
+    table: a
+    item: aociother
   status:
-  - brain_only
+  - unvalidated
 fnd6_newa1v1300_aocipen:
   dataset: fundamental6
   kind: MATRIX
-  family: brain_only
-  params: {}
+  family: compustat_item
+  params:
+    table: a
+    item: aocipen
   status:
-  - brain_only
+  - unvalidated
 fnd6_newa1v1300_aol2:
   dataset: fundamental6
   kind: MATRIX
-  family: brain_only
-  params: {}
+  family: compustat_item
+  params:
+    table: a
+    item: aol2
   status:
-  - brain_only
+  - unvalidated
 fnd6_newa1v1300_aoloch:
   dataset: fundamental6
   kind: MATRIX
-  family: brain_only
-  params: {}
+  family: compustat_item
+  params:
+    table: a
+    item: aoloch
   status:
-  - brain_only
+  - unvalidated
 fnd6_newa1v1300_ap:
   dataset: fundamental6
   kind: MATRIX
-  family: brain_only
-  params: {}
+  family: compustat_item
+  params:
+    table: a
+    item: ap
   status:
-  - brain_only
+  - unvalidated
 fnd6_newa1v1300_apalch:
   dataset: fundamental6
   kind: MATRIX
-  family: brain_only
-  params: {}
+  family: compustat_item
+  params:
+    table: a
+    item: apalch
   status:
-  - brain_only
+  - unvalidated
 fnd6_newa1v1300_aqpl1:
   dataset: fundamental6
   kind: MATRIX
-  family: brain_only
-  params: {}
+  family: compustat_item
+  params:
+    table: a
+    item: aqpl1
   status:
-  - brain_only
+  - unvalidated
 fnd6_newa1v1300_at:
   dataset: fundamental6
   kind: MATRIX
-  family: brain_only
-  params: {}
+  family: compustat_item
+  params:
+    table: a
+    item: at
   status:
-  - brain_only
+  - unvalidated
 fnd6_newa1v1300_aul3:
   dataset: fundamental6
   kind: MATRIX
-  family: brain_only
-  params: {}
+  family: compustat_item
+  params:
+    table: a
+    item: aul3
   status:
-  - brain_only
+  - unvalidated
 fnd6_newa1v1300_bkvlps:
   dataset: fundamental6
   kind: MATRIX
-  family: brain_only
-  params: {}
+  family: compustat_item
+  params:
+    table: a
+    item: bkvlps
   status:
-  - brain_only
+  - unvalidated
 fnd6_newa1v1300_caps:
   dataset: fundamental6
   kind: MATRIX
-  family: brain_only
-  params: {}
+  family: compustat_item
+  params:
+    table: a
+    item: caps
   status:
-  - brain_only
+  - unvalidated
 fnd6_newa1v1300_capx:
   dataset: fundamental6
   kind: MATRIX
-  family: brain_only
-  params: {}
+  family: compustat_item
+  params:
+    table: a
+    item: capx
   status:
-  - brain_only
+  - unvalidated
 fnd6_newa1v1300_ceq:
   dataset: fundamental6
   kind: MATRIX
-  family: brain_only
-  params: {}
+  family: compustat_item
+  params:
+    table: a
+    item: ceq
   status:
-  - brain_only
+  - unvalidated
 fnd6_newa1v1300_ceqt:
   dataset: fundamental6
   kind: MATRIX
-  family: brain_only
-  params: {}
+  family: compustat_item
+  params:
+    table: a
+    item: ceqt
   status:
-  - brain_only
+  - unvalidated
 fnd6_newa1v1300_che:
   dataset: fundamental6
   kind: MATRIX
-  family: brain_only
-  params: {}
+  family: compustat_item
+  params:
+    table: a
+    item: che
   status:
-  - brain_only
+  - unvalidated
 fnd6_newa1v1300_chech:
   dataset: fundamental6
   kind: MATRIX
-  family: brain_only
-  params: {}
+  family: compustat_item
+  params:
+    table: a
+    item: chech
   status:
-  - brain_only
+  - unvalidated
 fnd6_newa1v1300_cogs:
   dataset: fundamental6
   kind: MATRIX
-  family: brain_only
-  params: {}
+  family: compustat_item
+  params:
+    table: a
+    item: cogs
   status:
-  - brain_only
+  - unvalidated
 fnd6_newa1v1300_cshfd:
   dataset: fundamental6
   kind: MATRIX
-  family: brain_only
-  params: {}
+  family: compustat_item
+  params:
+    table: a
+    item: cshfd
   status:
-  - brain_only
+  - unvalidated
 fnd6_newa1v1300_cshi:
   dataset: fundamental6
   kind: MATRIX
-  family: brain_only
-  params: {}
+  family: compustat_item
+  params:
+    table: a
+    item: cshi
   status:
-  - brain_only
+  - unvalidated
 fnd6_newa1v1300_csho:
   dataset: fundamental6
   kind: MATRIX
-  family: brain_only
-  params: {}
+  family: compustat_item
+  params:
+    table: a
+    item: csho
   status:
-  - brain_only
+  - unvalidated
 fnd6_newa1v1300_cstk:
   dataset: fundamental6
   kind: MATRIX
-  family: brain_only
-  params: {}
+  family: compustat_item
+  params:
+    table: a
+    item: cstk
   status:
-  - brain_only
+  - unvalidated
 fnd6_newa1v1300_dcom:
   dataset: fundamental6
   kind: MATRIX
-  family: brain_only
-  params: {}
+  family: compustat_item
+  params:
+    table: a
+    item: dcom
   status:
-  - brain_only
+  - unvalidated
 fnd6_newa1v1300_dlc:
   dataset: fundamental6
   kind: MATRIX
-  family: brain_only
-  params: {}
+  family: compustat_item
+  params:
+    table: a
+    item: dlc
   status:
-  - brain_only
+  - unvalidated
 fnd6_newa1v1300_dltt:
   dataset: fundamental6
   kind: MATRIX
-  family: brain_only
-  params: {}
+  family: compustat_item
+  params:
+    table: a
+    item: dltt
   status:
-  - brain_only
+  - unvalidated
 fnd6_newa1v1300_dp:
   dataset: fundamental6
   kind: MATRIX
-  family: brain_only
-  params: {}
+  family: compustat_item
+  params:
+    table: a
+    item: dp
   status:
-  - brain_only
+  - unvalidated
 fnd6_newa1v1300_dpact:
   dataset: fundamental6
   kind: MATRIX
-  family: brain_only
-  params: {}
+  family: compustat_item
+  params:
+    table: a
+    item: dpact
   status:
-  - brain_only
+  - unvalidated
 fnd6_newa1v1300_dpc:
   dataset: fundamental6
   kind: MATRIX
-  family: brain_only
-  params: {}
+  family: compustat_item
+  params:
+    table: a
+    item: dpc
   status:
-  - brain_only
+  - unvalidated
 fnd6_newa1v1300_dv:
   dataset: fundamental6
   kind: MATRIX
-  family: brain_only
-  params: {}
+  family: compustat_item
+  params:
+    table: a
+    item: dv
   status:
-  - brain_only
+  - unvalidated
 fnd6_newa1v1300_dvc:
   dataset: fundamental6
   kind: MATRIX
-  family: brain_only
-  params: {}
+  family: compustat_item
+  params:
+    table: a
+    item: dvc
   status:
-  - brain_only
+  - unvalidated
 fnd6_newa1v1300_dvt:
   dataset: fundamental6
   kind: MATRIX
-  family: brain_only
-  params: {}
+  family: compustat_item
+  params:
+    table: a
+    item: dvt
   status:
-  - brain_only
+  - unvalidated
 fnd6_newa1v1300_ebit:
   dataset: fundamental6
   kind: MATRIX
-  family: brain_only
-  params: {}
+  family: compustat_item
+  params:
+    table: a
+    item: ebit
   status:
-  - brain_only
+  - unvalidated
 fnd6_newa1v1300_ebitda:
   dataset: fundamental6
   kind: MATRIX
-  family: brain_only
-  params: {}
+  family: compustat_item
+  params:
+    table: a
+    item: ebitda
   status:
-  - brain_only
+  - unvalidated
 fnd6_newa1v1300_emp:
   dataset: fundamental6
   kind: MATRIX
-  family: brain_only
-  params: {}
+  family: compustat_item
+  params:
+    table: a
+    item: emp
   status:
-  - brain_only
+  - unvalidated
 fnd6_newa1v1300_epsfi:
   dataset: fundamental6
   kind: MATRIX
-  family: brain_only
-  params: {}
+  family: compustat_item
+  params:
+    table: a
+    item: epsfi
   status:
-  - brain_only
+  - unvalidated
 fnd6_newa1v1300_epsfx:
   dataset: fundamental6
   kind: MATRIX
-  family: brain_only
-  params: {}
+  family: compustat_item
+  params:
+    table: a
+    item: epsfx
   status:
-  - brain_only
+  - unvalidated
 fnd6_newa1v1300_epspi:
   dataset: fundamental6
   kind: MATRIX
-  family: brain_only
-  params: {}
+  family: compustat_item
+  params:
+    table: a
+    item: epspi
   status:
-  - brain_only
+  - unvalidated
 fnd6_newa1v1300_epspx:
   dataset: fundamental6
   kind: MATRIX
-  family: brain_only
-  params: {}
+  family: compustat_item
+  params:
+    table: a
+    item: epspx
   status:
-  - brain_only
+  - unvalidated
 fnd6_newa1v1300_fca:
   dataset: fundamental6
   kind: MATRIX
-  family: brain_only
-  params: {}
+  family: compustat_item
+  params:
+    table: a
+    item: fca
   status:
-  - brain_only
+  - unvalidated
 fnd6_newa1v1300_fincf:
   dataset: fundamental6
   kind: MATRIX
-  family: brain_only
-  params: {}
+  family: compustat_item
+  params:
+    table: a
+    item: fincf
   status:
-  - brain_only
+  - unvalidated
 fnd6_newa1v1300_gdwl:
   dataset: fundamental6
   kind: MATRIX
-  family: brain_only
-  params: {}
+  family: compustat_item
+  params:
+    table: a
+    item: gdwl
   status:
-  - brain_only
+  - unvalidated
 fnd6_newa1v1300_gp:
   dataset: fundamental6
   kind: MATRIX
-  family: brain_only
-  params: {}
+  family: compustat_item
+  params:
+    table: a
+    item: gp
   status:
-  - brain_only
+  - unvalidated
 fnd6_newa1v1300_ib:
   dataset: fundamental6
   kind: MATRIX
-  family: brain_only
-  params: {}
+  family: compustat_item
+  params:
+    table: a
+    item: ib
   status:
-  - brain_only
+  - unvalidated
 fnd6_newa1v1300_ibadj:
   dataset: fundamental6
   kind: MATRIX
-  family: brain_only
-  params: {}
+  family: compustat_item
+  params:
+    table: a
+    item: ibadj
   status:
-  - brain_only
+  - unvalidated
 fnd6_newa1v1300_ibc:
   dataset: fundamental6
   kind: MATRIX
-  family: brain_only
-  params: {}
+  family: compustat_item
+  params:
+    table: a
+    item: ibc
   status:
-  - brain_only
+  - unvalidated
 fnd6_newa1v1300_ibcom:
   dataset: fundamental6
   kind: MATRIX
-  family: brain_only
-  params: {}
+  family: compustat_item
+  params:
+    table: a
+    item: ibcom
   status:
-  - brain_only
+  - unvalidated
 fnd6_newa1v1300_icapt:
   dataset: fundamental6
   kind: MATRIX
-  family: brain_only
-  params: {}
+  family: compustat_item
+  params:
+    table: a
+    item: icapt
   status:
-  - brain_only
+  - unvalidated
 fnd6_newa1v1300_intano:
   dataset: fundamental6
   kind: MATRIX
-  family: brain_only
-  params: {}
+  family: compustat_item
+  params:
+    table: a
+    item: intano
   status:
-  - brain_only
+  - unvalidated
 fnd6_newa1v1300_invch:
   dataset: fundamental6
   kind: MATRIX
-  family: brain_only
-  params: {}
+  family: compustat_item
+  params:
+    table: a
+    item: invch
   status:
-  - brain_only
+  - unvalidated
 fnd6_newa1v1300_invt:
   dataset: fundamental6
   kind: MATRIX
-  family: brain_only
-  params: {}
+  family: compustat_item
+  params:
+    table: a
+    item: invt
   status:
-  - brain_only
+  - unvalidated
 fnd6_newa1v1300_ivncf:
   dataset: fundamental6
   kind: MATRIX
-  family: brain_only
-  params: {}
+  family: compustat_item
+  params:
+    table: a
+    item: ivncf
   status:
-  - brain_only
+  - unvalidated
 fnd6_newa1v1300_lco:
   dataset: fundamental6
   kind: MATRIX
-  family: brain_only
-  params: {}
+  family: compustat_item
+  params:
+    table: a
+    item: lco
   status:
-  - brain_only
+  - unvalidated
 fnd6_newa1v1300_lct:
   dataset: fundamental6
   kind: MATRIX
-  family: brain_only
-  params: {}
+  family: compustat_item
+  params:
+    table: a
+    item: lct
   status:
-  - brain_only
+  - unvalidated
 fnd6_newa1v1300_lo:
   dataset: fundamental6
   kind: MATRIX
-  family: brain_only
-  params: {}
+  family: compustat_item
+  params:
+    table: a
+    item: lo
   status:
-  - brain_only
+  - unvalidated
 fnd6_newa1v1300_lse:
   dataset: fundamental6
   kind: MATRIX
-  family: brain_only
-  params: {}
+  family: compustat_item
+  params:
+    table: a
+    item: lse
   status:
-  - brain_only
+  - unvalidated
 fnd6_newa1v1300_lt:
   dataset: fundamental6
   kind: MATRIX
-  family: brain_only
-  params: {}
+  family: compustat_item
+  params:
+    table: a
+    item: lt
   status:
-  - brain_only
+  - unvalidated
 fnd6_newa2v1300_mib:
   dataset: fundamental6
   kind: MATRIX
-  family: brain_only
-  params: {}
+  family: compustat_item
+  params:
+    table: a
+    item: mib
   status:
-  - brain_only
+  - unvalidated
 fnd6_newa2v1300_mii:
   dataset: fundamental6
   kind: MATRIX
-  family: brain_only
-  params: {}
+  family: compustat_item
+  params:
+    table: a
+    item: mii
   status:
-  - brain_only
+  - unvalidated
 fnd6_newa2v1300_ni:
   dataset: fundamental6
   kind: MATRIX
-  family: brain_only
-  params: {}
+  family: compustat_item
+  params:
+    table: a
+    item: ni
   status:
-  - brain_only
+  - unvalidated
 fnd6_newa2v1300_nopi:
   dataset: fundamental6
   kind: MATRIX
-  family: brain_only
-  params: {}
+  family: compustat_item
+  params:
+    table: a
+    item: nopi
   status:
-  - brain_only
+  - unvalidated
 fnd6_newa2v1300_oancf:
   dataset: fundamental6
   kind: MATRIX
-  family: brain_only
-  params: {}
+  family: compustat_item
+  params:
+    table: a
+    item: oancf
   status:
-  - brain_only
+  - unvalidated
 fnd6_newa2v1300_oiadp:
   dataset: fundamental6
   kind: MATRIX
-  family: brain_only
-  params: {}
+  family: compustat_item
+  params:
+    table: a
+    item: oiadp
   status:
-  - brain_only
+  - unvalidated
 fnd6_newa2v1300_oibdp:
   dataset: fundamental6
   kind: MATRIX
-  family: brain_only
-  params: {}
+  family: compustat_item
+  params:
+    table: a
+    item: oibdp
   status:
-  - brain_only
+  - unvalidated
 fnd6_newa2v1300_opeps:
   dataset: fundamental6
   kind: MATRIX
-  family: brain_only
-  params: {}
+  family: compustat_item
+  params:
+    table: a
+    item: opeps
   status:
-  - brain_only
+  - unvalidated
 fnd6_newa2v1300_optexd:
   dataset: fundamental6
   kind: MATRIX
-  family: brain_only
-  params: {}
+  family: compustat_item
+  params:
+    table: a
+    item: optexd
   status:
-  - brain_only
+  - unvalidated
 fnd6_newa2v1300_pi:
   dataset: fundamental6
   kind: MATRIX
-  family: brain_only
-  params: {}
+  family: compustat_item
+  params:
+    table: a
+    item: pi
   status:
-  - brain_only
+  - unvalidated
 fnd6_newa2v1300_ppegt:
   dataset: fundamental6
   kind: MATRIX
-  family: brain_only
-  params: {}
+  family: compustat_item
+  params:
+    table: a
+    item: ppegt
   status:
-  - brain_only
+  - unvalidated
 fnd6_newa2v1300_ppent:
   dataset: fundamental6
   kind: MATRIX
-  family: brain_only
-  params: {}
+  family: compustat_item
+  params:
+    table: a
+    item: ppent
   status:
-  - brain_only
+  - unvalidated
 fnd6_newa2v1300_prsho:
   dataset: fundamental6
   kind: MATRIX
-  family: brain_only
-  params: {}
+  family: compustat_item
+  params:
+    table: a
+    item: prsho
   status:
-  - brain_only
+  - unvalidated
 fnd6_newa2v1300_rdip:
   dataset: fundamental6
   kind: MATRIX
-  family: brain_only
-  params: {}
+  family: compustat_item
+  params:
+    table: a
+    item: rdip
   status:
-  - brain_only
+  - unvalidated
 fnd6_newa2v1300_rdipa:
   dataset: fundamental6
   kind: MATRIX
-  family: brain_only
-  params: {}
+  family: compustat_item
+  params:
+    table: a
+    item: rdipa
   status:
-  - brain_only
+  - unvalidated
 fnd6_newa2v1300_rdipd:
   dataset: fundamental6
   kind: MATRIX
-  family: brain_only
-  params: {}
+  family: compustat_item
+  params:
+    table: a
+    item: rdipd
   status:
-  - brain_only
+  - unvalidated
 fnd6_newa2v1300_rdipeps:
   dataset: fundamental6
   kind: MATRIX
-  family: brain_only
-  params: {}
+  family: compustat_item
+  params:
+    table: a
+    item: rdipeps
   status:
-  - brain_only
+  - unvalidated
 fnd6_newa2v1300_re:
   dataset: fundamental6
   kind: MATRIX
-  family: brain_only
-  params: {}
+  family: compustat_item
+  params:
+    table: a
+    item: re
   status:
-  - brain_only
+  - unvalidated
 fnd6_newa2v1300_recch:
   dataset: fundamental6
   kind: MATRIX
-  family: brain_only
-  params: {}
+  family: compustat_item
+  params:
+    table: a
+    item: recch
   status:
-  - brain_only
+  - unvalidated
 fnd6_newa2v1300_rect:
   dataset: fundamental6
   kind: MATRIX
-  family: brain_only
-  params: {}
+  family: compustat_item
+  params:
+    table: a
+    item: rect
   status:
-  - brain_only
+  - unvalidated
 fnd6_newa2v1300_reuna:
   dataset: fundamental6
   kind: MATRIX
-  family: brain_only
-  params: {}
+  family: compustat_item
+  params:
+    table: a
+    item: reuna
   status:
-  - brain_only
+  - unvalidated
 fnd6_newa2v1300_revt:
   dataset: fundamental6
   kind: MATRIX
-  family: brain_only
-  params: {}
+  family: compustat_item
+  params:
+    table: a
+    item: revt
   status:
-  - brain_only
+  - unvalidated
 fnd6_newa2v1300_sale:
   dataset: fundamental6
   kind: MATRIX
-  family: brain_only
-  params: {}
+  family: compustat_item
+  params:
+    table: a
+    item: sale
   status:
-  - brain_only
+  - unvalidated
 fnd6_newa2v1300_seq:
   dataset: fundamental6
   kind: MATRIX
-  family: brain_only
-  params: {}
+  family: compustat_item
+  params:
+    table: a
+    item: seq
   status:
-  - brain_only
+  - unvalidated
 fnd6_newa2v1300_seqo:
   dataset: fundamental6
   kind: MATRIX
-  family: brain_only
-  params: {}
+  family: compustat_item
+  params:
+    table: a
+    item: seqo
   status:
-  - brain_only
+  - unvalidated
 fnd6_newa2v1300_spced:
   dataset: fundamental6
   kind: MATRIX
-  family: brain_only
-  params: {}
+  family: compustat_item
+  params:
+    table: a
+    item: spced
   status:
-  - brain_only
+  - unvalidated
 fnd6_newa2v1300_spceeps:
   dataset: fundamental6
   kind: MATRIX
-  family: brain_only
-  params: {}
+  family: compustat_item
+  params:
+    table: a
+    item: spceeps
   status:
-  - brain_only
+  - unvalidated
 fnd6_newa2v1300_spi:
   dataset: fundamental6
   kind: MATRIX
-  family: brain_only
-  params: {}
+  family: compustat_item
+  params:
+    table: a
+    item: spi
   status:
-  - brain_only
+  - unvalidated
 fnd6_newa2v1300_stkco:
   dataset: fundamental6
   kind: MATRIX
-  family: brain_only
-  params: {}
+  family: compustat_item
+  params:
+    table: a
+    item: stkco
   status:
-  - brain_only
+  - unvalidated
 fnd6_newa2v1300_tstk:
   dataset: fundamental6
   kind: MATRIX
-  family: brain_only
-  params: {}
+  family: compustat_item
+  params:
+    table: a
+    item: tstk
   status:
-  - brain_only
+  - unvalidated
 fnd6_newa2v1300_tstkn:
   dataset: fundamental6
   kind: MATRIX
-  family: brain_only
-  params: {}
+  family: compustat_item
+  params:
+    table: a
+    item: tstkn
   status:
-  - brain_only
+  - unvalidated
 fnd6_newa2v1300_txach:
   dataset: fundamental6
   kind: MATRIX
-  family: brain_only
-  params: {}
+  family: compustat_item
+  params:
+    table: a
+    item: txach
   status:
-  - brain_only
+  - unvalidated
 fnd6_newa2v1300_txdb:
   dataset: fundamental6
   kind: MATRIX
-  family: brain_only
-  params: {}
+  family: compustat_item
+  params:
+    table: a
+    item: txdb
   status:
-  - brain_only
+  - unvalidated
 fnd6_newa2v1300_txditc:
   dataset: fundamental6
   kind: MATRIX
-  family: brain_only
-  params: {}
+  family: compustat_item
+  params:
+    table: a
+    item: txditc
   status:
-  - brain_only
+  - unvalidated
 fnd6_newa2v1300_txp:
   dataset: fundamental6
   kind: MATRIX
-  family: brain_only
-  params: {}
+  family: compustat_item
+  params:
+    table: a
+    item: txp
   status:
-  - brain_only
+  - unvalidated
 fnd6_newa2v1300_txt:
   dataset: fundamental6
   kind: MATRIX
-  family: brain_only
-  params: {}
+  family: compustat_item
+  params:
+    table: a
+    item: txt
   status:
-  - brain_only
+  - unvalidated
 fnd6_newa2v1300_wcap:
   dataset: fundamental6
   kind: MATRIX
-  family: brain_only
-  params: {}
+  family: compustat_item
+  params:
+    table: a
+    item: wcap
   status:
-  - brain_only
+  - unvalidated
 fnd6_newa2v1300_xidoc:
   dataset: fundamental6
   kind: MATRIX
-  family: brain_only
-  params: {}
+  family: compustat_item
+  params:
+    table: a
+    item: xidoc
   status:
-  - brain_only
+  - unvalidated
 fnd6_newa2v1300_xint:
   dataset: fundamental6
   kind: MATRIX
-  family: brain_only
-  params: {}
+  family: compustat_item
+  params:
+    table: a
+    item: xint
   status:
-  - brain_only
+  - unvalidated
 fnd6_newa2v1300_xoptd:
   dataset: fundamental6
   kind: MATRIX
-  family: brain_only
-  params: {}
+  family: compustat_item
+  params:
+    table: a
+    item: xoptd
   status:
-  - brain_only
+  - unvalidated
 fnd6_newa2v1300_xopteps:
   dataset: fundamental6
   kind: MATRIX
-  family: brain_only
-  params: {}
+  family: compustat_item
+  params:
+    table: a
+    item: xopteps
   status:
-  - brain_only
+  - unvalidated
 fnd6_newa2v1300_xrd:
   dataset: fundamental6
   kind: MATRIX
-  family: brain_only
-  params: {}
+  family: compustat_item
+  params:
+    table: a
+    item: xrd
   status:
-  - brain_only
+  - unvalidated
 fnd6_newa2v1300_xsga:
   dataset: fundamental6
   kind: MATRIX
-  family: brain_only
-  params: {}
+  family: compustat_item
+  params:
+    table: a
+    item: xsga
   status:
-  - brain_only
+  - unvalidated
 fnd6_newq_xoptdqp:
   dataset: fundamental6
   kind: MATRIX
@@ -16511,948 +16773,1218 @@ fnd6_newqeventv110_xsgaq:
 fnd6_newqv1300_acomincq:
   dataset: fundamental6
   kind: MATRIX
-  family: brain_only
-  params: {}
+  family: compustat_item
+  params:
+    table: q
+    item: acomincq
   status:
-  - brain_only
+  - unvalidated
 fnd6_newqv1300_acoq:
   dataset: fundamental6
   kind: MATRIX
-  family: brain_only
-  params: {}
+  family: compustat_item
+  params:
+    table: q
+    item: acoq
   status:
-  - brain_only
+  - unvalidated
 fnd6_newqv1300_altoq:
   dataset: fundamental6
   kind: MATRIX
-  family: brain_only
-  params: {}
+  family: compustat_item
+  params:
+    table: q
+    item: altoq
   status:
-  - brain_only
+  - unvalidated
 fnd6_newqv1300_ancq:
   dataset: fundamental6
   kind: MATRIX
-  family: brain_only
-  params: {}
+  family: compustat_item
+  params:
+    table: q
+    item: ancq
   status:
-  - brain_only
+  - unvalidated
 fnd6_newqv1300_anoq:
   dataset: fundamental6
   kind: MATRIX
-  family: brain_only
-  params: {}
+  family: compustat_item
+  params:
+    table: q
+    item: anoq
   status:
-  - brain_only
+  - unvalidated
 fnd6_newqv1300_aociderglq:
   dataset: fundamental6
   kind: MATRIX
-  family: brain_only
-  params: {}
+  family: compustat_item
+  params:
+    table: q
+    item: aociderglq
   status:
-  - brain_only
+  - unvalidated
 fnd6_newqv1300_aociotherq:
   dataset: fundamental6
   kind: MATRIX
-  family: brain_only
-  params: {}
+  family: compustat_item
+  params:
+    table: q
+    item: aociotherq
   status:
-  - brain_only
+  - unvalidated
 fnd6_newqv1300_aocipenq:
   dataset: fundamental6
   kind: MATRIX
-  family: brain_only
-  params: {}
+  family: compustat_item
+  params:
+    table: q
+    item: aocipenq
   status:
-  - brain_only
+  - unvalidated
 fnd6_newqv1300_aocisecglq:
   dataset: fundamental6
   kind: MATRIX
-  family: brain_only
-  params: {}
+  family: compustat_item
+  params:
+    table: q
+    item: aocisecglq
   status:
-  - brain_only
+  - unvalidated
 fnd6_newqv1300_aol2q:
   dataset: fundamental6
   kind: MATRIX
-  family: brain_only
-  params: {}
+  family: compustat_item
+  params:
+    table: q
+    item: aol2q
   status:
-  - brain_only
+  - unvalidated
 fnd6_newqv1300_aoq:
   dataset: fundamental6
   kind: MATRIX
-  family: brain_only
-  params: {}
+  family: compustat_item
+  params:
+    table: q
+    item: aoq
   status:
-  - brain_only
+  - unvalidated
 fnd6_newqv1300_aqpl1q:
   dataset: fundamental6
   kind: MATRIX
-  family: brain_only
-  params: {}
+  family: compustat_item
+  params:
+    table: q
+    item: aqpl1q
   status:
-  - brain_only
+  - unvalidated
 fnd6_newqv1300_aul3q:
   dataset: fundamental6
   kind: MATRIX
-  family: brain_only
-  params: {}
+  family: compustat_item
+  params:
+    table: q
+    item: aul3q
   status:
-  - brain_only
+  - unvalidated
 fnd6_newqv1300_capsq:
   dataset: fundamental6
   kind: MATRIX
-  family: brain_only
-  params: {}
+  family: compustat_item
+  params:
+    table: q
+    item: capsq
   status:
-  - brain_only
+  - unvalidated
 fnd6_newqv1300_chq:
   dataset: fundamental6
   kind: MATRIX
-  family: brain_only
-  params: {}
+  family: compustat_item
+  params:
+    table: q
+    item: chq
   status:
-  - brain_only
+  - unvalidated
 fnd6_newqv1300_cibegniq:
   dataset: fundamental6
   kind: MATRIX
-  family: brain_only
-  params: {}
+  family: compustat_item
+  params:
+    table: q
+    item: cibegniq
   status:
-  - brain_only
+  - unvalidated
 fnd6_newqv1300_cicurrq:
   dataset: fundamental6
   kind: MATRIX
-  family: brain_only
-  params: {}
+  family: compustat_item
+  params:
+    table: q
+    item: cicurrq
   status:
-  - brain_only
+  - unvalidated
 fnd6_newqv1300_ciderglq:
   dataset: fundamental6
   kind: MATRIX
-  family: brain_only
-  params: {}
+  family: compustat_item
+  params:
+    table: q
+    item: ciderglq
   status:
-  - brain_only
+  - unvalidated
 fnd6_newqv1300_cimiiq:
   dataset: fundamental6
   kind: MATRIX
-  family: brain_only
-  params: {}
+  family: compustat_item
+  params:
+    table: q
+    item: cimiiq
   status:
-  - brain_only
+  - unvalidated
 fnd6_newqv1300_ciotherq:
   dataset: fundamental6
   kind: MATRIX
-  family: brain_only
-  params: {}
+  family: compustat_item
+  params:
+    table: q
+    item: ciotherq
   status:
-  - brain_only
+  - unvalidated
 fnd6_newqv1300_cipenq:
   dataset: fundamental6
   kind: MATRIX
-  family: brain_only
-  params: {}
+  family: compustat_item
+  params:
+    table: q
+    item: cipenq
   status:
-  - brain_only
+  - unvalidated
 fnd6_newqv1300_ciq:
   dataset: fundamental6
   kind: MATRIX
-  family: brain_only
-  params: {}
+  family: compustat_item
+  params:
+    table: q
+    item: ciq
   status:
-  - brain_only
+  - unvalidated
 fnd6_newqv1300_cisecglq:
   dataset: fundamental6
   kind: MATRIX
-  family: brain_only
-  params: {}
+  family: compustat_item
+  params:
+    table: q
+    item: cisecglq
   status:
-  - brain_only
+  - unvalidated
 fnd6_newqv1300_citotalq:
   dataset: fundamental6
   kind: MATRIX
-  family: brain_only
-  params: {}
+  family: compustat_item
+  params:
+    table: q
+    item: citotalq
   status:
-  - brain_only
+  - unvalidated
 fnd6_newqv1300_cogsq:
   dataset: fundamental6
   kind: MATRIX
-  family: brain_only
-  params: {}
+  family: compustat_item
+  params:
+    table: q
+    item: cogsq
   status:
-  - brain_only
+  - unvalidated
 fnd6_newqv1300_csh12q:
   dataset: fundamental6
   kind: MATRIX
-  family: brain_only
-  params: {}
+  family: compustat_item
+  params:
+    table: q
+    item: csh12q
   status:
-  - brain_only
+  - unvalidated
 fnd6_newqv1300_cshfdq:
   dataset: fundamental6
   kind: MATRIX
-  family: brain_only
-  params: {}
+  family: compustat_item
+  params:
+    table: q
+    item: cshfdq
   status:
-  - brain_only
+  - unvalidated
 fnd6_newqv1300_cshiq:
   dataset: fundamental6
   kind: MATRIX
-  family: brain_only
-  params: {}
+  family: compustat_item
+  params:
+    table: q
+    item: cshiq
   status:
-  - brain_only
+  - unvalidated
 fnd6_newqv1300_cshopq:
   dataset: fundamental6
   kind: MATRIX
-  family: brain_only
-  params: {}
+  family: compustat_item
+  params:
+    table: q
+    item: cshopq
   status:
-  - brain_only
+  - unvalidated
 fnd6_newqv1300_cshoq:
   dataset: fundamental6
   kind: MATRIX
-  family: brain_only
-  params: {}
+  family: compustat_item
+  params:
+    table: q
+    item: cshoq
   status:
-  - brain_only
+  - unvalidated
 fnd6_newqv1300_cshprq:
   dataset: fundamental6
   kind: MATRIX
-  family: brain_only
-  params: {}
+  family: compustat_item
+  params:
+    table: q
+    item: cshprq
   status:
-  - brain_only
+  - unvalidated
 fnd6_newqv1300_cstkq:
   dataset: fundamental6
   kind: MATRIX
-  family: brain_only
-  params: {}
+  family: compustat_item
+  params:
+    table: q
+    item: cstkq
   status:
-  - brain_only
+  - unvalidated
 fnd6_newqv1300_dcomq:
   dataset: fundamental6
   kind: MATRIX
-  family: brain_only
-  params: {}
+  family: compustat_item
+  params:
+    table: q
+    item: dcomq
   status:
-  - brain_only
+  - unvalidated
 fnd6_newqv1300_dilavq:
   dataset: fundamental6
   kind: MATRIX
-  family: brain_only
-  params: {}
+  family: compustat_item
+  params:
+    table: q
+    item: dilavq
   status:
-  - brain_only
+  - unvalidated
 fnd6_newqv1300_dlcq:
   dataset: fundamental6
   kind: MATRIX
-  family: brain_only
-  params: {}
+  family: compustat_item
+  params:
+    table: q
+    item: dlcq
   status:
-  - brain_only
+  - unvalidated
 fnd6_newqv1300_dpactq:
   dataset: fundamental6
   kind: MATRIX
-  family: brain_only
-  params: {}
+  family: compustat_item
+  params:
+    table: q
+    item: dpactq
   status:
-  - brain_only
+  - unvalidated
 fnd6_newqv1300_drcq:
   dataset: fundamental6
   kind: MATRIX
-  family: brain_only
-  params: {}
+  family: compustat_item
+  params:
+    table: q
+    item: drcq
   status:
-  - brain_only
+  - unvalidated
 fnd6_newqv1300_drltq:
   dataset: fundamental6
   kind: MATRIX
-  family: brain_only
-  params: {}
+  family: compustat_item
+  params:
+    table: q
+    item: drltq
   status:
-  - brain_only
+  - unvalidated
 fnd6_newqv1300_epsfiq:
   dataset: fundamental6
   kind: MATRIX
-  family: brain_only
-  params: {}
+  family: compustat_item
+  params:
+    table: q
+    item: epsfiq
   status:
-  - brain_only
+  - unvalidated
 fnd6_newqv1300_epspiq:
   dataset: fundamental6
   kind: MATRIX
-  family: brain_only
-  params: {}
+  family: compustat_item
+  params:
+    table: q
+    item: epspiq
   status:
-  - brain_only
+  - unvalidated
 fnd6_newqv1300_epspxq:
   dataset: fundamental6
   kind: MATRIX
-  family: brain_only
-  params: {}
+  family: compustat_item
+  params:
+    table: q
+    item: epspxq
   status:
-  - brain_only
+  - unvalidated
 fnd6_newqv1300_esopnrq:
   dataset: fundamental6
   kind: MATRIX
-  family: brain_only
-  params: {}
+  family: compustat_item
+  params:
+    table: q
+    item: esopnrq
   status:
-  - brain_only
+  - unvalidated
 fnd6_newqv1300_esoprq:
   dataset: fundamental6
   kind: MATRIX
-  family: brain_only
-  params: {}
+  family: compustat_item
+  params:
+    table: q
+    item: esoprq
   status:
-  - brain_only
+  - unvalidated
 fnd6_newqv1300_fcaq:
   dataset: fundamental6
   kind: MATRIX
-  family: brain_only
-  params: {}
+  family: compustat_item
+  params:
+    table: q
+    item: fcaq
   status:
-  - brain_only
+  - unvalidated
 fnd6_newqv1300_gdwlq:
   dataset: fundamental6
   kind: MATRIX
-  family: brain_only
-  params: {}
+  family: compustat_item
+  params:
+    table: q
+    item: gdwlq
   status:
-  - brain_only
+  - unvalidated
 fnd6_newqv1300_glcea12:
   dataset: fundamental6
   kind: MATRIX
-  family: brain_only
-  params: {}
+  family: compustat_item
+  params:
+    table: q
+    item: glcea12
   status:
-  - brain_only
+  - unvalidated
 fnd6_newqv1300_glced12:
   dataset: fundamental6
   kind: MATRIX
-  family: brain_only
-  params: {}
+  family: compustat_item
+  params:
+    table: q
+    item: glced12
   status:
-  - brain_only
+  - unvalidated
 fnd6_newqv1300_glceeps12:
   dataset: fundamental6
   kind: MATRIX
-  family: brain_only
-  params: {}
+  family: compustat_item
+  params:
+    table: q
+    item: glceeps12
   status:
-  - brain_only
+  - unvalidated
 fnd6_newqv1300_ibadj12:
   dataset: fundamental6
   kind: MATRIX
-  family: brain_only
-  params: {}
+  family: compustat_item
+  params:
+    table: q
+    item: ibadj12
   status:
-  - brain_only
+  - unvalidated
 fnd6_newqv1300_ibadjq:
   dataset: fundamental6
   kind: MATRIX
-  family: brain_only
-  params: {}
+  family: compustat_item
+  params:
+    table: q
+    item: ibadjq
   status:
-  - brain_only
+  - unvalidated
 fnd6_newqv1300_ibcomq:
   dataset: fundamental6
   kind: MATRIX
-  family: brain_only
-  params: {}
+  family: compustat_item
+  params:
+    table: q
+    item: ibcomq
   status:
-  - brain_only
+  - unvalidated
 fnd6_newqv1300_ibmiiq:
   dataset: fundamental6
   kind: MATRIX
-  family: brain_only
-  params: {}
+  family: compustat_item
+  params:
+    table: q
+    item: ibmiiq
   status:
-  - brain_only
+  - unvalidated
 fnd6_newqv1300_ibq:
   dataset: fundamental6
   kind: MATRIX
-  family: brain_only
-  params: {}
+  family: compustat_item
+  params:
+    table: q
+    item: ibq
   status:
-  - brain_only
+  - unvalidated
 fnd6_newqv1300_icaptq:
   dataset: fundamental6
   kind: MATRIX
-  family: brain_only
-  params: {}
+  family: compustat_item
+  params:
+    table: q
+    item: icaptq
   status:
-  - brain_only
+  - unvalidated
 fnd6_newqv1300_intanoq:
   dataset: fundamental6
   kind: MATRIX
-  family: brain_only
-  params: {}
+  family: compustat_item
+  params:
+    table: q
+    item: intanoq
   status:
-  - brain_only
+  - unvalidated
 fnd6_newqv1300_intanq:
   dataset: fundamental6
   kind: MATRIX
-  family: brain_only
-  params: {}
+  family: compustat_item
+  params:
+    table: q
+    item: intanq
   status:
-  - brain_only
+  - unvalidated
 fnd6_newqv1300_invfgq:
   dataset: fundamental6
   kind: MATRIX
-  family: brain_only
-  params: {}
+  family: compustat_item
+  params:
+    table: q
+    item: invfgq
   status:
-  - brain_only
+  - unvalidated
 fnd6_newqv1300_invoq:
   dataset: fundamental6
   kind: MATRIX
-  family: brain_only
-  params: {}
+  family: compustat_item
+  params:
+    table: q
+    item: invoq
   status:
-  - brain_only
+  - unvalidated
 fnd6_newqv1300_invrmq:
   dataset: fundamental6
   kind: MATRIX
-  family: brain_only
-  params: {}
+  family: compustat_item
+  params:
+    table: q
+    item: invrmq
   status:
-  - brain_only
+  - unvalidated
 fnd6_newqv1300_invtq:
   dataset: fundamental6
   kind: MATRIX
-  family: brain_only
-  params: {}
+  family: compustat_item
+  params:
+    table: q
+    item: invtq
   status:
-  - brain_only
+  - unvalidated
 fnd6_newqv1300_invwipq:
   dataset: fundamental6
   kind: MATRIX
-  family: brain_only
-  params: {}
+  family: compustat_item
+  params:
+    table: q
+    item: invwipq
   status:
-  - brain_only
+  - unvalidated
 fnd6_newqv1300_ivltq:
   dataset: fundamental6
   kind: MATRIX
-  family: brain_only
-  params: {}
+  family: compustat_item
+  params:
+    table: q
+    item: ivltq
   status:
-  - brain_only
+  - unvalidated
 fnd6_newqv1300_ivstq:
   dataset: fundamental6
   kind: MATRIX
-  family: brain_only
-  params: {}
+  family: compustat_item
+  params:
+    table: q
+    item: ivstq
   status:
-  - brain_only
+  - unvalidated
 fnd6_newqv1300_lcoq:
   dataset: fundamental6
   kind: MATRIX
-  family: brain_only
-  params: {}
+  family: compustat_item
+  params:
+    table: q
+    item: lcoq
   status:
-  - brain_only
+  - unvalidated
 fnd6_newqv1300_lltq:
   dataset: fundamental6
   kind: MATRIX
-  family: brain_only
-  params: {}
+  family: compustat_item
+  params:
+    table: q
+    item: lltq
   status:
-  - brain_only
+  - unvalidated
 fnd6_newqv1300_lnoq:
   dataset: fundamental6
   kind: MATRIX
-  family: brain_only
-  params: {}
+  family: compustat_item
+  params:
+    table: q
+    item: lnoq
   status:
-  - brain_only
+  - unvalidated
 fnd6_newqv1300_lol2q:
   dataset: fundamental6
   kind: MATRIX
-  family: brain_only
-  params: {}
+  family: compustat_item
+  params:
+    table: q
+    item: lol2q
   status:
-  - brain_only
+  - unvalidated
 fnd6_newqv1300_loq:
   dataset: fundamental6
   kind: MATRIX
-  family: brain_only
-  params: {}
+  family: compustat_item
+  params:
+    table: q
+    item: loq
   status:
-  - brain_only
+  - unvalidated
 fnd6_newqv1300_loxdrq:
   dataset: fundamental6
   kind: MATRIX
-  family: brain_only
-  params: {}
+  family: compustat_item
+  params:
+    table: q
+    item: loxdrq
   status:
-  - brain_only
+  - unvalidated
 fnd6_newqv1300_lqpl1q:
   dataset: fundamental6
   kind: MATRIX
-  family: brain_only
-  params: {}
+  family: compustat_item
+  params:
+    table: q
+    item: lqpl1q
   status:
-  - brain_only
+  - unvalidated
 fnd6_newqv1300_lseq:
   dataset: fundamental6
   kind: MATRIX
-  family: brain_only
-  params: {}
+  family: compustat_item
+  params:
+    table: q
+    item: lseq
   status:
-  - brain_only
+  - unvalidated
 fnd6_newqv1300_ltmibq:
   dataset: fundamental6
   kind: MATRIX
-  family: brain_only
-  params: {}
+  family: compustat_item
+  params:
+    table: q
+    item: ltmibq
   status:
-  - brain_only
+  - unvalidated
 fnd6_newqv1300_lul3q:
   dataset: fundamental6
   kind: MATRIX
-  family: brain_only
-  params: {}
+  family: compustat_item
+  params:
+    table: q
+    item: lul3q
   status:
-  - brain_only
+  - unvalidated
 fnd6_newqv1300_mibnq:
   dataset: fundamental6
   kind: MATRIX
-  family: brain_only
-  params: {}
+  family: compustat_item
+  params:
+    table: q
+    item: mibnq
   status:
-  - brain_only
+  - unvalidated
 fnd6_newqv1300_mibtq:
   dataset: fundamental6
   kind: MATRIX
-  family: brain_only
-  params: {}
+  family: compustat_item
+  params:
+    table: q
+    item: mibtq
   status:
-  - brain_only
+  - unvalidated
 fnd6_newqv1300_miiq:
   dataset: fundamental6
   kind: MATRIX
-  family: brain_only
-  params: {}
+  family: compustat_item
+  params:
+    table: q
+    item: miiq
   status:
-  - brain_only
+  - unvalidated
 fnd6_newqv1300_msaq:
   dataset: fundamental6
   kind: MATRIX
-  family: brain_only
-  params: {}
+  family: compustat_item
+  params:
+    table: q
+    item: msaq
   status:
-  - brain_only
+  - unvalidated
 fnd6_newqv1300_oepf12:
   dataset: fundamental6
   kind: MATRIX
-  family: brain_only
-  params: {}
+  family: compustat_item
+  params:
+    table: q
+    item: oepf12
   status:
-  - brain_only
+  - unvalidated
 fnd6_newqv1300_oepsxq:
   dataset: fundamental6
   kind: MATRIX
-  family: brain_only
-  params: {}
+  family: compustat_item
+  params:
+    table: q
+    item: oepsxq
   status:
-  - brain_only
+  - unvalidated
 fnd6_newqv1300_optfvgrq:
   dataset: fundamental6
   kind: MATRIX
-  family: brain_only
-  params: {}
+  family: compustat_item
+  params:
+    table: q
+    item: optfvgrq
   status:
-  - brain_only
+  - unvalidated
 fnd6_newqv1300_optrfrq:
   dataset: fundamental6
   kind: MATRIX
-  family: brain_only
-  params: {}
+  family: compustat_item
+  params:
+    table: q
+    item: optrfrq
   status:
-  - brain_only
+  - unvalidated
 fnd6_newqv1300_piq:
   dataset: fundamental6
   kind: MATRIX
-  family: brain_only
-  params: {}
+  family: compustat_item
+  params:
+    table: q
+    item: piq
   status:
-  - brain_only
+  - unvalidated
 fnd6_newqv1300_pncq:
   dataset: fundamental6
   kind: MATRIX
-  family: brain_only
-  params: {}
+  family: compustat_item
+  params:
+    table: q
+    item: pncq
   status:
-  - brain_only
+  - unvalidated
 fnd6_newqv1300_ppegtq:
   dataset: fundamental6
   kind: MATRIX
-  family: brain_only
-  params: {}
+  family: compustat_item
+  params:
+    table: q
+    item: ppegtq
   status:
-  - brain_only
+  - unvalidated
 fnd6_newqv1300_ppentq:
   dataset: fundamental6
   kind: MATRIX
-  family: brain_only
-  params: {}
+  family: compustat_item
+  params:
+    table: q
+    item: ppentq
   status:
-  - brain_only
+  - unvalidated
 fnd6_newqv1300_prcaq:
   dataset: fundamental6
   kind: MATRIX
-  family: brain_only
-  params: {}
+  family: compustat_item
+  params:
+    table: q
+    item: prcaq
   status:
-  - brain_only
+  - unvalidated
 fnd6_newqv1300_prcdq:
   dataset: fundamental6
   kind: MATRIX
-  family: brain_only
-  params: {}
+  family: compustat_item
+  params:
+    table: q
+    item: prcdq
   status:
-  - brain_only
+  - unvalidated
 fnd6_newqv1300_prcepsq:
   dataset: fundamental6
   kind: MATRIX
-  family: brain_only
-  params: {}
+  family: compustat_item
+  params:
+    table: q
+    item: prcepsq
   status:
-  - brain_only
+  - unvalidated
 fnd6_newqv1300_prcraq:
   dataset: fundamental6
   kind: MATRIX
-  family: brain_only
-  params: {}
+  family: compustat_item
+  params:
+    table: q
+    item: prcraq
   status:
-  - brain_only
+  - unvalidated
 fnd6_newqv1300_rcpq:
   dataset: fundamental6
   kind: MATRIX
-  family: brain_only
-  params: {}
+  family: compustat_item
+  params:
+    table: q
+    item: rcpq
   status:
-  - brain_only
+  - unvalidated
 fnd6_newqv1300_rdipaq:
   dataset: fundamental6
   kind: MATRIX
-  family: brain_only
-  params: {}
+  family: compustat_item
+  params:
+    table: q
+    item: rdipaq
   status:
-  - brain_only
+  - unvalidated
 fnd6_newqv1300_rdipdq:
   dataset: fundamental6
   kind: MATRIX
-  family: brain_only
-  params: {}
+  family: compustat_item
+  params:
+    table: q
+    item: rdipdq
   status:
-  - brain_only
+  - unvalidated
 fnd6_newqv1300_rdipepsq:
   dataset: fundamental6
   kind: MATRIX
-  family: brain_only
-  params: {}
+  family: compustat_item
+  params:
+    table: q
+    item: rdipepsq
   status:
-  - brain_only
+  - unvalidated
 fnd6_newqv1300_rdipq:
   dataset: fundamental6
   kind: MATRIX
-  family: brain_only
-  params: {}
+  family: compustat_item
+  params:
+    table: q
+    item: rdipq
   status:
-  - brain_only
+  - unvalidated
 fnd6_newqv1300_recdq:
   dataset: fundamental6
   kind: MATRIX
-  family: brain_only
-  params: {}
+  family: compustat_item
+  params:
+    table: q
+    item: recdq
   status:
-  - brain_only
+  - unvalidated
 fnd6_newqv1300_rectaq:
   dataset: fundamental6
   kind: MATRIX
-  family: brain_only
-  params: {}
+  family: compustat_item
+  params:
+    table: q
+    item: rectaq
   status:
-  - brain_only
+  - unvalidated
 fnd6_newqv1300_rectoq:
   dataset: fundamental6
   kind: MATRIX
-  family: brain_only
-  params: {}
+  family: compustat_item
+  params:
+    table: q
+    item: rectoq
   status:
-  - brain_only
+  - unvalidated
 fnd6_newqv1300_rectrq:
   dataset: fundamental6
   kind: MATRIX
-  family: brain_only
-  params: {}
+  family: compustat_item
+  params:
+    table: q
+    item: rectrq
   status:
-  - brain_only
+  - unvalidated
 fnd6_newqv1300_reunaq:
   dataset: fundamental6
   kind: MATRIX
-  family: brain_only
-  params: {}
+  family: compustat_item
+  params:
+    table: q
+    item: reunaq
   status:
-  - brain_only
+  - unvalidated
 fnd6_newqv1300_revtq:
   dataset: fundamental6
   kind: MATRIX
-  family: brain_only
-  params: {}
+  family: compustat_item
+  params:
+    table: q
+    item: revtq
   status:
-  - brain_only
+  - unvalidated
 fnd6_newqv1300_seqoq:
   dataset: fundamental6
   kind: MATRIX
-  family: brain_only
-  params: {}
+  family: compustat_item
+  params:
+    table: q
+    item: seqoq
   status:
-  - brain_only
+  - unvalidated
 fnd6_newqv1300_seqq:
   dataset: fundamental6
   kind: MATRIX
-  family: brain_only
-  params: {}
+  family: compustat_item
+  params:
+    table: q
+    item: seqq
   status:
-  - brain_only
+  - unvalidated
 fnd6_newqv1300_spcedpq:
   dataset: fundamental6
   kind: MATRIX
-  family: brain_only
-  params: {}
+  family: compustat_item
+  params:
+    table: q
+    item: spcedpq
   status:
-  - brain_only
+  - unvalidated
 fnd6_newqv1300_spcedq:
   dataset: fundamental6
   kind: MATRIX
-  family: brain_only
-  params: {}
+  family: compustat_item
+  params:
+    table: q
+    item: spcedq
   status:
-  - brain_only
+  - unvalidated
 fnd6_newqv1300_spceepsp12:
   dataset: fundamental6
   kind: MATRIX
-  family: brain_only
-  params: {}
+  family: compustat_item
+  params:
+    table: q
+    item: spceepsp12
   status:
-  - brain_only
+  - unvalidated
 fnd6_newqv1300_spceepspq:
   dataset: fundamental6
   kind: MATRIX
-  family: brain_only
-  params: {}
+  family: compustat_item
+  params:
+    table: q
+    item: spceepspq
   status:
-  - brain_only
+  - unvalidated
 fnd6_newqv1300_spceepsq:
   dataset: fundamental6
   kind: MATRIX
-  family: brain_only
-  params: {}
+  family: compustat_item
+  params:
+    table: q
+    item: spceepsq
   status:
-  - brain_only
+  - unvalidated
 fnd6_newqv1300_spcep12:
   dataset: fundamental6
   kind: MATRIX
-  family: brain_only
-  params: {}
+  family: compustat_item
+  params:
+    table: q
+    item: spcep12
   status:
-  - brain_only
+  - unvalidated
 fnd6_newqv1300_spcepd12:
   dataset: fundamental6
   kind: MATRIX
-  family: brain_only
-  params: {}
+  family: compustat_item
+  params:
+    table: q
+    item: spcepd12
   status:
-  - brain_only
+  - unvalidated
 fnd6_newqv1300_spcepq:
   dataset: fundamental6
   kind: MATRIX
-  family: brain_only
-  params: {}
+  family: compustat_item
+  params:
+    table: q
+    item: spcepq
   status:
-  - brain_only
+  - unvalidated
 fnd6_newqv1300_spceq:
   dataset: fundamental6
   kind: MATRIX
-  family: brain_only
-  params: {}
+  family: compustat_item
+  params:
+    table: q
+    item: spceq
   status:
-  - brain_only
+  - unvalidated
 fnd6_newqv1300_spiq:
   dataset: fundamental6
   kind: MATRIX
-  family: brain_only
-  params: {}
+  family: compustat_item
+  params:
+    table: q
+    item: spiq
   status:
-  - brain_only
+  - unvalidated
 fnd6_newqv1300_stkcoq:
   dataset: fundamental6
   kind: MATRIX
-  family: brain_only
-  params: {}
+  family: compustat_item
+  params:
+    table: q
+    item: stkcoq
   status:
-  - brain_only
+  - unvalidated
 fnd6_newqv1300_stkcpaq:
   dataset: fundamental6
   kind: MATRIX
-  family: brain_only
-  params: {}
+  family: compustat_item
+  params:
+    table: q
+    item: stkcpaq
   status:
-  - brain_only
+  - unvalidated
 fnd6_newqv1300_teqq:
   dataset: fundamental6
   kind: MATRIX
-  family: brain_only
-  params: {}
+  family: compustat_item
+  params:
+    table: q
+    item: teqq
   status:
-  - brain_only
+  - unvalidated
 fnd6_newqv1300_tfvaq:
   dataset: fundamental6
   kind: MATRIX
-  family: brain_only
-  params: {}
+  family: compustat_item
+  params:
+    table: q
+    item: tfvaq
   status:
-  - brain_only
+  - unvalidated
 fnd6_newqv1300_tfvceq:
   dataset: fundamental6
   kind: MATRIX
-  family: brain_only
-  params: {}
+  family: compustat_item
+  params:
+    table: q
+    item: tfvceq
   status:
-  - brain_only
+  - unvalidated
 fnd6_newqv1300_tfvlq:
   dataset: fundamental6
   kind: MATRIX
-  family: brain_only
-  params: {}
+  family: compustat_item
+  params:
+    table: q
+    item: tfvlq
   status:
-  - brain_only
+  - unvalidated
 fnd6_newqv1300_tstknq:
   dataset: fundamental6
   kind: MATRIX
-  family: brain_only
-  params: {}
+  family: compustat_item
+  params:
+    table: q
+    item: tstknq
   status:
-  - brain_only
+  - unvalidated
 fnd6_newqv1300_tstkq:
   dataset: fundamental6
   kind: MATRIX
-  family: brain_only
-  params: {}
+  family: compustat_item
+  params:
+    table: q
+    item: tstkq
   status:
-  - brain_only
+  - unvalidated
 fnd6_newqv1300_txdbaq:
   dataset: fundamental6
   kind: MATRIX
-  family: brain_only
-  params: {}
+  family: compustat_item
+  params:
+    table: q
+    item: txdbaq
   status:
-  - brain_only
+  - unvalidated
 fnd6_newqv1300_txdbq:
   dataset: fundamental6
   kind: MATRIX
-  family: brain_only
-  params: {}
+  family: compustat_item
+  params:
+    table: q
+    item: txdbq
   status:
-  - brain_only
+  - unvalidated
 fnd6_newqv1300_txdiq:
   dataset: fundamental6
   kind: MATRIX
-  family: brain_only
-  params: {}
+  family: compustat_item
+  params:
+    table: q
+    item: txdiq
   status:
-  - brain_only
+  - unvalidated
 fnd6_newqv1300_txditcq:
   dataset: fundamental6
   kind: MATRIX
-  family: brain_only
-  params: {}
+  family: compustat_item
+  params:
+    table: q
+    item: txditcq
   status:
-  - brain_only
+  - unvalidated
 fnd6_newqv1300_txpq:
   dataset: fundamental6
   kind: MATRIX
-  family: brain_only
-  params: {}
+  family: compustat_item
+  params:
+    table: q
+    item: txpq
   status:
-  - brain_only
+  - unvalidated
 fnd6_newqv1300_txtq:
   dataset: fundamental6
   kind: MATRIX
-  family: brain_only
-  params: {}
+  family: compustat_item
+  params:
+    table: q
+    item: txtq
   status:
-  - brain_only
+  - unvalidated
 fnd6_newqv1300_txwq:
   dataset: fundamental6
   kind: MATRIX
-  family: brain_only
-  params: {}
+  family: compustat_item
+  params:
+    table: q
+    item: txwq
   status:
-  - brain_only
+  - unvalidated
 fnd6_newqv1300_wcapq:
   dataset: fundamental6
   kind: MATRIX
-  family: brain_only
-  params: {}
+  family: compustat_item
+  params:
+    table: q
+    item: wcapq
   status:
-  - brain_only
+  - unvalidated
 fnd6_newqv1300_xintq:
   dataset: fundamental6
   kind: MATRIX
-  family: brain_only
-  params: {}
+  family: compustat_item
+  params:
+    table: q
+    item: xintq
   status:
-  - brain_only
+  - unvalidated
 fnd6_newqv1300_xoprq:
   dataset: fundamental6
   kind: MATRIX
-  family: brain_only
-  params: {}
+  family: compustat_item
+  params:
+    table: q
+    item: xoprq
   status:
-  - brain_only
+  - unvalidated
 fnd6_newqv1300_xoptdq:
   dataset: fundamental6
   kind: MATRIX
-  family: brain_only
-  params: {}
+  family: compustat_item
+  params:
+    table: q
+    item: xoptdq
   status:
-  - brain_only
+  - unvalidated
 fnd6_newqv1300_xoptepsq:
   dataset: fundamental6
   kind: MATRIX
-  family: brain_only
-  params: {}
+  family: compustat_item
+  params:
+    table: q
+    item: xoptepsq
   status:
-  - brain_only
+  - unvalidated
 fnd6_newqv1300_xoptq:
   dataset: fundamental6
   kind: MATRIX
-  family: brain_only
-  params: {}
+  family: compustat_item
+  params:
+    table: q
+    item: xoptq
   status:
-  - brain_only
+  - unvalidated
 fnd6_newqv1300_xrdq:
   dataset: fundamental6
   kind: MATRIX
-  family: brain_only
-  params: {}
+  family: compustat_item
+  params:
+    table: q
+    item: xrdq
   status:
-  - brain_only
+  - unvalidated
 fnd6_newqv1300_xsgaq:
   dataset: fundamental6
   kind: MATRIX
-  family: brain_only
-  params: {}
+  family: compustat_item
+  params:
+    table: q
+    item: xsgaq
   status:
-  - brain_only
+  - unvalidated
 fnd6_niadj:
   dataset: fundamental6
   kind: MATRIX
@@ -18572,45 +19104,57 @@ income:
 income_beforeextra:
   dataset: fundamental6
   kind: MATRIX
-  family: brain_only
-  params: {}
+  family: compustat_expr
+  params:
+    table: q
+    expr: ibq
   status:
-  - brain_only
+  - unvalidated
 income_tax:
   dataset: fundamental6
   kind: MATRIX
-  family: brain_only
-  params: {}
+  family: compustat_expr
+  params:
+    table: q
+    expr: txtq
   status:
-  - brain_only
+  - unvalidated
 interest_expense:
   dataset: fundamental6
   kind: MATRIX
-  family: brain_only
-  params: {}
+  family: compustat_expr
+  params:
+    table: q
+    expr: xintq
   status:
-  - brain_only
+  - unvalidated
 inventory:
   dataset: fundamental6
   kind: MATRIX
-  family: brain_only
-  params: {}
+  family: compustat_expr
+  params:
+    table: q
+    expr: invtq
   status:
-  - brain_only
+  - unvalidated
 inventory_turnover:
   dataset: fundamental6
   kind: MATRIX
-  family: brain_only
-  params: {}
+  family: compustat_expr
+  params:
+    table: q
+    expr: cogsq / invtq
   status:
-  - brain_only
+  - unvalidated
 invested_capital:
   dataset: fundamental6
   kind: MATRIX
-  family: brain_only
-  params: {}
+  family: compustat_expr
+  params:
+    table: q
+    expr: icaptq
   status:
-  - brain_only
+  - unvalidated
 liabilities:
   dataset: fundamental6
   kind: MATRIX
@@ -18650,52 +19194,66 @@ operating_income:
 ppent:
   dataset: fundamental6
   kind: MATRIX
-  family: brain_only
-  params: {}
+  family: compustat_expr
+  params:
+    table: q
+    expr: ppentq
   status:
-  - brain_only
+  - unvalidated
 pretax_income:
   dataset: fundamental6
   kind: MATRIX
-  family: brain_only
-  params: {}
+  family: compustat_expr
+  params:
+    table: q
+    expr: piq
   status:
-  - brain_only
+  - unvalidated
 rd_expense:
   dataset: fundamental6
   kind: MATRIX
-  family: brain_only
-  params: {}
+  family: compustat_expr
+  params:
+    table: q
+    expr: xrdq
   status:
-  - brain_only
+  - unvalidated
 receivable:
   dataset: fundamental6
   kind: MATRIX
-  family: brain_only
-  params: {}
+  family: compustat_expr
+  params:
+    table: q
+    expr: rectq
   status:
-  - brain_only
+  - unvalidated
 retained_earnings:
   dataset: fundamental6
   kind: MATRIX
-  family: brain_only
-  params: {}
+  family: compustat_expr
+  params:
+    table: q
+    expr: req
   status:
-  - brain_only
+  - unvalidated
 return_assets:
   dataset: fundamental6
   kind: MATRIX
-  family: brain_only
-  params: {}
+  family: compustat_expr
+  params:
+    table: q
+    expr: niq / atq
   status:
-  - brain_only
+  - unvalidated
 return_equity:
   dataset: fundamental6
   kind: MATRIX
-  family: brain_only
-  params: {}
+  family: compustat_expr
+  params:
+    table: q
+    expr: niq / ceqq
   status:
-  - brain_only
+  - unvalidated
 revenue:
   dataset: fundamental6
   kind: MATRIX
@@ -18724,24 +19282,30 @@ sales_growth:
 sales_ps:
   dataset: fundamental6
   kind: MATRIX
-  family: brain_only
-  params: {}
+  family: compustat_expr
+  params:
+    table: q
+    expr: saleq / cshoq
   status:
-  - brain_only
+  - unvalidated
 sga_expense:
   dataset: fundamental6
   kind: MATRIX
-  family: brain_only
-  params: {}
+  family: compustat_expr
+  params:
+    table: q
+    expr: xsgaq
   status:
-  - brain_only
+  - unvalidated
 working_capital:
   dataset: fundamental6
   kind: MATRIX
-  family: brain_only
-  params: {}
+  family: compustat_expr
+  params:
+    table: q
+    expr: wcapq
   status:
-  - brain_only
+  - unvalidated
 beta_last_30_days_spy:
   dataset: model51
   kind: MATRIX

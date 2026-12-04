@@ -6,9 +6,10 @@ from __future__ import annotations
 import csv
 import re
 import sys
+from dataclasses import replace
 from pathlib import Path
 
-from alphalab.fields.field_map import FIELD_MAP_PATH, FieldSpec, dump_field_map
+from alphalab.fields.field_map import FIELD_MAP_PATH, FieldSpec, dump_field_map, load_field_map
 
 IBES_MEASURES = {"EPS", "BPS", "CPS", "CPX", "CSH", "DPS", "EBI", "EBS", "EBT", "ENT", "FFO", "GPS", "GRM",
                  "NAV", "NDT", "NET", "OPR", "PRE", "ROA", "ROE", "SAL"}
@@ -24,13 +25,24 @@ TOKEN_MAP = {"eps": "EPS", "epsr": "GPS", "ptp": "PRE", "netprofit": "NET", "ebi
 NAMED_EXPR = {
     "assets": ("q", "atq"), "liabilities": ("q", "ltq"), "equity": ("q", "ceqq"), "sales": ("q", "saleq"),
     "revenue": ("q", "revtq"), "operating_income": ("q", "oiadpq"), "ebitda": ("q", "oibdpq"),
-    "ebit": ("q", "oiadpq"), "income": ("q", "niq"), "eps": ("q", "epspxq"), "cash": ("q", "cheq"),
+    "ebit": ("q", "oiadpq"), "income": ("q", "niq"), "eps": ("q", "epspxq"),
+    "cash": ("q", "chq"), "cash_st": ("q", "cheq"),  # Cash vs Cash and Short-Term Investments
     "debt": ("q", "dlttq + dlcq"), "debt_lt": ("q", "dlttq"), "debt_st": ("q", "dlcq"),
     "assets_curr": ("q", "actq"), "liabilities_curr": ("q", "lctq"), "goodwill": ("q", "gdwlq"),
     "cogs": ("q", "cogsq"), "operating_expense": ("q", "xoprq"),
     # cash-flow fields are annual (batch 6: cashflow_op = annual oancf, not de-YTD'd oancfy; cashflow = chech,
     # the change in cash, not ib + dp); capex shares cashflow_op's recipe path
     "cashflow_op": ("a", "oancf"), "capex": ("a", "capx"), "cashflow": ("a", "chech"),
+    "cashflow_fin": ("a", "fincf"), "cashflow_invst": ("a", "ivncf"), "cashflow_dividends": ("a", "dv"),
+    # balance sheet / income statement: quarterly, like the replicated named fields
+    "ppent": ("q", "ppentq"), "inventory": ("q", "invtq"), "receivable": ("q", "rectq"),
+    "sga_expense": ("q", "xsgaq"), "retained_earnings": ("q", "req"), "pretax_income": ("q", "piq"),
+    "income_tax": ("q", "txtq"), "income_beforeextra": ("q", "ibq"), "working_capital": ("q", "wcapq"),
+    "invested_capital": ("q", "icaptq"), "depre_amort": ("q", "dpq"), "rd_expense": ("q", "xrdq"),
+    "interest_expense": ("q", "xintq"), "employee": ("a", "emp"), "bookvalue_ps": ("a", "bkvlps"),
+    # ratios on one quarter (first reading; probes decide)
+    "return_equity": ("q", "niq / ceqq"), "return_assets": ("q", "niq / atq"), "current_ratio": ("q", "actq / lctq"),
+    "inventory_turnover": ("q", "cogsq / invtq"), "sales_ps": ("q", "saleq / cshoq"),
     "enterprise_value": ("q", "cap_mm + dlttq + dlcq - cheq"),
 }
 
@@ -40,6 +52,9 @@ _RISK = re.compile(r"^(beta|correlation|systematic_risk|unsystematic_risk)_last_
 _RISK_KIND = {"beta": "beta", "correlation": "correlation", "systematic_risk": "systematic",
               "unsystematic_risk": "unsystematic"}
 _FY2 = re.compile(r"\bFY2\b", re.I)
+# Compustat views: fnd6_<view>v<n>_<item> (newqv1300, cptnewqv1300 quarterly; newa1v1300, newa2v1300 annual)
+_VIEW = re.compile(r"^fnd6_(newq|cptnewq|newa1|newa2)v\d+_([a-z0-9]+)$")
+_VIEW_TABLE = {"newq": "q", "cptnewq": "q", "newa1": "a", "newa2": "a"}
 
 
 def _measure(tokens: list[str], ibes_measures: set[str]) -> str | None:
@@ -92,6 +107,9 @@ def _fundamental(fid: str, kind: str, snap: dict[str, set[str]]) -> tuple[str, d
                 if item in snap.get(t, set()):
                     return "compustat_events", {"table": t, "item": item}
         return "brain_only", {}
+    if mv := _VIEW.match(fid):
+        t, item = _VIEW_TABLE[mv.group(1)], mv.group(2)
+        return ("compustat_item", {"table": t, "item": item}) if item in snap.get(t, set()) else ("brain_only", {})
     if fid.startswith("fnd6_"):
         x = fid[5:]
         for t in ("a", "q"):
@@ -131,6 +149,17 @@ def seed_field_map(catalog_csv: Path, ibes_measures: set[str],
     return out
 
 
+def keep_statuses(new: dict[str, FieldSpec], old: dict[str, FieldSpec]) -> dict[str, FieldSpec]:
+    """A re-seed keeps each field's earlier status when its recipe (dataset, kind, family, params) is unchanged; a
+    new or changed recipe stays as seeded (its old status no longer holds)."""
+    out = {}
+    for fid, s in new.items():
+        o = old.get(fid)
+        same = o is not None and (o.dataset, o.kind, o.family, o.params) == (s.dataset, s.kind, s.family, s.params)
+        out[fid] = replace(s, status=o.status) if same else s
+    return out
+
+
 def _columns(lake, prefix: str) -> set[str]:
     import pyarrow.parquet as pq
 
@@ -146,6 +175,8 @@ def main(argv: list[str] | None = None) -> None:
     snap = {"q": _columns(lake, "data/wrds_us/comp_snapshot/wrds_csq_pit/"),
             "a": _columns(lake, "data/wrds_us/comp_snapshot/wrds_csa_pit/")}
     specs = seed_field_map(Path(argv[0]), IBES_MEASURES, snap)
+    if FIELD_MAP_PATH.exists():  # keep validated statuses of recipes that did not change
+        specs = keep_statuses(specs, load_field_map(FIELD_MAP_PATH))
     dump_field_map(specs, FIELD_MAP_PATH)
     print(f"{len(specs)} fields -> {FIELD_MAP_PATH}")
 

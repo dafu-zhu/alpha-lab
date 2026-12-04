@@ -243,6 +243,9 @@ def test_family_key_follows_the_recipe_sub_path():
     assert k("e", "compustat_expr", table="q", expr="cap_mm + dlttq + dlcq - cheq")[2:] == ("q", "cap")
     assert k("f", "compustat_expr", table="q", expr="dlttq + dlcq")[2:] == ("q", "plain")
     assert k("g", "compustat_expr", table="a", expr="ib + dp")[2:] == ("a", "plain")
+    # a Compustat view prefix (fnd6_newqv1300_<item>) is its own family; plain fnd6_<item> keys are unchanged
+    assert k("fnd6_newqv1300_atq", "compustat_item", table="q", item="atq")[2:] == ("q", "plain", "fnd6_newqv1300")
+    assert k("fnd6_atq", "compustat_item", table="q", item="atq")[2:] == ("q", "plain")
     assert k("fnd6_newqeventv110_actq", "compustat_events", vector=True, table="q", item="actq")[2:] == (
         "q", "fnd6_newqeventv110")
     assert k("fnd6_eventv110_atq", "compustat_events", vector=True, table="q", item="atq")[3] == "fnd6_eventv110"

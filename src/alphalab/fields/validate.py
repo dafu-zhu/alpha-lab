@@ -43,13 +43,17 @@ def _fnd6_tag(table: str, names: set[str]) -> str:
 def family_key(spec: FieldSpec) -> tuple:
     """The status-inheritance group: dataset, family and the recipe sub-path a probe can validate.
 
-    compustat_item: table + ytd/plain; compustat_expr: table + ytd/cap/plain; compustat_events: table + the id
-    prefix before the item; ibes_stat: fpi + stat; ibes_actual: pdicity; ibes_guidance: pdicity + stat; ibes_flag:
+    compustat_item: table + ytd/plain (+ the id prefix of a Compustat view, ``fnd6_newqv1300_<item>``);
+    compustat_expr: table + ytd/cap/plain; compustat_events: table + the id prefix before the item; ibes_stat: fpi + stat; ibes_actual: pdicity; ibes_guidance: pdicity + stat; ibes_flag:
     fpi; risk: kind + form. Other families: (dataset, family).
     """
     p, fam = spec.params, spec.family
     if fam == "compustat_item":
-        sub: tuple = (p.get("table"), _fnd6_tag(str(p.get("table")), {str(p.get("item", "")).lower()}))
+        item = str(p.get("item", "")).lower()
+        sub: tuple = (p.get("table"), _fnd6_tag(str(p.get("table")), {item}))
+        view = spec.id[: -len(item) - 1] if item and spec.id.endswith("_" + item) else "fnd6"
+        if view != "fnd6":  # a Compustat view is validated on its own
+            sub += (view,)
     elif fam == "compustat_expr":
         sub = (p.get("table"), _fnd6_tag(str(p.get("table")), {n.lower() for n in _NAME.findall(str(p.get("expr")))}))
     elif fam == "compustat_events":
