@@ -307,7 +307,9 @@ def _cmd_sim_alpha101(args) -> int:
 
 
 def _configure_fields_probes(parser) -> None:
-    parser.add_argument("--per-family", type=int, default=3, help="Built fields probed per family (top by alphaCount)")
+    parser.add_argument("--per-family", type=int, default=3,
+                        help="Built fields probed per family (top by alphaCount); fewer (2, then 1) when the batch "
+                             "would exceed 120 probes")
 
 
 def _cmd_fields_probes(args) -> int:

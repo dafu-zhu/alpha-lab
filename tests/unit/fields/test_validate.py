@@ -183,3 +183,56 @@ def test_cli_fields_score_without_a_manifest_exits_1(tmp_path, monkeypatch, caps
     monkeypatch.setattr(calibrate, "CALIB_DIR", tmp_path)
     assert cli._run_subcommand(["fields", "score"]) == 1
     assert "batch6.csv not found" in capsys.readouterr().out
+
+
+def test_family_key_follows_the_recipe_sub_path():
+    from alphalab.fields.validate import family_key
+
+    def k(fid, family, dataset="fundamental6", vector=False, **params):
+        return family_key(FieldSpec(fid, dataset, "VECTOR" if vector else "MATRIX", family, params, ("unvalidated",)))
+
+    # fundamental6: table, and the YTD / cap-join / plain paths
+    assert k("a", "compustat_item", table="q", item="atq") == ("fundamental6", "compustat_item", "q", "plain")
+    assert k("b", "compustat_item", table="a", item="at") == ("fundamental6", "compustat_item", "a", "plain")
+    assert k("c", "compustat_item", table="q", item="capxy")[2:] == ("q", "ytd")
+    assert k("d", "compustat_expr", table="q", expr="oancfy")[2:] == ("q", "ytd")
+    assert k("e", "compustat_expr", table="q", expr="cap_mm + dlttq + dlcq - cheq")[2:] == ("q", "cap")
+    assert k("f", "compustat_expr", table="q", expr="dlttq + dlcq")[2:] == ("q", "plain")
+    assert k("g", "compustat_expr", table="a", expr="ib + dp")[2:] == ("a", "plain")
+    assert k("fnd6_newqeventv110_actq", "compustat_events", vector=True, table="q", item="actq")[2:] == (
+        "q", "fnd6_newqeventv110")
+    assert k("fnd6_eventv110_atq", "compustat_events", vector=True, table="q", item="atq")[3] == "fnd6_eventv110"
+    # analyst4: horizon / stat / periodicity
+    a4 = {"dataset": "analyst4"}
+    assert k("s1", "ibes_stat", **a4, measure="EPS", fpi=1, stat="mean")[2:] == ("fpi1", "mean")
+    assert k("s6", "ibes_stat", **a4, measure="EPS", fpi=6, stat="mean")[2:] == ("fpi6", "mean")
+    assert k("s7", "ibes_stat", **a4, measure="SAL", fpi=1, stat="high")[2:] == ("fpi1", "high")
+    assert k("v1", "ibes_actual", **a4, measure="EPS", pdicity="QTR")[2:] == ("QTR",)
+    assert k("g1", "ibes_guidance", **a4, measure="EPS", pdicity="ANN", stat="mid")[2:] == ("ANN", "mid")
+    assert k("x1", "ibes_flag", **a4, measure="EPS", fpi=1)[2:] == ("fpi1",)
+    # model51: kind and form
+    m51 = {"dataset": "model51"}
+    assert k("r1", "risk", **m51, kind="beta", window=30, form="share")[2:] == ("beta", "share")
+    assert k("r2", "risk", **m51, kind="correlation", window=90, form="share")[2:] == ("correlation", "share")
+    assert k("r3", "risk", **m51, kind="beta", window=60, form="share") == k("r1", "risk", **m51, kind="beta",
+                                                                              window=30, form="share")
+
+
+def test_manifest_cap_takes_fewer_fields_per_family(tmp_path):
+    specs = {}
+    for fam in range(25):
+        for j in range(3):
+            fid = f"f{fam}_{j}"
+            specs[fid] = _spec(fid, "ibes_stat", "analyst4", params={"measure": "EPS", "fpi": 1, "stat": f"s{fam}"})
+    cat = tmp_path / "cat.csv"
+    cat.write_text("id,dataset.id,type,alphaCount\n" + "\n".join(f"{f},d,MATRIX,{i}" for i, f in enumerate(specs)),
+                   encoding="utf-8")
+    # 25 families x 3 fields x 2 probes = 150 > 120 -> 2 per family = 100
+    m = probe_manifest(specs, cat)
+    assert m.height == 100 and m.group_by("group").agg(pl.col("field").n_unique())["field"].to_list() == [2] * 25
+    assert set(m.filter(pl.col("group") == "analyst4:ibes_stat:fpi1:s0")["field"]) == {"f0_2", "f0_1"}  # top count
+    # 2 per family still too many -> 1 per family
+    assert probe_manifest(specs, cat, max_probes=60).height == 50
+    # within the cap the requested per_family stands; below 1 it never goes
+    assert probe_manifest(specs, cat, max_probes=150).height == 150
+    assert probe_manifest(specs, cat, max_probes=10).height == 50

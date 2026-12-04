@@ -7,6 +7,7 @@ Scores never reach the committed YAML: it only receives statuses; per-probe numb
 from __future__ import annotations
 
 import math
+import re
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import replace
 from pathlib import Path
@@ -20,6 +21,9 @@ APPROXIMATED_CORR = 0.80
 _RANK = {"replicated": 2, "approximated": 1, "fail": 0}
 _VALIDITY = {"replicated", "approximated", "unvalidated"}
 ROUND_SIZE = 10
+MAX_PROBES = 120  # manifest cap: above it, fewer fields per family (3, then 2, then 1)
+_NAME = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
+CAP_TOKEN = "cap_mm"  # features_fnd6.CAP_TOKEN (not imported: that module pulls the lake client)
 
 
 def _buildable(spec: FieldSpec) -> bool:
@@ -27,9 +31,43 @@ def _buildable(spec: FieldSpec) -> bool:
     return spec.family != "brain_only" and "brain_only" not in spec.status
 
 
+def _fnd6_tag(table: str, names: set[str]) -> str:
+    """Recipe path of a fundamental6 MATRIX field: ``ytd`` (a quarterly item ending in ``y``, differenced within the
+    fiscal year: ``features_fnd6._is_ytd``), else ``cap`` (joins the session's ``cap_mm``), else ``plain``."""
+    if table == "q" and any(n.endswith("y") for n in names if n != CAP_TOKEN):
+        return "ytd"
+    return "cap" if CAP_TOKEN in names else "plain"
+
+
 def family_key(spec: FieldSpec) -> tuple:
-    return (spec.dataset, spec.family, spec.params.get("form")) if spec.family == "risk" \
-        else (spec.dataset, spec.family)
+    """The status-inheritance group: dataset, family and the recipe sub-path a probe can validate.
+
+    compustat_item: table + ytd/plain; compustat_expr: table + ytd/cap/plain; compustat_events: table + the id
+    prefix before the item; ibes_stat: fpi + stat; ibes_actual: pdicity; ibes_guidance: pdicity + stat; ibes_flag:
+    fpi; risk: kind + form. Other families: (dataset, family).
+    """
+    p, fam = spec.params, spec.family
+    if fam == "compustat_item":
+        sub: tuple = (p.get("table"), _fnd6_tag(str(p.get("table")), {str(p.get("item", "")).lower()}))
+    elif fam == "compustat_expr":
+        sub = (p.get("table"), _fnd6_tag(str(p.get("table")), {n.lower() for n in _NAME.findall(str(p.get("expr")))}))
+    elif fam == "compustat_events":
+        item = str(p.get("item", ""))
+        prefix = spec.id[: -len(item) - 1] if item and spec.id.endswith("_" + item) else spec.id
+        sub = (p.get("table"), prefix)
+    elif fam == "ibes_stat":
+        sub = (f"fpi{p.get('fpi')}", p.get("stat"))
+    elif fam == "ibes_actual":
+        sub = (p.get("pdicity"),)
+    elif fam == "ibes_guidance":
+        sub = (p.get("pdicity"), p.get("stat"))
+    elif fam == "ibes_flag":
+        sub = (f"fpi{p.get('fpi')}",)
+    elif fam == "risk":
+        sub = (p.get("kind"), p.get("form"))
+    else:
+        sub = ()
+    return (spec.dataset, fam, *sub)
 
 
 def _group_label(key: tuple) -> str:
@@ -41,16 +79,26 @@ def _probes(spec: FieldSpec) -> list[str]:
     return [f"rank({f})", f"-rank(ts_delta({f}, 63))"]
 
 
-def probe_manifest(specs: dict[str, FieldSpec], catalog_csv: Path, per_family: int = 3) -> pl.DataFrame:
+def probe_manifest(specs: dict[str, FieldSpec], catalog_csv: Path, per_family: int = 3,
+                   max_probes: int = MAX_PROBES) -> pl.DataFrame:
+    """The probe batch: per family (``family_key``) its top ``per_family`` built fields by alphaCount, two probes
+    each. When that exceeds ``max_probes`` probes, ``per_family`` drops (3 -> 2 -> 1) until it fits or is 1."""
     counts = dict(pl.read_csv(catalog_csv).select("id", "alphaCount").iter_rows())
     fams: dict[tuple, list[FieldSpec]] = {}
     for s in specs.values():
         if _buildable(s):
             fams.setdefault(family_key(s), []).append(s)
+    ranked = {k: sorted(v, key=lambda s: (-(counts.get(s.id) or 0), s.id)) for k, v in fams.items()}
+
+    def size(n: int) -> int:
+        return sum(len(_probes(s)) for v in ranked.values() for s in v[:n])
+
+    n = per_family
+    while n > 1 and size(n) > max_probes:
+        n -= 1
     rows = []
-    for key in sorted(fams, key=str):
-        top = sorted(fams[key], key=lambda s: (-(counts.get(s.id) or 0), s.id))[:per_family]
-        for s in top:
+    for key in sorted(ranked, key=str):
+        for s in ranked[key][:n]:
             for expr, note in zip(_probes(s), ("level", "63-day change, negated"), strict=True):
                 rows.append({"group": _group_label(key), "expression": expr, "field": s.id,
                              "question": f"{s.id}: {note} probe"})
