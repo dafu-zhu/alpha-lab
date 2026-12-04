@@ -195,6 +195,20 @@ def test_flag_codes_new_revision_reiteration(tmp_path):
     assert at(df, D(2020, 2, 4), sec=2) == 3.0
 
 
+def test_family_without_table_files_is_skipped_with_one_warning(tmp_path, caplog):
+    e = est(consensus=cons(
+        {"fpi": "1", "statpers": D(2020, 3, 19), "fpedats": D(2020, 12, 31), "meanest": 1.5, "numest": 4},
+    ))
+    del e["detail"]
+    specs = [spec("flag1", "ibes_flag", measure="EPS", fpi=1), spec("flag2", "ibes_flag", measure="EPS", fpi=2),
+             spec("est_eps", "ibes_stat", measure="EPS", fpi=1, stat="mean")]
+    with caplog.at_level("WARNING"):
+        out = build(tmp_path, e, specs, years=range(2020, 2022))
+    assert out == ["est_eps"]
+    assert [r for r in caplog.records if "ibes_flag" in r.getMessage()].__len__() == 1
+    assert not (tmp_path / "flag1").exists()
+
+
 def test_no_rows_year_writes_nothing(tmp_path):
     out = build(tmp_path, est(), [spec("est_eps", "ibes_stat", measure="EPS", fpi="1", stat="mean")],
                 years=range(2020, 2021))

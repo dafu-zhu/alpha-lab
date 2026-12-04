@@ -18,7 +18,9 @@ Conventions
   row's key date (``valid_from``/``valid_to`` inclusive, null = open), so a re-used ticker maps by validity. WRDS's
   CRSP-IBES link table closes every current link on its own last date (no link is open): when no ``ibes_ticker``
   link is open, a link ending on the latest ``valid_to`` of them all is treated as open.
-* USD only where the source has a currency column; ``*PAR`` measures (parent-level) dropped.
+* USD only where the source has a currency column; ``*PAR`` measures (parent-level) dropped. ``cur`` may list
+  several columns, coalesced in order: IBES detail files carry the estimate currency in ``report_curr`` (``curr`` is
+  null on every row), so ``detail`` uses ``report_curr`` then ``curr``; rows with every currency column null drop.
 * ``consensus`` / ``detail`` / ``actuals`` union the EPS archive (``*_epsus``) and the extended, non-EPS measures
   archive (``*_xepsus``: sales, net income, EBITDA, ...); rows that coincide on the table key are kept once, the
   ``*_epsus`` row winning.
@@ -49,7 +51,7 @@ RULE = ("IBES; available_at = 00:00 America/New_York of the first calendar sessi
         "mapped to sec_id by ibes_ticker link validity on the key date (links ending on the link table's last date "
         "are open); USD only; *PAR measures dropped; eps (EPS) / xeps (extended measures) unioned (eps wins ties)")
 
-# name -> spec. srcs: raw keys in priority order; date: key date column; cur: currency column or None; keys/vals:
+# name -> spec. srcs: raw keys in priority order; date: key date column; cur: currency column, list of columns coalesced in order, or None; keys/vals:
 # output columns; dates/ints: which columns to cast to Date / Int64 (others numeric Float64 unless in strs).
 TABLES: dict[str, dict] = {
     "consensus": {
@@ -59,7 +61,7 @@ TABLES: dict[str, dict] = {
         "dates": ["statpers", "fpedats"], "ints": ["numest", "numup", "numdown"], "strs": ["measure", "fpi"],
     },
     "detail": {
-        "srcs": ["det_epsus", "det_xepsus"], "date": "anndats", "cur": "curr",
+        "srcs": ["det_epsus", "det_xepsus"], "date": "anndats", "cur": ["report_curr", "curr"],
         "keys": ["measure", "fpi", "analys", "estimator", "anndats", "fpedats"], "vals": ["value"],
         "dates": ["anndats", "fpedats"], "ints": [], "strs": ["measure", "fpi", "analys", "estimator"],
     },
@@ -133,7 +135,9 @@ def _source_rows(lf: pl.LazyFrame, spec: dict, priority: int, year: int | None) 
     if year is not None:
         lf = lf.filter(_in_year(schema[spec["date"]], spec["date"], year))
     if spec["cur"] is not None:
-        lf = lf.filter(pl.col(spec["cur"]) == "USD")
+        cur = [spec["cur"]] if isinstance(spec["cur"], str) else spec["cur"]
+        cur = [c for c in cur if c in have]
+        lf = lf.filter(pl.coalesce(*[pl.col(c) for c in cur]) == "USD")
     if "measure" in have:
         lf = lf.filter(~pl.col("measure").cast(pl.String).str.ends_with("PAR").fill_null(False))
     cols = spec["keys"] + spec["vals"]

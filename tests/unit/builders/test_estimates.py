@@ -83,6 +83,17 @@ def test_par_measures_and_non_usd_dropped():
     assert out["value"].to_list() == [1.0]
 
 
+def test_detail_currency_from_report_curr_then_curr():
+    det = pl.DataFrame({
+        "ticker": ["AAPL"] * 5, "anndats": [D(2020, 3, 19)] * 5, "measure": ["EPS"] * 5,
+        "curr": [None, None, None, "USD", "EUR"], "report_curr": ["USD", "EUR", None, None, "USD"],
+        "analys": [1, 2, 3, 4, 5], "estimator": [9] * 5, "fpi": ["1"] * 5,
+        "fpedats": [D(2020, 9, 30)] * 5, "value": [1.0, 2.0, 3.0, 4.0, 5.0],
+    }).lazy()
+    out = build_estimates({"det_epsus": det}, ID_MAP, CAL)["detail"]
+    assert sorted(out["value"].to_list()) == [1.0, 4.0, 5.0]  # report_curr wins; curr is the fallback
+
+
 def test_eps_and_xeps_consensus_union_without_duplicates():
     eps = statsum([{"meanest": 1.0}, {"statpers": D(2020, 4, 16), "meanest": 2.0}])
     xeps = statsum([{"meanest": 9.0}, {"statpers": D(2020, 5, 21), "meanest": 3.0}])

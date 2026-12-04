@@ -226,6 +226,13 @@ _BUILDERS = {
 }
 
 
+# estimates tables each family reads
+FAMILY_TABLES = {
+    "ibes_stat": ("consensus", "actuals"), "ibes_actual": ("actuals",),
+    "ibes_guidance": ("guidance", "actuals"), "ibes_flag": ("detail",),
+}
+
+
 def build_anl4(
     est: dict[str, pl.LazyFrame],
     specs: list[FieldSpec],
@@ -244,6 +251,13 @@ def build_anl4(
     out_root = Path(out_root)
     commit, built_at = _git_commit(), dt.datetime.now(dt.timezone.utc).isoformat()
     inputs = {"estimates": EST_PREFIX, "calendar": CALENDAR_KEY}
+    skipped: set[str] = set()
+    for fam in dict.fromkeys(s.family for s in specs):
+        absent = [t for t in FAMILY_TABLES[fam] if t not in est]
+        if absent:
+            log.warning("%s: estimates table(s) %s have no files; family skipped", fam, ", ".join(absent))
+            skipped.add(fam)
+    specs = [s for s in specs if s.family not in skipped]
     written: dict[str, None] = {}
     for year in years:
         y0, y1 = dt.date(year, 1, 1), dt.date(year, 12, 31)
@@ -275,7 +289,10 @@ def build_features_anl4(client: LakeClient, years: range = DEFAULT_YEARS, fields
         if s.dataset == DATASET and s.family in FAMILIES and (fields is None or s.id in fields)
     ]
     est_dir = Path(client.mirror(EST_PREFIX))
-    est = {n: pl.scan_parquet(str(est_dir / n / "year=*.parquet"), hive_partitioning=False) for n in TABLES}
+    est = {
+        n: pl.scan_parquet(str(est_dir / n / "year=*.parquet"), hive_partitioning=False)
+        for n in TABLES if any((est_dir / n).glob("year=*.parquet"))
+    }
     client.mirror(CALENDAR_KEY)
     calendar = pl.read_parquet(client.local_path(CALENDAR_KEY))["date"].sort().to_list()
     out_root = client.local_path(UPLOAD_PREFIX.rstrip("/"))
