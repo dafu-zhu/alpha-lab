@@ -178,8 +178,13 @@ def _daily(aid: str, cum: pl.DataFrame, sessions: Sequence[date] | np.ndarray | 
     return daily
 
 
-def load_brain(calib_dir: Path = CALIB_DIR, sessions: Sequence[date] | np.ndarray | None = None
-               ) -> dict[str, BrainAlpha]:
+# the manifest batches that count for acceptance (batch 1 = summary.csv always does); later batches (3-5: universe,
+# history, field and group probes) are diagnostics, many of them near-empty indicator probes
+ACCEPTANCE_BATCHES = ("batch2",)
+
+
+def load_brain(calib_dir: Path = CALIB_DIR, sessions: Sequence[date] | np.ndarray | None = None,
+               batches: Sequence[str] | None = None) -> dict[str, BrainAlpha]:
     """The calibration alphas by id (sorted): expression, BRAIN settings, overall/yearly stats and daily PnL.
 
     Batch 1 is ``summary.csv`` + ``yearly.csv`` + ``matched.csv`` + ``pnl/``. Every later batch is a manifest
@@ -188,7 +193,8 @@ def load_brain(calib_dir: Path = CALIB_DIR, sessions: Sequence[date] | np.ndarra
     ``yearly-stats/<id>.csv``; only the manifest rows found in ``matched.csv`` are loaded.
 
     ``sessions``: the trading calendar for the post-gap check (``_check_gap_steps``); default weekdays, so rows
-    after a holiday are checked too.
+    after a holiday are checked too. ``batches``: the manifest batch names to load (``None`` = every one found);
+    calibration runs pass ``ACCEPTANCE_BATCHES``.
     """
     calib_dir = Path(calib_dir)
     summary = pl.read_csv(calib_dir / "summary.csv")
@@ -212,7 +218,7 @@ def load_brain(calib_dir: Path = CALIB_DIR, sessions: Sequence[date] | np.ndarra
         )
     for d in sorted(x for x in calib_dir.iterdir() if x.is_dir() and (x / "matched.csv").exists()):
         manifest = calib_dir / f"{d.name}.csv"
-        if not manifest.exists():
+        if not manifest.exists() or (batches is not None and d.name not in batches):
             continue
         exprs = dict(pl.read_csv(manifest, infer_schema_length=0).select("id", "expression").iter_rows())
         for r in pl.read_csv(d / "matched.csv", infer_schema_length=0).sort("id").iter_rows(named=True):
@@ -294,7 +300,7 @@ def _fit(b: BrainAlpha, conv: Conventions, store: FeatureStore) -> AlphaFit:
 def evaluate(conv: Conventions, store: FeatureStore, calib_dir: Path = CALIB_DIR,
              ids: Sequence[str] | None = None) -> list[AlphaFit]:
     """Fits of the calibration alphas (all, sorted by id, or ``ids`` in order) under ``conv``."""
-    brain = load_brain(calib_dir, store.sessions(date.min, date.max))
+    brain = load_brain(calib_dir, store.sessions(date.min, date.max), ACCEPTANCE_BATCHES)
     return [_fit(brain[aid], conv, store) for aid in (sorted(brain) if ids is None else ids)]
 
 
@@ -677,7 +683,7 @@ def run(grid_size: Literal["full", "smoke"] = "full", dry_run: bool = False, wor
         raise FileNotFoundError(f"{calib_dir}/summary.csv not found (local BRAIN calibration data)")
     client = LakeClient.from_env()
     root = client.local_path("alphalab")
-    brain = load_brain(calib_dir, FeatureStore(root).sessions(date.min, date.max))
+    brain = load_brain(calib_dir, FeatureStore(root).sessions(date.min, date.max), ACCEPTANCE_BATCHES)
     convs = grid(grid_size)
     run_file = open_run_file(client.local_path(REPORT_PREFIX.rstrip("/")), grid_size, resume)
     done = load_checkpoint(run_file)

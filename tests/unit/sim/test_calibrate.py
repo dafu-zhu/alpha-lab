@@ -16,8 +16,9 @@ import pytest
 
 from alphalab.build.universe import UniverseRule
 from alphalab.sim import calibrate
-from alphalab.sim.calibrate import (GRID_BASE, UNIVERSE_RULES, AlphaFit, accept, conv_key, evaluate, finish, grid,
-                                    load_brain, load_checkpoint, rank)
+from alphalab.sim.calibrate import (
+    ACCEPTANCE_BATCHES, GRID_BASE, UNIVERSE_RULES, AlphaFit, accept, conv_key, evaluate, finish, grid,
+    load_brain, load_checkpoint, rank)
 from alphalab.sim.engine import simulate
 from alphalab.sim.metrics import metrics, yearly
 from alphalab.sim.settings import Conventions, SimSettings
@@ -187,6 +188,7 @@ def test_load_brain_reads_batch_dirs(synth):
     pl.DataFrame({"year": [2020, 2021], "sharpe": [0.5, 0.9], "longCount": [3, 3]}).write_csv(
         bdir / "yearly-stats" / "B1.csv")
     pl.DataFrame({"x": [1]}).write_csv(calib / "notes.csv")  # a csv without a batch dir is not a manifest
+    assert "B1" not in load_brain(calib, batches=("batch2",))  # only the listed batches
     b = load_brain(calib)
     assert list(b) == ["A1", "A2", "A3", "B1"]
     b1 = b["B1"]
@@ -282,7 +284,7 @@ def test_finish_writes_report_and_conventions(tmp_path, dry_run):
 def test_load_brain_real():
     if not (CALIB / "pnl").is_dir():
         pytest.skip("configs/brain_calibration/ absent (local BRAIN data only)")
-    b = load_brain(CALIB)
+    b = load_brain(CALIB, batches=ACCEPTANCE_BATCHES)  # the diagnostic batches (3-5) hold near-empty probes
     b1 = {k: v for k, v in b.items() if k in CALIB_EXPRESSIONS}  # batch 1; later batches come from manifests
     assert sorted(b1) == sorted(CALIB_EXPRESSIONS)
     assert {k: v.expression for k, v in b1.items()} == CALIB_EXPRESSIONS
@@ -351,7 +353,7 @@ def test_default_workers_fit_budget_and_available_memory(monkeypatch, avail_gb, 
 
 # --- fix round 1: post-gap step guard, psutil fallback, checkpoint / resume / retry ---
 
-PINNED_DEFAULT_KEY = "aaea0f1a15eced77"  # changes whenever Conventions gains a field  # conv_key(Conventions()) as of this commit
+PINNED_DEFAULT_KEY = "2ca317948c099f8d"  # changes whenever Conventions gains a field  # conv_key(Conventions()) as of this commit
 WEEKDAYS = [d for d in (date(2021, 3, 1) + timedelta(days=k) for k in range(90)) if d.weekday() < 5][:60]
 HOLE = range(30, 40)  # sessions BRAIN omits (like 2020-03); WEEKDAYS[40] = 2021-04-26 follows the hole
 
