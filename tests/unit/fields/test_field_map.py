@@ -20,6 +20,7 @@ ROWS = [
     ("anl4_totassets_flag", "analyst4", "MATRIX"),
     ("anl4_eps_quarterly_value", "analyst4", "MATRIX"),
     ("anl4_netprofit_minguidance", "analyst4", "MATRIX"),
+    ("anl4_vec_thing", "analyst4", "VECTOR"),
     ("beta_last_30_days_spy", "model51", "MATRIX"),
     ("unsystematic_risk_last_360_days", "model51", "MATRIX"),
 ]
@@ -96,3 +97,19 @@ def test_seed_writes_no_descriptions(tmp_path, seeded):
     text = p.read_text()
     assert "SECRET" not in text and "alphaCount" not in text
     assert yaml.safe_load(text)
+
+
+def test_analyst4_vector_brain_only_keeps_history_only(seeded):
+    assert seeded["anl4_vec_thing"].family == "brain_only"
+    assert seeded["anl4_vec_thing"].status == ("brain_only", "history_only")
+
+
+def test_plan_statuses(tmp_path):
+    p = tmp_path / "m.yaml"
+    ok = {"x": _spec(status=("replicated", "history_only")), "y": _spec(id="y", status=("approximated",))}
+    dump_field_map(ok, p)
+    assert load_field_map(p) == ok
+    p.write_text(yaml.safe_dump({"x": {"dataset": "d", "kind": "MATRIX", "family": "compustat_item",
+                                       "params": {"table": "q", "item": "atq"}, "status": ["validated"]}}))
+    with pytest.raises(ValueError, match="x"):
+        load_field_map(p)

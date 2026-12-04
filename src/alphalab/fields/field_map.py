@@ -12,7 +12,7 @@ from alphalab.sim.settings import CONFIG_DIR
 
 FIELD_MAP_PATH = CONFIG_DIR / "field_map.yaml"
 
-STATUSES = {"unvalidated", "validated", "brain_only", "history_only"}
+STATUSES = {"replicated", "approximated", "unvalidated", "brain_only", "history_only"}
 STATS = {"mean", "median", "high", "low", "std", "number", "up", "down"}
 
 # family -> {param: allowed values, or None for free-form}

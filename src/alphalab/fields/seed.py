@@ -101,12 +101,11 @@ def seed_field_map(catalog_csv: Path, ibes_measures: set[str],
     with open(catalog_csv, newline="", encoding="utf-8") as f:
         for row in csv.DictReader(f):
             fid, ds, kind = row["id"], row["dataset.id"], row["type"]
-            history: tuple[str, ...] = ()
+            history: tuple[str, ...] = ("history_only",) if ds == "analyst4" else ()
             if ds == "fundamental6":
                 family, params = _fundamental(fid, kind, snapshot_items)
             elif ds == "analyst4" and kind == "MATRIX":
                 family, params = _analyst(fid, row.get("description") or "", ibes_measures)
-                history = ("history_only",)
             elif ds == "model51" and (mt := _RISK.match(fid)):
                 family = "risk"
                 params = {"kind": _RISK_KIND[mt.group(1)], "window": int(mt.group(2)), "form": "share"}
