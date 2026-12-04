@@ -106,8 +106,10 @@ def _schema(spec: dict) -> dict:
     return out
 
 
-def _cast(c: str, spec: dict) -> pl.Expr:
+def _cast(c: str, spec: dict, dtype: pl.DataType | None = None) -> pl.Expr:
     if c in spec["dates"]:
+        if dtype == pl.String:  # ISO dates, with or without a time part (polars 2 has no str -> date cast)
+            return pl.col(c).str.slice(0, 10).str.to_date("%Y-%m-%d")
         return pl.col(c).cast(pl.Date)
     if c in spec["ints"]:
         return pl.col(c).cast(pl.Int64, strict=False)
@@ -143,7 +145,7 @@ def _source_rows(lf: pl.LazyFrame, spec: dict, priority: int, year: int | None) 
     cols = spec["keys"] + spec["vals"]
     return lf.select(
         pl.col("ticker").cast(pl.String).str.strip_chars(),
-        *[_cast(c, spec) for c in cols],
+        *[_cast(c, spec, schema.get(c)) for c in cols],
         pl.lit(priority, dtype=pl.Int64).alias("_prio"),
     )
 

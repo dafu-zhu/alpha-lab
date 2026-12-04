@@ -180,7 +180,8 @@ def test_year_slice_compares_the_raw_date_type():
 
     df = pl.DataFrame({"d": [D(2019, 12, 31), D(2020, 1, 1), D(2020, 12, 31), D(2021, 1, 1)]})
     for frame in (df, df.with_columns(pl.col("d").cast(pl.Datetime)), df.with_columns(pl.col("d").cast(pl.String))):
-        got = frame.filter(_in_year(frame.schema["d"], "d", 2020))["d"].cast(pl.Date).to_list()
+        got = frame.filter(_in_year(frame.schema["d"], "d", 2020))["d"]
+        got = (got.str.to_date() if got.dtype == pl.String else got.cast(pl.Date)).to_list()  # polars 2: no str cast
         assert got == [D(2020, 1, 1), D(2020, 12, 31)], frame.schema
     # a string key date slices the same as a Date one
     raw = {"statsum_epsus": statsum([{"statpers": D(2020, 3, 19)}, {"statpers": D(2021, 3, 18)}]).with_columns(
