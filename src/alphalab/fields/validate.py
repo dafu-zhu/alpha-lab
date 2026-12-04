@@ -7,19 +7,24 @@ Scores never reach the committed YAML: it only receives statuses; per-probe numb
 from __future__ import annotations
 
 import math
-from collections.abc import Sequence
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import replace
 from pathlib import Path
 
 import polars as pl
 
-from alphalab.fields.field_map import FieldSpec
+from alphalab.fields.field_map import FieldSpec, dump_field_map, load_field_map
 
 REPLICATED_CORR = 0.95
 APPROXIMATED_CORR = 0.80
 _RANK = {"replicated": 2, "approximated": 1, "fail": 0}
 _VALIDITY = {"replicated", "approximated", "unvalidated"}
 ROUND_SIZE = 10
+
+
+def _buildable(spec: FieldSpec) -> bool:
+    """A field with a recipe: neither its family nor any of its statuses is ``brain_only``."""
+    return spec.family != "brain_only" and "brain_only" not in spec.status
 
 
 def family_key(spec: FieldSpec) -> tuple:
@@ -40,7 +45,7 @@ def probe_manifest(specs: dict[str, FieldSpec], catalog_csv: Path, per_family: i
     counts = dict(pl.read_csv(catalog_csv).select("id", "alphaCount").iter_rows())
     fams: dict[tuple, list[FieldSpec]] = {}
     for s in specs.values():
-        if s.family != "brain_only":
+        if _buildable(s):
             fams.setdefault(family_key(s), []).append(s)
     rows = []
     for key in sorted(fams, key=str):
@@ -83,38 +88,77 @@ def probe_sheet(manifest: pl.DataFrame, name: str = "batch6") -> str:
     return "\n".join(lines)
 
 
+def _corr(fit) -> float:
+    c = getattr(fit, "pnl_corr", math.nan)
+    return math.nan if c is None else float(c)
+
+
 def score_probes(fits: Sequence, manifest: pl.DataFrame) -> dict[str, str]:
     """field -> replicated / approximated / fail, from the worse of its probes' PnL correlations.
 
-    A probe with no fit (not simulated) leaves its field unscored; a nan correlation (missing inputs) fails.
+    Only a finite correlation decides. A field fails when any of its probes has a finite correlation below
+    ``APPROXIMATED_CORR``. Otherwise a probe with no fit (not simulated) or a nan correlation (BRAIN's PnL empty or
+    flat, ours flat, or local inputs missing) leaves its field unscored (absent from the result).
     """
-    corr = {f.id: f.pnl_corr for f in fits}
+    corr = {f.id: _corr(f) for f in fits}
     worst: dict[str, float] = {}
     unscored: set[str] = set()
     for pid, field in manifest.select("id", "field").iter_rows():
-        if pid not in corr:
+        c = corr.get(pid, math.nan)
+        if not math.isfinite(c):
             unscored.add(field)
             continue
-        c = -math.inf if math.isnan(corr[pid]) else corr[pid]
         worst[field] = min(worst.get(field, math.inf), c)
     out = {}
     for field, c in worst.items():
-        if field in unscored:
-            continue
-        out[field] = "replicated" if c >= REPLICATED_CORR else "approximated" if c >= APPROXIMATED_CORR else "fail"
+        if c < APPROXIMATED_CORR:
+            out[field] = "fail"
+        elif field not in unscored:
+            out[field] = "replicated" if c >= REPLICATED_CORR else "approximated"
+    return out
+
+
+def _flat(pnl: pl.DataFrame | None) -> bool:
+    """BRAIN's daily PnL is empty or constant (e.g. all zero: no positions)."""
+    if pnl is None or pnl.is_empty():
+        return True
+    v = pnl["pnl"].drop_nulls()
+    return v.len() < 2 or v.std() == 0
+
+
+def probe_notes(fits: Sequence, manifest: pl.DataFrame, brain: Mapping) -> dict[str, str]:
+    """probe id -> why it is unscored ("" when its correlation is finite): ``not simulated``, ``BRAIN PnL empty
+    or flat``, ``missing local data: <fields>``, ``nan correlation``."""
+    by_id = {f.id: f for f in fits}
+    out = {}
+    for pid in manifest["id"]:
+        f = by_id.get(pid)
+        if f is None:
+            out[pid] = "not simulated"
+        elif math.isfinite(_corr(f)):
+            out[pid] = ""
+        elif pid in brain and _flat(brain[pid].pnl):
+            out[pid] = "BRAIN PnL empty or flat"
+        elif getattr(f, "missing", ()):
+            out[pid] = "missing local data: " + ",".join(f.missing)
+        else:
+            out[pid] = "nan correlation"
     return out
 
 
 def apply_statuses(specs: dict[str, FieldSpec], scores: dict[str, str]) -> dict[str, FieldSpec]:
     """Family-wide statuses: a family takes the worst status among its probed fields; any failure leaves the
-    whole family unchanged (a fix round follows). ``history_only`` is kept."""
+    whole family unchanged (a fix round follows). ``history_only`` is kept. A field whose family or status holds
+    ``brain_only`` is never given a validity status (and its score, if any, is ignored)."""
     fam: dict[tuple, str] = {}
     for fid, st in scores.items():
+        if fid not in specs or not _buildable(specs[fid]):
+            continue
         k = family_key(specs[fid])
         fam[k] = st if k not in fam or _RANK[st] < _RANK[fam[k]] else fam[k]
     out = {}
     for fid, s in specs.items():
-        st = fam.get(family_key(s)) if s.family != "brain_only" else None
+        st = fam.get(family_key(s)) if _buildable(s) else None
         if st in ("replicated", "approximated"):
             s = replace(s, status=(st, *[x for x in s.status if x not in _VALIDITY]))
         out[fid] = s
@@ -122,4 +166,42 @@ def apply_statuses(specs: dict[str, FieldSpec], scores: dict[str, str]) -> dict[
 
 
 def failing_families(specs: dict[str, FieldSpec], scores: dict[str, str]) -> list[str]:
-    return sorted({_group_label(family_key(specs[f])) for f, st in scores.items() if st == "fail"})
+    return sorted({_group_label(family_key(specs[f])) for f, st in scores.items()
+                   if st == "fail" and f in specs and _buildable(specs[f])})
+
+
+def score_batch(manifest: pl.DataFrame, brain: Mapping, fit: Callable, field_map_path: Path,
+                report_path: Path) -> int:
+    """``alab fields score``: fit every probe BRAIN returned (``fit(brain_alpha) -> AlphaFit``), write the per-probe
+    report (``report_path``, git-ignored: it carries correlations) and, when at least one field was scored, the
+    statuses into ``field_map_path``. Returns the exit code: 1, with the YAML untouched, when no field was scored."""
+    fits = [fit(brain[pid]) for pid in manifest["id"] if pid in brain]
+    scores = score_probes(fits, manifest)
+    notes = probe_notes(fits, manifest, brain)
+    by_id = {f.id: f for f in fits}
+    corr = [(_corr(by_id[i]) if i in by_id else None) for i in manifest["id"]]
+    report = manifest.with_columns(
+        pnl_corr=pl.Series(corr, dtype=pl.Float64).fill_nan(None),
+        missing=pl.Series([",".join(by_id[i].missing) if i in by_id else "" for i in manifest["id"]], dtype=pl.Utf8),
+        note=pl.Series([notes[i] for i in manifest["id"]], dtype=pl.Utf8),
+    )
+    report_path.parent.mkdir(parents=True, exist_ok=True)
+    report.write_csv(report_path)
+    reasons: dict[str, int] = {}
+    for n in notes.values():
+        if n:
+            key = "missing local data" if n.startswith("missing local data") else n
+            reasons[key] = reasons.get(key, 0) + 1
+    if reasons:
+        print("unscored probes: " + ", ".join(f"{k}: {v}" for k, v in sorted(reasons.items())))
+    if not scores:
+        print(f"no field scored ({len(fits)} of {manifest.height} probes fitted, none with a finite correlation); "
+              f"{field_map_path} left unchanged; see {report_path}")
+        return 1
+    specs = load_field_map(field_map_path)
+    dump_field_map(apply_statuses(specs, scores), field_map_path)
+    for st in ("replicated", "approximated", "fail"):
+        print(f"{st}: {sum(v == st for v in scores.values())} fields")
+    for fam in failing_families(specs, scores):
+        print(f"FAILING family (status unchanged, needs fix round): {fam}")
+    return 0

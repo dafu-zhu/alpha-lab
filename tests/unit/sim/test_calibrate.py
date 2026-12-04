@@ -512,3 +512,9 @@ def test_process_pools_use_spawn():
     src = inspect.getsource(calibrate)
     assert src.count("ProcessPoolExecutor(") == 1  # only inside _spawn_pool (run's universe build uses it too)
     assert "_spawn_pool(max_workers=1)" in inspect.getsource(calibrate.run)
+
+
+def test_empty_brain_pnl_loads_as_an_empty_daily_series():
+    empty = pl.DataFrame({"date": [], "pnl": []}, schema={"date": pl.String, "pnl": pl.String})
+    out = calibrate._daily("F001", empty, None)
+    assert out.is_empty() and out.schema == {"date": pl.Date, "pnl": pl.Float64}

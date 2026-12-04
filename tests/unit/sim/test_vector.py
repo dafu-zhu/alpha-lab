@@ -96,3 +96,31 @@ def test_vector_inputs_shift_and_mask(tmp_path):
     conv = Conventions(booksize=100.0, excluded_windows=(), pasteurize_scope="inputs")
     r2 = simulate("vec_sum(vf)", S(truncation=0.0), store, conv)
     assert r2.weights["3"].to_list()[2] == 0.0
+
+
+def test_fit_scores_a_vector_probe(tmp_path):
+    """``_fit`` (``alab fields score``) on a VECTOR probe: the missing-data check reads the field with load_vector
+    (``load`` raises TypeError for VECTOR fields); a field whose lists are all null is missing."""
+    import numpy as np
+
+    from alphalab.sim import calibrate
+    from alphalab.sim.metrics import metrics, yearly
+
+    rng = np.random.default_rng(3)
+    write_calendar(tmp_path, D)
+    put_matrix(tmp_path, "returns", D, (0.02 * rng.normal(size=(4, 3))).tolist(), SECS)
+    put_universe(tmp_path, "top3000", [(d, s) for d in D for s in SECS])
+    put_vector(tmp_path, "vf", [[[1.0, 3.0], [2.0], [5.0]], [[2.0], [6.0, 1.0], [5.0]], [[9.0], [1.0], [2.0]],
+                                [[4.0, 6.0], [1.0], [8.0]]])
+    put_vector(tmp_path, "vnull", [[N, N, N]] * 4)
+    store = FeatureStore(tmp_path)
+    settings = S(truncation=0.0)
+    res = simulate("rank(vec_avg(vf))", settings, store, CONV)
+    m, y = metrics(res), yearly(res)
+    b = calibrate.BrainAlpha("F001", "rank(vec_avg(vf))", settings, m.sharpe, m.turnover, m.fitness,
+                             dict(zip(y["year"], y["sharpe"])), res.pnl.select("date", "pnl"))
+    fit = calibrate._fit(b, CONV, store)
+    assert fit.missing == () and fit.pnl_corr == pytest.approx(1.0)
+    empty = calibrate._fit(calibrate.BrainAlpha("F002", "rank(vec_avg(vnull))", settings, 0.0, 0.0, 0.0, {},
+                                                res.pnl.select("date", "pnl")), CONV, store)
+    assert empty.missing == ("vnull",)

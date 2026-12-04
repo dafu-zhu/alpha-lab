@@ -169,6 +169,8 @@ def _daily(aid: str, cum: pl.DataFrame, sessions: Sequence[date] | np.ndarray | 
     """BRAIN's cumulative PnL recordset -> daily dollars, after the post-gap check."""
     cum = cum.select(pl.col("date").cast(pl.Date), pl.col("pnl").cast(pl.Float64)).sort("date")
     daily = cum.select("date", pnl=pl.col("pnl").diff().fill_null(pl.col("pnl")))  # gap step = one day's PnL
+    if daily.is_empty():  # an empty BRAIN result (no positions): nothing to check
+        return daily
     if sessions is None:
         span = np.arange(np.datetime64(daily["date"].min(), "D"), np.datetime64(daily["date"].max(), "D") + 1)
         cal = span[np.is_busday(span)]
@@ -260,13 +262,17 @@ def _sim_window(store: FeatureStore, s: SimSettings) -> tuple[date, date]:
 
 def _missing_fields(b: BrainAlpha, conv: Conventions, store: FeatureStore) -> tuple[str, ...]:
     """Referenced fields the store lacks (e.g. fundamentals before M3), then fields with no value in
-    [startDate, endDate], read as the engine reads them (cache-friendly)."""
+    [startDate, endDate], read as the engine reads them (cache-friendly). A VECTOR field is read with
+    ``load_vector`` and has no value when every list is null."""
     lo, _ = _sim_window(store, b.settings)
     start, end = date.fromisoformat(b.settings.startDate), date.fromisoformat(b.settings.endDate)
     out = sorted(variable_names(b.expression) - store.fields())
     for f in sorted(referenced_fields(b.expression, store.fields())):
-        src = "_vwap_all" if f == "vwap" and conv.vwap_source == "all" else f
-        body = store.load(src, lo, end, adjust=conv.price_adjustment).filter(pl.col("date") >= start).drop("date")
+        if store.kind(f) == "VECTOR":
+            body = store.load_vector(f, lo, end).filter(pl.col("date") >= start).drop("date")
+        else:
+            src = "_vwap_all" if f == "vwap" and conv.vwap_source == "all" else f
+            body = store.load(src, lo, end, adjust=conv.price_adjustment).filter(pl.col("date") >= start).drop("date")
         if body.width == 0 or not any(body.select(pl.all().is_not_null().any()).row(0)):
             out.append(f)
     return tuple(out)

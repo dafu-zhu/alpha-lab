@@ -310,30 +310,21 @@ def _cmd_fields_probes(args) -> int:
 def _cmd_fields_score(args) -> int:
     import polars as pl
 
-    from alphalab.fields.field_map import FIELD_MAP_PATH, dump_field_map, load_field_map
-    from alphalab.fields.validate import apply_statuses, failing_families, score_probes
+    from alphalab.fields.field_map import FIELD_MAP_PATH
+    from alphalab.fields.validate import score_batch
     from alphalab.sim.calibrate import CALIB_DIR, _fit, load_brain
     from alphalab.sim.settings import Conventions
     from alphalab.sim.store import FeatureStore
 
-    manifest = pl.read_csv(CALIB_DIR / "batch6.csv")
+    path = CALIB_DIR / "batch6.csv"
+    if not path.exists():
+        print(f"{path} not found: run `alab fields probes` and simulate the batch on BRAIN first")
+        return 1
+    manifest = pl.read_csv(path)
     brain = {k: v for k, v in load_brain(CALIB_DIR, batches=("batch6",)).items() if k in set(manifest["id"])}
     conv, store = Conventions.load(), FeatureStore.from_env()
-    fits = [_fit(b, conv, store) for b in brain.values()]
-    scores = score_probes(fits, manifest)
-    specs = load_field_map()
-    dump_field_map(apply_statuses(specs, scores), FIELD_MAP_PATH)
-    by_id = {f.id: f for f in fits}
-    report = manifest.with_columns(
-        pnl_corr=pl.col("id").map_elements(lambda i: by_id[i].pnl_corr if i in by_id else None, return_dtype=pl.Float64),
-        missing=pl.col("id").map_elements(lambda i: ",".join(by_id[i].missing) if i in by_id else "",
-                                          return_dtype=pl.Utf8))
-    report.write_csv(CALIB_DIR / "batch6_scores.csv")
-    for st in ("replicated", "approximated", "fail"):
-        print(f"{st}: {sum(v == st for v in scores.values())} fields")
-    for fam in failing_families(specs, scores):
-        print(f"FAILING family (status unchanged, needs fix round): {fam}")
-    return 0
+    return score_batch(manifest, brain, lambda b: _fit(b, conv, store), FIELD_MAP_PATH,
+                       CALIB_DIR / "batch6_scores.csv")
 
 
 def _pool_cli():
