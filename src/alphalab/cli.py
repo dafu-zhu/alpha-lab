@@ -217,6 +217,20 @@ def _cmd_build_features(args) -> int:
     return 0
 
 
+def _cmd_build_fundamentals(args) -> int:
+    import logging
+
+    logging.basicConfig(level=logging.INFO, format="%(message)s")
+    from alphalab.build.fundamentals_pit import build_fundamentals
+    from alphalab.lake.client import LakeClient
+
+    df, paths = build_fundamentals(LakeClient.from_env())
+    for table in ("q", "a"):
+        print(f"table={table}: {df.filter(df['table'] == table).height:,} rows")
+    print(f"{len(paths)} files written")
+    return 0
+
+
 def _configure_sim_calibrate(parser) -> None:
     parser.add_argument("--grid-size", choices=["full", "smoke"], default="full",
                         help="full: vwap_source x price_adjustment x universe rule (12); smoke: price_adjustment (2)")
@@ -295,6 +309,7 @@ SUBCOMMANDS = {
         "equity-daily": ("Build equity_daily panel (CRSP CIZ + TAQ vwap)", _cmd_build_equity_daily),
         "universe": ("Build TOP3000/2000/1000/500/200 universes", _cmd_build_universe),
         "features": ("Build BRAIN pv1 wide features", _cmd_build_features, _configure_build_features),
+        "fundamentals": ("Build fundamentals_pit (Compustat Snapshot PIT long table)", _cmd_build_fundamentals),
     },
     "sim": {
         "calibrate": ("Grid-search simulator conventions against BRAIN", _cmd_sim_calibrate, _configure_sim_calibrate),
