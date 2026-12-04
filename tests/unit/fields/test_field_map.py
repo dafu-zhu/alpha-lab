@@ -25,6 +25,9 @@ ROWS = [
     ("close", "pv1", "MATRIX"),
     ("beta_last_30_days_spy", "model51", "MATRIX"),
     ("unsystematic_risk_last_360_days", "model51", "MATRIX"),
+    ("systematic_risk_last_90_days", "model51", "MATRIX"),
+    ("cashflow_op", "fundamental6", "MATRIX"),
+    ("cashflow", "fundamental6", "MATRIX"),
 ]
 
 
@@ -91,6 +94,15 @@ def test_seed_maps_ibes_tokens_and_horizons(seeded):
 def test_seed_risk(seeded):
     assert seeded["beta_last_30_days_spy"].params == {"kind": "beta", "window": 30, "form": "share"}
     assert seeded["unsystematic_risk_last_360_days"].params["kind"] == "unsystematic"
+    # batch 6: BRAIN's systematic_risk ranks as beta^2 var(SPY); unsystematic stays the described share
+    assert seeded["systematic_risk_last_90_days"].params == {"kind": "systematic", "window": 90, "form": "variance"}
+    assert seeded["unsystematic_risk_last_360_days"].params["form"] == "share"
+
+
+def test_seed_cash_flow_fields_are_annual(seeded):
+    """batch 6: cashflow_op is annual oancf and cashflow is chech (change in cash), both annual."""
+    assert seeded["cashflow_op"].params == {"table": "a", "expr": "oancf"}
+    assert seeded["cashflow"].params == {"table": "a", "expr": "chech"}
 
 
 def test_seed_writes_no_descriptions(tmp_path, seeded):

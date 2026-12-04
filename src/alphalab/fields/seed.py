@@ -27,8 +27,10 @@ NAMED_EXPR = {
     "ebit": ("q", "oiadpq"), "income": ("q", "niq"), "eps": ("q", "epspxq"), "cash": ("q", "cheq"),
     "debt": ("q", "dlttq + dlcq"), "debt_lt": ("q", "dlttq"), "debt_st": ("q", "dlcq"),
     "assets_curr": ("q", "actq"), "liabilities_curr": ("q", "lctq"), "goodwill": ("q", "gdwlq"),
-    "cogs": ("q", "cogsq"), "operating_expense": ("q", "xoprq"), "cashflow_op": ("q", "oancfy"),
-    "capex": ("q", "capxy"), "cashflow": ("a", "ib + dp"),
+    "cogs": ("q", "cogsq"), "operating_expense": ("q", "xoprq"),
+    # cash-flow fields are annual (batch 6: cashflow_op = annual oancf, not de-YTD'd oancfy; cashflow = chech,
+    # the change in cash, not ib + dp); capex shares cashflow_op's recipe path
+    "cashflow_op": ("a", "oancf"), "capex": ("a", "capx"), "cashflow": ("a", "chech"),
     "enterprise_value": ("q", "cap_mm + dlttq + dlcq - cheq"),
 }
 
@@ -117,7 +119,10 @@ def seed_field_map(catalog_csv: Path, ibes_measures: set[str],
                 family, params = _analyst(fid, row.get("description") or "", ibes_measures)
             elif ds == "model51" and (mt := _RISK.match(fid)):
                 family = "risk"
-                params = {"kind": _RISK_KIND[mt.group(1)], "window": int(mt.group(2)), "form": "share"}
+                kind_ = _RISK_KIND[mt.group(1)]
+                # systematic_risk ranks as beta^2 var(SPY) on BRAIN (batch 6), whatever its description says
+                params = {"kind": kind_, "window": int(mt.group(2)),
+                          "form": "variance" if kind_ == "systematic" else "share"}
             else:
                 family, params = "brain_only", {}
             head = "brain_only" if family == "brain_only" else "unvalidated"

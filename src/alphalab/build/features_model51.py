@@ -8,11 +8,13 @@ year.
 Rules
 -----
 * x = log1p(SPY return), y = log1p(stock return), per session of the ``returns`` feature (the master calendar).
-* Window on d = the last ``window`` sessions through d (d included). Only pairs where both returns are non-null count;
-  the value is null with fewer than ``window // 2`` pairs. Moments use the sample (ddof=1) convention over those pairs
-  (ratio forms do not depend on it).
+* Window on d = the sessions in the last ``window`` CALENDAR days through d: (d - window days, d] (BRAIN's "last 90
+  calendar days"; calibrated in batch 6). Only pairs where both returns are non-null count; the value is null with
+  fewer pairs than half the window's sessions (at least 2). Moments use the sample (ddof=1) convention over those
+  pairs (ratio forms do not depend on it).
 * beta = cov(x, y) / var(x); correlation = Pearson r.
-* systematic: share = r^2, variance = beta^2 * var(x).
+* systematic: share = r^2, variance = beta^2 * var(x). BRAIN's ``systematic_risk_*`` ranks as the variance form
+  (batch 6), although its description says R^2; the field map says which form a field uses.
 * unsystematic: share = 1 - r^2, variance = var(y) - beta^2 * var(x).
 """
 
@@ -40,12 +42,13 @@ SEC_CHUNK = 1000
 DEFAULT_YEARS = range(2009, 2027)
 
 
-def _window_stats(cums: list[np.ndarray], hi: np.ndarray, w: int) -> dict[str, np.ndarray]:
-    """Rolling sums over rows [hi - w, hi) of the cumulative arrays, then moments (NaN below ``w // 2`` pairs)."""
-    lo = np.maximum(hi - w, 0)
+def _window_stats(cums: list[np.ndarray], lo: np.ndarray, hi: np.ndarray) -> dict[str, np.ndarray]:
+    """Sums over rows [lo, hi) of the cumulative arrays, then moments; NaN with fewer pairs than half the window's
+    rows (``(hi - lo) // 2``, at least 2)."""
     n, sx, sy, sxx, syy, sxy = (c[hi] - c[lo] for c in cums)
+    need = np.maximum((hi - lo) // 2, 2)[:, None]
     with np.errstate(divide="ignore", invalid="ignore"):
-        n_ = np.where(n >= max(w // 2, 2), n, np.nan)
+        n_ = np.where(n >= need, n, np.nan)
         vx = (sxx - sx * sx / n_) / (n_ - 1)
         vy = (syy - sy * sy / n_) / (n_ - 1)
         cov = (sxy - sx * sy / n_) / (n_ - 1)
@@ -81,6 +84,7 @@ def build_model51(
     if not returns["date"].is_sorted():
         returns = returns.sort("date")
     dates = returns["date"].to_list()
+    d64 = np.array(dates, dtype="datetime64[D]")
     names = [c for c in returns.columns if c != "date"]
     x_all = np.log1p(returns[spy_col].cast(pl.Float64).fill_null(np.nan).to_numpy())
     x_all = np.where(np.isfinite(x_all), x_all, np.nan)  # a -100% return (log1p = -inf) is missing
@@ -95,7 +99,9 @@ def build_model51(
             log.info("%d: no sessions, skipped", year)
             continue
         i0, i1 = idx[0], idx[-1] + 1
-        start = max(0, i0 - max_w + 1)
+        # window rows (d - w days, d]: first row after d - w; cumulative arrays start at the earliest such row
+        los = {w: np.searchsorted(d64, d64[i0:i1] - np.timedelta64(w, "D"), side="right") for w in windows}
+        start = int(los[max_w][0]) if windows else i0
         hi = np.arange(i0, i1) - start + 1  # exclusive row ends into the cumulative arrays
         year_cols = [n for n in names if returns[n][i0:i1].null_count() < i1 - i0]
         x = x_all[start:i1]
@@ -111,7 +117,7 @@ def build_model51(
                 np.vstack([pad, np.cumsum(a, axis=0)])
                 for a in (valid.astype(np.float64), xv, yv, xv * xv, yv * yv, xv * yv)
             ]
-            stats = {w: _window_stats(cums, hi, w) for w in windows}
+            stats = {w: _window_stats(cums, los[w] - start, hi) for w in windows}
             del cums
             for s in specs:
                 p = s.params
@@ -157,7 +163,7 @@ def build_features_model51(client: LakeClient, years: range = DEFAULT_YEARS, fie
     out_root = client.local_path(UPLOAD_PREFIX.rstrip("/"))
     names: dict[str, None] = {}
     for year in years:
-        # 359 prior sessions warm up the 360 window: up to two prior year files (~252 sessions each)
+        # the 360-calendar-day window reaches into the prior year: up to two prior year files
         ys = [y for y in (year - 2, year - 1, year) if y in files]
         if year not in ys:
             continue

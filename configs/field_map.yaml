@@ -329,7 +329,7 @@ anl4_afv4_cfps_mean:
     fpi: 1
     stat: mean
   status:
-  - unvalidated
+  - approximated
   - history_only
 anl4_afv4_cfps_median:
   dataset: analyst4
@@ -340,7 +340,7 @@ anl4_afv4_cfps_median:
     fpi: 1
     stat: median
   status:
-  - unvalidated
+  - approximated
   - history_only
 anl4_afv4_cfps_number:
   dataset: analyst4
@@ -440,7 +440,7 @@ anl4_afv4_eps_mean:
     fpi: 1
     stat: mean
   status:
-  - unvalidated
+  - approximated
   - history_only
 anl4_afv4_eps_number:
   dataset: analyst4
@@ -926,7 +926,7 @@ anl4_bvps_mean:
     fpi: 1
     stat: mean
   status:
-  - unvalidated
+  - approximated
   - history_only
 anl4_bvps_median:
   dataset: analyst4
@@ -937,7 +937,7 @@ anl4_bvps_median:
     fpi: 1
     stat: median
   status:
-  - unvalidated
+  - approximated
   - history_only
 anl4_bvps_number:
   dataset: analyst4
@@ -1001,7 +1001,7 @@ anl4_capex_mean:
     fpi: 1
     stat: mean
   status:
-  - unvalidated
+  - approximated
   - history_only
 anl4_capex_number:
   dataset: analyst4
@@ -1714,7 +1714,7 @@ anl4_ebit_mean:
     fpi: 1
     stat: mean
   status:
-  - unvalidated
+  - approximated
   - history_only
 anl4_ebit_median:
   dataset: analyst4
@@ -1725,7 +1725,7 @@ anl4_ebit_median:
     fpi: 1
     stat: median
   status:
-  - unvalidated
+  - approximated
   - history_only
 anl4_ebit_number:
   dataset: analyst4
@@ -1800,7 +1800,7 @@ anl4_ebitda_mean:
     fpi: 1
     stat: mean
   status:
-  - unvalidated
+  - approximated
   - history_only
 anl4_ebitda_number:
   dataset: analyst4
@@ -1883,7 +1883,7 @@ anl4_epsr_mean:
     fpi: 1
     stat: mean
   status:
-  - unvalidated
+  - approximated
   - history_only
 anl4_epsr_number:
   dataset: analyst4
@@ -2036,7 +2036,7 @@ anl4_fs_actual_1qf_v4_nd_bvps_value:
     measure: BPS
     pdicity: QTR
   status:
-  - unvalidated
+  - approximated
   - history_only
 anl4_fs_actual_1qf_v4_nd_capex_value:
   dataset: analyst4
@@ -2046,7 +2046,7 @@ anl4_fs_actual_1qf_v4_nd_capex_value:
     measure: CPX
     pdicity: QTR
   status:
-  - unvalidated
+  - approximated
   - history_only
 anl4_fs_actual_1qf_v4_nd_cff_value:
   dataset: analyst4
@@ -2080,7 +2080,7 @@ anl4_fs_actual_1qf_v4_nd_ebit_value:
     measure: EBI
     pdicity: QTR
   status:
-  - unvalidated
+  - approximated
   - history_only
 anl4_fs_actual_1qf_v4_nd_ebitda_value:
   dataset: analyst4
@@ -2090,7 +2090,7 @@ anl4_fs_actual_1qf_v4_nd_ebitda_value:
     measure: EBT
     pdicity: QTR
   status:
-  - unvalidated
+  - approximated
   - history_only
 anl4_fs_actual_1qf_v4_nd_epsr_value:
   dataset: analyst4
@@ -2100,7 +2100,7 @@ anl4_fs_actual_1qf_v4_nd_epsr_value:
     measure: GPS
     pdicity: QTR
   status:
-  - unvalidated
+  - approximated
   - history_only
 anl4_fs_actual_1qf_v4_nd_fcf_value:
   dataset: analyst4
@@ -2134,7 +2134,7 @@ anl4_fs_actual_1qf_v4_nd_netdebt_value:
     measure: NDT
     pdicity: QTR
   status:
-  - unvalidated
+  - approximated
   - history_only
 anl4_fs_actual_1qf_v4_nd_netprofit_value:
   dataset: analyst4
@@ -2144,7 +2144,7 @@ anl4_fs_actual_1qf_v4_nd_netprofit_value:
     measure: NET
     pdicity: QTR
   status:
-  - unvalidated
+  - approximated
   - history_only
 anl4_fs_actual_1qf_v4_nd_netprofita_value:
   dataset: analyst4
@@ -2162,7 +2162,7 @@ anl4_fs_actual_1qf_v4_nd_ptp_value:
     measure: PRE
     pdicity: QTR
   status:
-  - unvalidated
+  - approximated
   - history_only
 anl4_fs_actual_1qf_v4_nd_ptpr_value:
   dataset: analyst4
@@ -2452,7 +2452,7 @@ anl4_fs_actuals_advanced_qf_nd_bvps_value:
     measure: BPS
     pdicity: QTR
   status:
-  - unvalidated
+  - approximated
   - history_only
 anl4_fs_actuals_advanced_qf_nd_capex_value:
   dataset: analyst4
@@ -2462,7 +2462,7 @@ anl4_fs_actuals_advanced_qf_nd_capex_value:
     measure: CPX
     pdicity: QTR
   status:
-  - unvalidated
+  - approximated
   - history_only
 anl4_fs_actuals_advanced_qf_nd_cff_value:
   dataset: analyst4
@@ -2496,7 +2496,7 @@ anl4_fs_actuals_advanced_qf_nd_ebit_value:
     measure: EBI
     pdicity: QTR
   status:
-  - unvalidated
+  - approximated
   - history_only
 anl4_fs_actuals_advanced_qf_nd_ebitda_value:
   dataset: analyst4
@@ -2506,7 +2506,7 @@ anl4_fs_actuals_advanced_qf_nd_ebitda_value:
     measure: EBT
     pdicity: QTR
   status:
-  - unvalidated
+  - approximated
   - history_only
 anl4_fs_actuals_advanced_qf_nd_eps_nongaap_value:
   dataset: analyst4
@@ -2516,7 +2516,7 @@ anl4_fs_actuals_advanced_qf_nd_eps_nongaap_value:
     measure: EPS
     pdicity: QTR
   status:
-  - unvalidated
+  - approximated
   - history_only
 anl4_fs_actuals_advanced_qf_nd_epsr_value:
   dataset: analyst4
@@ -2526,7 +2526,7 @@ anl4_fs_actuals_advanced_qf_nd_epsr_value:
     measure: GPS
     pdicity: QTR
   status:
-  - unvalidated
+  - approximated
   - history_only
 anl4_fs_actuals_advanced_qf_nd_fcf_value:
   dataset: analyst4
@@ -2560,7 +2560,7 @@ anl4_fs_actuals_advanced_qf_nd_netdebt_value:
     measure: NDT
     pdicity: QTR
   status:
-  - unvalidated
+  - approximated
   - history_only
 anl4_fs_actuals_advanced_qf_nd_netprofit_value:
   dataset: analyst4
@@ -2570,7 +2570,7 @@ anl4_fs_actuals_advanced_qf_nd_netprofit_value:
     measure: NET
     pdicity: QTR
   status:
-  - unvalidated
+  - approximated
   - history_only
 anl4_fs_actuals_advanced_qf_nd_netprofita_value:
   dataset: analyst4
@@ -2588,7 +2588,7 @@ anl4_fs_actuals_advanced_qf_nd_ptp_value:
     measure: PRE
     pdicity: QTR
   status:
-  - unvalidated
+  - approximated
   - history_only
 anl4_fs_actuals_advanced_qf_nd_ptpr_value:
   dataset: analyst4
@@ -2684,7 +2684,7 @@ anl4_fs_actuals_basic_qf_nd_cfps_value:
     measure: CPS
     pdicity: QTR
   status:
-  - unvalidated
+  - approximated
   - history_only
 anl4_fs_actuals_basic_qf_nd_div_value:
   dataset: analyst4
@@ -2702,7 +2702,7 @@ anl4_fs_actuals_basic_qf_nd_eps_value:
     measure: EPS
     pdicity: QTR
   status:
-  - unvalidated
+  - approximated
   - history_only
 anl4_fs_actuals_basic_qf_nd_sales_value:
   dataset: analyst4
@@ -2712,7 +2712,7 @@ anl4_fs_actuals_basic_qf_nd_sales_value:
     measure: SAL
     pdicity: QTR
   status:
-  - unvalidated
+  - approximated
   - history_only
 anl4_fs_basic_splt_v4_nd_div_estimate:
   dataset: analyst4
@@ -3885,7 +3885,7 @@ anl4_fs_detail_estimates_advanced_af_nd_bvps_mean:
     fpi: 1
     stat: mean
   status:
-  - unvalidated
+  - approximated
   - history_only
 anl4_fs_detail_estimates_advanced_af_nd_bvps_median:
   dataset: analyst4
@@ -3896,7 +3896,7 @@ anl4_fs_detail_estimates_advanced_af_nd_bvps_median:
     fpi: 1
     stat: median
   status:
-  - unvalidated
+  - approximated
   - history_only
 anl4_fs_detail_estimates_advanced_af_nd_bvps_number:
   dataset: analyst4
@@ -3951,7 +3951,7 @@ anl4_fs_detail_estimates_advanced_af_nd_capex_mean:
     fpi: 1
     stat: mean
   status:
-  - unvalidated
+  - approximated
   - history_only
 anl4_fs_detail_estimates_advanced_af_nd_capex_median:
   dataset: analyst4
@@ -3962,7 +3962,7 @@ anl4_fs_detail_estimates_advanced_af_nd_capex_median:
     fpi: 1
     stat: median
   status:
-  - unvalidated
+  - approximated
   - history_only
 anl4_fs_detail_estimates_advanced_af_nd_capex_number:
   dataset: analyst4
@@ -4161,7 +4161,7 @@ anl4_fs_detail_estimates_advanced_af_nd_ebit_mean:
     fpi: 1
     stat: mean
   status:
-  - unvalidated
+  - approximated
   - history_only
 anl4_fs_detail_estimates_advanced_af_nd_ebit_median:
   dataset: analyst4
@@ -4172,7 +4172,7 @@ anl4_fs_detail_estimates_advanced_af_nd_ebit_median:
     fpi: 1
     stat: median
   status:
-  - unvalidated
+  - approximated
   - history_only
 anl4_fs_detail_estimates_advanced_af_nd_ebit_number:
   dataset: analyst4
@@ -4227,7 +4227,7 @@ anl4_fs_detail_estimates_advanced_af_nd_ebitda_mean:
     fpi: 1
     stat: mean
   status:
-  - unvalidated
+  - approximated
   - history_only
 anl4_fs_detail_estimates_advanced_af_nd_ebitda_median:
   dataset: analyst4
@@ -4238,7 +4238,7 @@ anl4_fs_detail_estimates_advanced_af_nd_ebitda_median:
     fpi: 1
     stat: median
   status:
-  - unvalidated
+  - approximated
   - history_only
 anl4_fs_detail_estimates_advanced_af_nd_ebitda_number:
   dataset: analyst4
@@ -4293,7 +4293,7 @@ anl4_fs_detail_estimates_advanced_af_nd_epsr_mean:
     fpi: 1
     stat: mean
   status:
-  - unvalidated
+  - approximated
   - history_only
 anl4_fs_detail_estimates_advanced_af_nd_epsr_median:
   dataset: analyst4
@@ -4304,7 +4304,7 @@ anl4_fs_detail_estimates_advanced_af_nd_epsr_median:
     fpi: 1
     stat: median
   status:
-  - unvalidated
+  - approximated
   - history_only
 anl4_fs_detail_estimates_advanced_af_nd_epsr_number:
   dataset: analyst4
@@ -4495,7 +4495,7 @@ anl4_fs_detail_estimates_advanced_af_nd_netdebt_mean:
     fpi: 1
     stat: mean
   status:
-  - unvalidated
+  - approximated
   - history_only
 anl4_fs_detail_estimates_advanced_af_nd_netdebt_median:
   dataset: analyst4
@@ -4506,7 +4506,7 @@ anl4_fs_detail_estimates_advanced_af_nd_netdebt_median:
     fpi: 1
     stat: median
   status:
-  - unvalidated
+  - approximated
   - history_only
 anl4_fs_detail_estimates_advanced_af_nd_netdebt_number:
   dataset: analyst4
@@ -4550,7 +4550,7 @@ anl4_fs_detail_estimates_advanced_af_nd_netprofit_mean:
     fpi: 1
     stat: mean
   status:
-  - unvalidated
+  - approximated
   - history_only
 anl4_fs_detail_estimates_advanced_af_nd_netprofit_median:
   dataset: analyst4
@@ -4561,7 +4561,7 @@ anl4_fs_detail_estimates_advanced_af_nd_netprofit_median:
     fpi: 1
     stat: median
   status:
-  - unvalidated
+  - approximated
   - history_only
 anl4_fs_detail_estimates_advanced_af_nd_netprofit_number:
   dataset: analyst4
@@ -4664,7 +4664,7 @@ anl4_fs_detail_estimates_advanced_af_nd_ptp_mean:
     fpi: 1
     stat: mean
   status:
-  - unvalidated
+  - approximated
   - history_only
 anl4_fs_detail_estimates_advanced_af_nd_ptp_median:
   dataset: analyst4
@@ -4675,7 +4675,7 @@ anl4_fs_detail_estimates_advanced_af_nd_ptp_median:
     fpi: 1
     stat: median
   status:
-  - unvalidated
+  - approximated
   - history_only
 anl4_fs_detail_estimates_advanced_af_nd_ptp_number:
   dataset: analyst4
@@ -5026,7 +5026,7 @@ anl4_fs_detail_estimates_basic_af_v4_nd_cfps_mean:
     fpi: 1
     stat: mean
   status:
-  - unvalidated
+  - approximated
   - history_only
 anl4_fs_detail_estimates_basic_af_v4_nd_cfps_median:
   dataset: analyst4
@@ -5037,7 +5037,7 @@ anl4_fs_detail_estimates_basic_af_v4_nd_cfps_median:
     fpi: 1
     stat: median
   status:
-  - unvalidated
+  - approximated
   - history_only
 anl4_fs_detail_estimates_basic_af_v4_nd_cfps_number:
   dataset: analyst4
@@ -5137,7 +5137,7 @@ anl4_fs_detail_estimates_basic_af_v4_nd_eps_mean:
     fpi: 1
     stat: mean
   status:
-  - unvalidated
+  - approximated
   - history_only
 anl4_fs_detail_estimates_basic_af_v4_nd_eps_median:
   dataset: analyst4
@@ -5148,7 +5148,7 @@ anl4_fs_detail_estimates_basic_af_v4_nd_eps_median:
     fpi: 1
     stat: median
   status:
-  - unvalidated
+  - approximated
   - history_only
 anl4_fs_detail_estimates_basic_af_v4_nd_eps_number:
   dataset: analyst4
@@ -5203,7 +5203,7 @@ anl4_fs_detail_estimates_basic_af_v4_nd_sales_mean:
     fpi: 1
     stat: mean
   status:
-  - unvalidated
+  - approximated
   - history_only
 anl4_fs_detail_estimates_basic_af_v4_nd_sales_median:
   dataset: analyst4
@@ -5214,7 +5214,7 @@ anl4_fs_detail_estimates_basic_af_v4_nd_sales_median:
     fpi: 1
     stat: median
   status:
-  - unvalidated
+  - approximated
   - history_only
 anl4_fs_detail_estimates_basic_af_v4_nd_sales_number:
   dataset: analyst4
@@ -7312,7 +7312,7 @@ anl4_gric_mean:
     fpi: 1
     stat: mean
   status:
-  - unvalidated
+  - approximated
   - history_only
 anl4_gric_median:
   dataset: analyst4
@@ -7323,7 +7323,7 @@ anl4_gric_median:
     fpi: 1
     stat: median
   status:
-  - unvalidated
+  - approximated
   - history_only
 anl4_gric_number:
   dataset: analyst4
@@ -7462,7 +7462,7 @@ anl4_netdebt_mean:
     fpi: 1
     stat: mean
   status:
-  - unvalidated
+  - approximated
   - history_only
 anl4_netdebt_median:
   dataset: analyst4
@@ -7473,7 +7473,7 @@ anl4_netdebt_median:
     fpi: 1
     stat: median
   status:
-  - unvalidated
+  - approximated
   - history_only
 anl4_netdebt_number:
   dataset: analyst4
@@ -7527,7 +7527,7 @@ anl4_netprofit_mean:
     fpi: 1
     stat: mean
   status:
-  - unvalidated
+  - approximated
   - history_only
 anl4_netprofit_median:
   dataset: analyst4
@@ -7538,7 +7538,7 @@ anl4_netprofit_median:
     fpi: 1
     stat: median
   status:
-  - unvalidated
+  - approximated
   - history_only
 anl4_netprofit_number:
   dataset: analyst4
@@ -7677,7 +7677,7 @@ anl4_ptp_mean:
     fpi: 1
     stat: mean
   status:
-  - unvalidated
+  - approximated
   - history_only
 anl4_ptp_median:
   dataset: analyst4
@@ -7688,7 +7688,7 @@ anl4_ptp_median:
     fpi: 1
     stat: median
   status:
-  - unvalidated
+  - approximated
   - history_only
 anl4_ptp_number:
   dataset: analyst4
@@ -9147,7 +9147,7 @@ est_capex:
     fpi: 1
     stat: mean
   status:
-  - unvalidated
+  - approximated
   - history_only
 est_cashflow_fin:
   dataset: analyst4
@@ -9198,7 +9198,7 @@ est_ebit:
     fpi: 1
     stat: mean
   status:
-  - unvalidated
+  - approximated
   - history_only
 est_ebitda:
   dataset: analyst4
@@ -9209,7 +9209,7 @@ est_ebitda:
     fpi: 1
     stat: mean
   status:
-  - unvalidated
+  - approximated
   - history_only
 est_eps:
   dataset: analyst4
@@ -9220,7 +9220,7 @@ est_eps:
     fpi: 1
     stat: mean
   status:
-  - unvalidated
+  - approximated
   - history_only
 est_epsa:
   dataset: analyst4
@@ -9239,7 +9239,7 @@ est_epsr:
     fpi: 1
     stat: mean
   status:
-  - unvalidated
+  - approximated
   - history_only
 est_fcf:
   dataset: analyst4
@@ -9266,7 +9266,7 @@ est_ffo:
     fpi: 1
     stat: mean
   status:
-  - unvalidated
+  - approximated
   - history_only
 est_grossincome:
   dataset: analyst4
@@ -9285,7 +9285,7 @@ est_netdebt:
     fpi: 1
     stat: mean
   status:
-  - unvalidated
+  - approximated
   - history_only
 est_netprofit:
   dataset: analyst4
@@ -9296,7 +9296,7 @@ est_netprofit:
     fpi: 1
     stat: mean
   status:
-  - unvalidated
+  - approximated
   - history_only
 est_netprofit_adj:
   dataset: analyst4
@@ -9315,7 +9315,7 @@ est_ptp:
     fpi: 1
     stat: mean
   status:
-  - unvalidated
+  - approximated
   - history_only
 est_ptpr:
   dataset: analyst4
@@ -9342,7 +9342,7 @@ est_sales:
     fpi: 1
     stat: mean
   status:
-  - unvalidated
+  - approximated
   - history_only
 est_sga:
   dataset: analyst4
@@ -11544,7 +11544,7 @@ assets:
     table: q
     expr: atq
   status:
-  - unvalidated
+  - replicated
 assets_curr:
   dataset: fundamental6
   kind: MATRIX
@@ -11553,7 +11553,7 @@ assets_curr:
     table: q
     expr: actq
   status:
-  - unvalidated
+  - replicated
 bookvalue_ps:
   dataset: fundamental6
   kind: MATRIX
@@ -11566,8 +11566,8 @@ capex:
   kind: MATRIX
   family: compustat_expr
   params:
-    table: q
-    expr: capxy
+    table: a
+    expr: capx
   status:
   - unvalidated
 cash:
@@ -11578,7 +11578,7 @@ cash:
     table: q
     expr: cheq
   status:
-  - unvalidated
+  - replicated
 cash_st:
   dataset: fundamental6
   kind: MATRIX
@@ -11592,7 +11592,7 @@ cashflow:
   family: compustat_expr
   params:
     table: a
-    expr: ib + dp
+    expr: chech
   status:
   - unvalidated
 cashflow_dividends:
@@ -11621,8 +11621,8 @@ cashflow_op:
   kind: MATRIX
   family: compustat_expr
   params:
-    table: q
-    expr: oancfy
+    table: a
+    expr: oancf
   status:
   - unvalidated
 cogs:
@@ -11633,7 +11633,7 @@ cogs:
     table: q
     expr: cogsq
   status:
-  - unvalidated
+  - replicated
 current_ratio:
   dataset: fundamental6
   kind: MATRIX
@@ -11649,7 +11649,7 @@ debt:
     table: q
     expr: dlttq + dlcq
   status:
-  - unvalidated
+  - replicated
 debt_lt:
   dataset: fundamental6
   kind: MATRIX
@@ -11658,7 +11658,7 @@ debt_lt:
     table: q
     expr: dlttq
   status:
-  - unvalidated
+  - replicated
 debt_st:
   dataset: fundamental6
   kind: MATRIX
@@ -11667,7 +11667,7 @@ debt_st:
     table: q
     expr: dlcq
   status:
-  - unvalidated
+  - replicated
 depre_amort:
   dataset: fundamental6
   kind: MATRIX
@@ -11683,7 +11683,7 @@ ebit:
     table: q
     expr: oiadpq
   status:
-  - unvalidated
+  - replicated
 ebitda:
   dataset: fundamental6
   kind: MATRIX
@@ -11692,7 +11692,7 @@ ebitda:
     table: q
     expr: oibdpq
   status:
-  - unvalidated
+  - replicated
 employee:
   dataset: fundamental6
   kind: MATRIX
@@ -11708,7 +11708,7 @@ enterprise_value:
     table: q
     expr: cap_mm + dlttq + dlcq - cheq
   status:
-  - unvalidated
+  - replicated
 eps:
   dataset: fundamental6
   kind: MATRIX
@@ -11717,7 +11717,7 @@ eps:
     table: q
     expr: epspxq
   status:
-  - unvalidated
+  - replicated
 equity:
   dataset: fundamental6
   kind: MATRIX
@@ -11726,7 +11726,7 @@ equity:
     table: q
     expr: ceqq
   status:
-  - unvalidated
+  - replicated
 fnd6_acdo:
   dataset: fundamental6
   kind: MATRIX
@@ -18559,7 +18559,7 @@ goodwill:
     table: q
     expr: gdwlq
   status:
-  - unvalidated
+  - replicated
 income:
   dataset: fundamental6
   kind: MATRIX
@@ -18568,7 +18568,7 @@ income:
     table: q
     expr: niq
   status:
-  - unvalidated
+  - replicated
 income_beforeextra:
   dataset: fundamental6
   kind: MATRIX
@@ -18619,7 +18619,7 @@ liabilities:
     table: q
     expr: ltq
   status:
-  - unvalidated
+  - replicated
 liabilities_curr:
   dataset: fundamental6
   kind: MATRIX
@@ -18628,7 +18628,7 @@ liabilities_curr:
     table: q
     expr: lctq
   status:
-  - unvalidated
+  - replicated
 operating_expense:
   dataset: fundamental6
   kind: MATRIX
@@ -18637,7 +18637,7 @@ operating_expense:
     table: q
     expr: xoprq
   status:
-  - unvalidated
+  - replicated
 operating_income:
   dataset: fundamental6
   kind: MATRIX
@@ -18646,7 +18646,7 @@ operating_income:
     table: q
     expr: oiadpq
   status:
-  - unvalidated
+  - replicated
 ppent:
   dataset: fundamental6
   kind: MATRIX
@@ -18704,7 +18704,7 @@ revenue:
     table: q
     expr: revtq
   status:
-  - unvalidated
+  - replicated
 sales:
   dataset: fundamental6
   kind: MATRIX
@@ -18713,7 +18713,7 @@ sales:
     table: q
     expr: saleq
   status:
-  - unvalidated
+  - replicated
 sales_growth:
   dataset: fundamental6
   kind: MATRIX
@@ -18751,7 +18751,7 @@ beta_last_30_days_spy:
     window: 30
     form: share
   status:
-  - unvalidated
+  - approximated
 beta_last_360_days_spy:
   dataset: model51
   kind: MATRIX
@@ -18761,7 +18761,7 @@ beta_last_360_days_spy:
     window: 360
     form: share
   status:
-  - unvalidated
+  - approximated
 beta_last_60_days_spy:
   dataset: model51
   kind: MATRIX
@@ -18771,7 +18771,7 @@ beta_last_60_days_spy:
     window: 60
     form: share
   status:
-  - unvalidated
+  - approximated
 beta_last_90_days_spy:
   dataset: model51
   kind: MATRIX
@@ -18781,7 +18781,7 @@ beta_last_90_days_spy:
     window: 90
     form: share
   status:
-  - unvalidated
+  - approximated
 correlation_last_30_days_spy:
   dataset: model51
   kind: MATRIX
@@ -18829,7 +18829,7 @@ systematic_risk_last_30_days:
   params:
     kind: systematic
     window: 30
-    form: share
+    form: variance
   status:
   - unvalidated
 systematic_risk_last_360_days:
@@ -18839,7 +18839,7 @@ systematic_risk_last_360_days:
   params:
     kind: systematic
     window: 360
-    form: share
+    form: variance
   status:
   - unvalidated
 systematic_risk_last_60_days:
@@ -18849,7 +18849,7 @@ systematic_risk_last_60_days:
   params:
     kind: systematic
     window: 60
-    form: share
+    form: variance
   status:
   - unvalidated
 systematic_risk_last_90_days:
@@ -18859,7 +18859,7 @@ systematic_risk_last_90_days:
   params:
     kind: systematic
     window: 90
-    form: share
+    form: variance
   status:
   - unvalidated
 unsystematic_risk_last_30_days:

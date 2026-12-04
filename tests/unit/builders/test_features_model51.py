@@ -38,6 +38,12 @@ def run(df, specs, tmp_path, year=2020):
     return names, out
 
 
+def win(dates, last, w):
+    """Row slice of the window on dates[last]: the sessions in (d - w calendar days, d]."""
+    lo = min(i for i, d in enumerate(dates) if d > dates[last] - dt.timedelta(days=w))
+    return slice(lo, last + 1)
+
+
 def synthetic(n=400, seed=0):
     rng = np.random.default_rng(seed)
     spy = rng.normal(0, 0.01, n)
@@ -54,12 +60,13 @@ def test_beta_and_correlation_match_numpy_on_synthetic(tmp_path):
     dates = df["date"].to_list()
     last = max(i for i, d in enumerate(dates) if d.year == 2020)
     row = out["beta_60_share"].filter(pl.col("date") == dates[last])
-    xs, ys = x[last - 59:last + 1], y[last - 59:last + 1]
+    xs, ys = x[win(dates, last, 60)], y[win(dates, last, 60)]
+    assert len(xs) < 60  # calendar days, not sessions
     assert abs(row[str(STOCK)][0] - np.cov(xs, ys)[0, 1] / np.var(xs, ddof=1)) < 1e-9
     c = out["correlation_60_share"].filter(pl.col("date") == dates[last])[str(STOCK)][0]
     assert abs(c - np.corrcoef(xs, ys)[0, 1]) < 1e-9
     b360 = out["beta_360_share"].filter(pl.col("date") == dates[last])[str(STOCK)][0]
-    xs, ys = x[last - 359:last + 1], y[last - 359:last + 1]
+    xs, ys = x[win(dates, last, 360)], y[win(dates, last, 360)]
     assert abs(b360 - np.cov(xs, ys)[0, 1] / np.var(xs, ddof=1)) < 1e-9
     assert 1.0 < b360 < 2.0
 
@@ -69,15 +76,17 @@ def test_min_pairs_rule(tmp_path):
     dates = sessions(300)
     stock = stock.tolist()
     last = max(i for i, d in enumerate(dates) if d.year == 2019)  # a 2019 session; build year 2019
-    # window 30 ending at `last`: leave only 14 non-null pairs in that window
-    for i in range(last - 29, last + 1 - 14):
+    w = win(dates, last, 30)  # the sessions of the 30 calendar days through `last`
+    need = (w.stop - w.start) // 2  # half the window's sessions
+    # leave only need - 1 non-null pairs in that window
+    for i in range(w.start, last + 1 - (need - 1)):
         stock[i] = None
     df = make(spy.tolist(), stock)
     _, out = run(df, [spec("beta", 30)], tmp_path, year=2019)
     col = out["beta_30_share"]
     assert col[str(STOCK)][last] is None
-    # one more pair -> 15 = window // 2 -> defined
-    stock[last - 14] = float(np.float64(0.001))
+    # one more pair -> need -> defined
+    stock[last - (need - 1)] = float(np.float64(0.001))
     df = make(spy.tolist(), stock)
     _, out = run(df, [spec("beta", 30)], tmp_path, year=2019)
     assert out["beta_30_share"][str(STOCK)][last] is not None
@@ -94,7 +103,7 @@ def test_share_and_variance_forms(tmp_path):
     _, out = run(df, specs, tmp_path)
     dates = df["date"].to_list()
     last = max(i for i, d in enumerate(dates) if d.year == 2020)
-    x, y = np.log1p(spy)[last - 89:last + 1], np.log1p(stock)[last - 89:last + 1]
+    x, y = np.log1p(spy)[win(dates, last, 90)], np.log1p(stock)[win(dates, last, 90)]
     r = np.corrcoef(x, y)[0, 1]
     beta = np.cov(x, y)[0, 1] / np.var(x, ddof=1)
     row = last - min(i for i, d in enumerate(dates) if d.year == 2020)
@@ -149,9 +158,29 @@ def test_minus_one_return_is_missing_not_poison(tmp_path):
     df = make(spy.tolist(), stock)
     _, out = run(df, [spec("beta", 30)], tmp_path)
     col = out["beta_30_share"][str(STOCK)]
-    i = bad + 40 - first  # window of 30 no longer contains the bad row
+    j = min(k for k, d in enumerate(dates) if d - dt.timedelta(days=30) >= dates[bad])  # window excludes bad
+    i = j - first
     x, y = np.log1p(spy), np.log1p(np.array(stock))
-    xs, ys = x[bad + 11:bad + 41], y[bad + 11:bad + 41]
+    xs, ys = x[win(dates, j, 30)], y[win(dates, j, 30)]
     assert col[i] is not None
     assert abs(col[i] - np.cov(xs, ys)[0, 1] / np.var(xs, ddof=1)) < 1e-9
-    assert col[bad - first] is not None  # 29 good pairs remain in the window containing it
+    assert col[bad - first] is not None  # the other pairs of the window containing it remain
+
+
+def test_window_is_calendar_days_across_a_gap(tmp_path):
+    """A gap in the calendar shrinks the window's session count: (d - w days, d] holds fewer rows."""
+    spy, stock = synthetic(420)
+    dates = sessions(420)
+    keep = [i for i, d in enumerate(dates) if not (dt.date(2020, 3, 2) <= d <= dt.date(2020, 3, 13))]  # 2 weeks shut
+    dates = [dates[i] for i in keep]
+    spy, stock = spy[keep], stock[keep]
+    df = pl.DataFrame({"date": dates, str(SPY): spy.tolist(), str(STOCK): stock.tolist()},
+                      schema_overrides={"date": pl.Date})
+    _, out = run(df, [spec("beta", 30)], tmp_path)
+    last = dates.index(dt.date(2020, 3, 20))
+    w = win(dates, last, 30)
+    assert w.stop - w.start == 12  # 2020-02-20..2020-03-20 : 7 February + 5 March weekdays
+    x, y = np.log1p(spy)[w], np.log1p(stock)[w]
+    row = last - min(i for i, d in enumerate(dates) if d.year == 2020)
+    got = out["beta_30_share"][str(STOCK)][row]
+    assert abs(got - np.cov(x, y)[0, 1] / np.var(x, ddof=1)) < 1e-9
