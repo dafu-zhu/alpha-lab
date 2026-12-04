@@ -181,3 +181,20 @@ def test_annual_item_field(tmp_path):
     rows = [row("at", D(2019, 12, 31), 7.0, D(2020, 3, 1), table="a")]
     build(tmp_path, rows, [spec("assets_a", "at", table="a", family="compustat_item")])
     assert at(read(tmp_path, "assets_a"), D(2020, 3, 3)) == 7.0
+
+
+def test_field_without_rows_logs_a_warning_and_writes_nothing(tmp_path, caplog):
+    rows = [row("atq", D(2019, 12, 31), 1.0, D(2020, 1, 1))]
+    with caplog.at_level("WARNING", logger="alphalab.build.features_fnd6"):
+        names = build(tmp_path, rows, [spec("assets", "atq"), spec("goodwill", "gdwlq")])
+    assert names == ["assets"]
+    assert not (tmp_path / "goodwill").exists()
+    assert any("goodwill" in r.message and "2020" in r.message for r in caplog.records)
+
+
+def test_security_batches_give_the_same_result(tmp_path, monkeypatch):
+    monkeypatch.setattr(f, "SEC_BATCH", 2)
+    rows = [row("atq", D(2020, 3, 31), float(s), D(2020, 5, 1), sec=s) for s in range(1, 6)]
+    build(tmp_path, rows, [spec("assets", "atq")])
+    df = read(tmp_path, "assets")
+    assert [at(df, D(2020, 5, 4), sec=s) for s in range(1, 6)] == [1.0, 2.0, 3.0, 4.0, 5.0]

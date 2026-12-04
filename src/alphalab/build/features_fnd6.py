@@ -45,6 +45,7 @@ STALE_DAYS = 450
 YTD_MAX_GAP_DAYS = 135  # one fiscal quarter is ~91 days; longer = a gap or a fiscal-year-end change
 CAP_TOKEN = "cap_mm"
 MAX_ITEMS_PER_CHUNK = 25
+SEC_BATCH = 500
 DEFAULT_YEARS = range(2009, 2027)
 
 _TOKEN = re.compile(r"\s*(?:([A-Za-z_][A-Za-z0-9_]*)|(\d+(?:\.\d+)?)|([-+*/()]))")
@@ -172,6 +173,20 @@ def _events(rows: pl.DataFrame, y0: dt.date, y1: dt.date) -> pl.DataFrame:
 
 
 def _state(rows: pl.DataFrame, items: list[str], table: str, y0: dt.date, y1: dt.date) -> pl.DataFrame:
+    """``_state_batch`` over batches of ``SEC_BATCH`` securities: the events x rows join stays bounded.
+
+    Per security the join holds (events ~10-20) x (rows ~ items x periods x versions); 500 securities per batch is
+    roughly 2-4M intermediate rows, independent of the universe size.
+    """
+    secs = rows["sec_id"].unique().sort()
+    parts = [
+        _state_batch(rows.filter(pl.col("sec_id").is_in(secs[i:i + SEC_BATCH])), items, table, y0, y1)
+        for i in range(0, len(secs), SEC_BATCH)
+    ]
+    return pl.concat(parts)
+
+
+def _state_batch(rows: pl.DataFrame, items: list[str], table: str, y0: dt.date, y1: dt.date) -> pl.DataFrame:
     """Per (sec_id, e): ``datadate`` of the latest period valid at e and one column per item (quarterly for YTD).
 
     Rows of ``e`` with nothing valid are kept with null ``datadate`` (they end the carry-forward of the previous
@@ -182,7 +197,7 @@ def _state(rows: pl.DataFrame, items: list[str], table: str, y0: dt.date, y1: dt
         events.join(rows, on="sec_id")
         .filter((pl.col("valid_from") <= pl.col("e")) & (pl.col("valid_to").is_null() | (pl.col("valid_to") >= pl.col("e"))))
         .sort("valid_from")
-        .unique(subset=["sec_id", "e", "item", "datadate"], keep="last")
+        .unique(subset=["sec_id", "e", "item", "datadate"], keep="last", maintain_order=True)
         .select("sec_id", "e", "item", "datadate", "fyear", "fqtr", "value")
     )
     ytd = [i for i in items if _is_ytd(table, i)]
@@ -286,6 +301,7 @@ def build_fnd6(
                     own = [i for i in names if i != CAP_TOKEN]
                     srows = rows.filter(pl.col("item").is_in(own))
                     if srows.is_empty():
+                        log.warning("%s: no fundamentals_pit rows overlap %d; no file written", spec.id, year)
                         continue
                     long = _field_long(spec, _state(srows, own, table, y0, y1), sessions, cap_long)
                     meta = {
