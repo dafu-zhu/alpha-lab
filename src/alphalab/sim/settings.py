@@ -88,6 +88,8 @@ class Conventions:
             u = dict(d["universe_rule"])
             if "eligible_subtypes" in u:
                 u["eligible_subtypes"] = frozenset(u["eligible_subtypes"])
+            if "size_buffers" in u:  # yaml has no tuples: [[size, buffer], ...]
+                u["size_buffers"] = tuple((int(k), float(b)) for k, b in u["size_buffers"])
             d["universe_rule"] = UniverseRule(**u)
         return cls(**d)
 
@@ -95,4 +97,5 @@ class Conventions:
         d = asdict(self)
         d["excluded_windows"] = [list(w) for w in self.excluded_windows]
         d["universe_rule"]["eligible_subtypes"] = sorted(self.universe_rule.eligible_subtypes)
+        d["universe_rule"]["size_buffers"] = [[int(k), float(b)] for k, b in self.universe_rule.size_buffers]
         Path(path).write_text(yaml.safe_dump(d, sort_keys=False), encoding="utf-8")

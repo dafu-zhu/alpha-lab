@@ -26,6 +26,13 @@ Conventions
   (session x security) matrix, mean of the non-null values over sessions ``[r - lookback, r - 1]``.
 * Membership holds until the next rebalance and ends early after the security's last panel row
   (delisting pseudo-rows are panel rows). Ties break by lower ``sec_id``.
+* BRAIN-calibrated daily knobs (calibration batches 3-5; daily rebalance only, all off by default):
+  ``cap_gate`` ranks only securities whose previous-session ``cap`` is at least the gate (a hard gate: the stay-in
+  buffer never keeps a security under it); ``size_buffers`` overrides ``buffer`` per size (e.g. 0.05 for 3000 and
+  0.03 below); ``confirm`` admits a non-member only after it ranked ``<= N`` on that many sessions in a row;
+  ``min_stay`` keeps a new member for its first ``min_stay`` sessions whatever its rank; ``require_close`` drops a
+  member from the sessions it has no close, without ending its membership (it is back the next session with a close,
+  with no new confirmation). Membership still ends after the security's last panel row.
 * Every membership row carries ``source`` = ``SOURCE`` and ``available_at`` = 00:00 America/New_York (in UTC)
   of the rebalance date that started its membership period (the ranking uses data through the previous session).
 """
@@ -66,17 +73,37 @@ class UniverseRule:
     rebalance: Literal["daily", "monthly", "quarterly"] = "monthly"
     eligible_subtypes: frozenset[str] = frozenset({"COM"})
     buffer: float = 0.0
+    cap_gate: float = 0.0  # $M; previous-session cap floor for ranking (0 = off)
+    size_buffers: tuple[tuple[int, float], ...] = ()  # (size, buffer) overrides of ``buffer``
+    confirm: int = 1  # sessions in a row a non-member must rank <= N before it enters
+    min_stay: int = 0  # sessions a new member stays whatever its rank
+    require_close: bool = False  # a member must have a close on the session
+
+    def buffer_for(self, n: int) -> float:
+        return dict(self.size_buffers).get(n, self.buffer)
+
+    @property
+    def extended(self) -> bool:
+        """Uses a knob of the daily membership state machine (``_daily_members``)."""
+        return bool(self.cap_gate or self.confirm != 1 or self.min_stay or self.require_close)
 
 
 def rule_meta(rule: UniverseRule) -> dict:
     """The rule as recorded in each universe file's meta JSON (``rule``) and checked by ``FeatureStore.universe``."""
-    return {
+    meta = {
         "metric": rule.metric,
         "lookback": rule.lookback,
         "rebalance": rule.rebalance,
         "eligible_subtypes": sorted(rule.eligible_subtypes),
         "buffer": rule.buffer,
     }
+    # newer knobs only when set, so files built before they existed still match their rule
+    for key, default in (("cap_gate", 0.0), ("confirm", 1), ("min_stay", 0), ("require_close", False)):
+        if getattr(rule, key) != default:
+            meta[key] = getattr(rule, key)
+    if rule.size_buffers:
+        meta["size_buffers"] = [[int(n), float(b)] for n, b in sorted(rule.size_buffers)]
+    return meta
 
 
 def _rebalance_idx(calendar: list[dt.date], rebalance: str) -> list[int]:
@@ -89,7 +116,8 @@ def _rebalance_idx(calendar: list[dt.date], rebalance: str) -> list[int]:
     return out
 
 
-def _daily_ranked(rows: pl.DataFrame, n_sessions: int, rebal: list[int], window: int, min_obs: int, keep: int) -> pl.DataFrame:
+def _daily_ranked(rows: pl.DataFrame, n_sessions: int, rebal: list[int], window: int, min_obs: int, keep: int,
+                  cap_adv: bool = False, cap_gate: float = 0.0) -> pl.DataFrame:
     """Daily ranking (r, sec_id, rank, last_idx), top ``keep`` per rebalance, from a dense (session x security)
     matrix. Score at r = mean of the non-null values over sessions [r - window, r - 1]; with a ``c`` (cap) column,
     times the cap of session r - 1 (``cap_adv``: the product ranks as its square root)."""
@@ -131,8 +159,10 @@ def _daily_ranked(rows: pl.DataFrame, n_sessions: int, rebal: list[int], window:
             cand = np.flatnonzero((c >= min_obs) & (last >= r))
             if not len(cand):
                 continue
+            if cap_gate > 0:  # the previous session's cap; NaN (null or not positive) fails the gate
+                cand = cand[cz[r - 1, cand] >= cap_gate]
             score = tot[r - rb[0], cand] / c[cand]
-            if cz is not None:
+            if cap_adv:
                 score = score * cz[r - 1, cand]
                 cand, score = cand[np.isfinite(score)], score[np.isfinite(score)]
             top = cand[np.argsort(-score, kind="stable")[:keep]]  # stable: ties keep the lower sec_id
@@ -168,6 +198,42 @@ def _stay_in_mask(ranked: pl.DataFrame, rebal: list[int], n: int, cap: int) -> n
     return keep
 
 
+def _daily_members(ranked: pl.DataFrame, rebal: list[int], n: int, cap: int, confirm: int, min_stay: int) -> pl.DataFrame:
+    """Daily membership (r, sec_id) from the daily ranking: a non-member enters after ranking <= n on ``confirm``
+    rebalances in a row; a member stays while ranked <= ``cap`` or during its first ``min_stay`` sessions; nobody
+    stays after its last panel row."""
+    r, sec, rank, last = (ranked[c].to_numpy() for c in ("r", "sec_id", "rank", "last_idx"))
+    secs = np.unique(sec)
+    si = np.searchsorted(secs, sec)
+    last_s = np.full(len(secs), -1, dtype=np.int64)
+    np.maximum.at(last_s, si, last)
+    first = np.r_[0, np.flatnonzero(np.diff(r)) + 1] if len(r) else np.empty(0, dtype=np.int64)
+    span = {int(r[a]): (int(a), int(b)) for a, b in zip(first, np.r_[first[1:], len(r)])}
+    big = np.iinfo(np.int64).max
+    now = np.full(len(secs), big, dtype=np.int64)
+    streak = np.zeros(len(secs), dtype=np.int64)
+    age = np.zeros(len(secs), dtype=np.int64)
+    prev = np.zeros(len(secs), dtype=bool)
+    out_r, out_s = [], []
+    for ri in rebal:
+        now[:] = big
+        if ri in span:
+            a, b = span[ri]
+            now[si[a:b]] = rank[a:b]
+        q = now <= n
+        streak = np.where(q, streak + 1, 0)
+        stay = prev & ((now <= cap) | (age < min_stay))
+        cur = ((q & (streak >= confirm)) | stay) & (last_s >= ri)
+        age = np.where(cur, np.where(prev, age + 1, 1), 0)
+        prev = cur
+        if cur.any():
+            out_s.append(secs[cur])
+            out_r.append(np.full(int(cur.sum()), ri, dtype=np.int64))
+    if not out_r:
+        return pl.DataFrame(schema={"r": pl.Int64, "sec_id": pl.Int64})
+    return pl.DataFrame({"r": np.concatenate(out_r), "sec_id": np.concatenate(out_s)}).cast({"sec_id": pl.Int64})
+
+
 def build_universes(
     panel: pl.LazyFrame,
     calendar: list[dt.date],
@@ -184,20 +250,23 @@ def build_universes(
 
     if rule.metric not in METRICS:
         raise ValueError(f"unknown universe metric {rule.metric!r}; valid: {', '.join(METRICS)}")
+    if rule.extended and rule.rebalance != "daily":
+        raise ValueError("cap_gate, confirm, min_stay and require_close need rebalance 'daily'")
     adv = rule.metric in ("adv20_dollar", "cap_adv")
     window = rule.lookback if adv else 1
     min_obs = max(1, window // 2) if adv else 1
     value = pl.col("close") * pl.col("volume") if adv else pl.col("cap")
-    with_cap = rule.metric == "cap_adv"
+    with_cap = rule.metric == "cap_adv" or rule.cap_gate > 0
 
     rows = (
         panel.filter(pl.col("security_subtype").is_in(list(rule.eligible_subtypes)))
         .join(cal.lazy(), on="date")
         .select("sec_id", "idx", value.alias("v"), *([pl.col("cap").alias("c")] if with_cap else []))
     )
-    cap_n = max(_stay_cap(n, rule.buffer) for n in sizes)
+    cap_n = max(_stay_cap(n, rule.buffer_for(n)) for n in sizes)
     if rule.rebalance == "daily":
-        ranked = _daily_ranked(rows.collect(), len(calendar), rebal, window, min_obs, cap_n)
+        ranked = _daily_ranked(rows.collect(), len(calendar), rebal, window, min_obs, cap_n,
+                               cap_adv=rule.metric == "cap_adv", cap_gate=rule.cap_gate)
     else:
         last_idx = rows.group_by("sec_id").agg(pl.col("idx").max().alias("last_idx"))
         # one row per (rebalance, offset): the window sessions ending at the previous session
@@ -229,9 +298,17 @@ def build_universes(
         {"r": rebal, "nxt": rebal[1:] + [len(calendar)]}, schema={"r": pl.Int64, "nxt": pl.Int64}
     )
     out: dict[int, pl.DataFrame] = {}
+    closed = None
+    if rule.require_close:  # (session, sec_id) with a close
+        closed = (panel.filter(pl.col("close").is_not_null()).join(cal.lazy(), on="date")
+                  .select(pl.col("idx").alias("r"), "sec_id").unique().collect())
     for n in sizes:
-        if rule.buffer > 0:
-            keep = _stay_in_mask(ranked, rebal, n, _stay_cap(n, rule.buffer))
+        if rule.extended:
+            top = _daily_members(ranked, rebal, n, _stay_cap(n, rule.buffer_for(n)), rule.confirm, rule.min_stay)
+            if closed is not None:
+                top = top.join(closed, on=["r", "sec_id"], how="semi")
+        elif rule.buffer_for(n) > 0:
+            keep = _stay_in_mask(ranked, rebal, n, _stay_cap(n, rule.buffer_for(n)))
             top = ranked.filter(pl.Series(keep)).join(nxt, on="r")
         else:
             top = ranked.filter(pl.col("rank") <= n).join(nxt, on="r")

@@ -273,3 +273,69 @@ def test_unknown_metric_raises():
 
     with pytest.raises(ValueError, match="metric"):
         build_universes(panel({1: (1.0, 1)}), CAL, sizes=(1,), rule=UniverseRule(metric="bogus"))
+
+
+# ---- BRAIN-calibrated daily rule knobs (calibration batches 3-5): cap gate, per-size buffers, confirmation, stay
+DAILY = dict(lookback=1, rebalance="daily")
+
+
+def test_cap_gate_uses_previous_session_cap_without_hysteresis():
+    # sec 1: tiny cap but the most liquid -> never ranks; sec 3's cap drops under the gate on 2/2 -> out from 2/3
+    p = _cap(panel({1: (1.0, 1e6), 2: (1.0, 1000), 3: (1.0, 2000)}),
+             {1: 100.0, 2: 200.0, 3: lambda d: 300.0 if d < D(2015, 2, 2) else 140.0})
+    u = build_universes(p, CAL, sizes=(2,), rule=UniverseRule(**DAILY, cap_gate=150.0, buffer=1.0))[2]
+    assert members(u, D(2015, 2, 2)) == {2, 3}
+    assert members(u, D(2015, 2, 3)) == {2}  # the stay-in buffer does not keep a name under the gate
+
+
+def test_size_buffers_override_the_default_buffer():
+    p = panel({1: (10.0, 1000), 2: (lambda d: 1.0 if d < D(2015, 2, 2) else 100.0, 1000), 3: (5.0, 1000)})
+    rule = UniverseRule(**DAILY, buffer=0.0, size_buffers=((1, 1.0),))  # N=1 keeps rank 2; N=2 has no buffer
+    u = build_universes(p, CAL, sizes=(1, 2), rule=rule)
+    assert members(u[1], D(2015, 2, 4)) == {1, 2}  # sec 1 slipped to rank 2, inside N=1's cap of 2
+    assert members(u[2], D(2015, 2, 4)) == {1, 2}
+
+
+def test_confirm_needs_consecutive_qualifying_sessions():
+    # sec 2 ranks 1st from the 2/3 ranking on; with confirm=3 it enters on its third qualifying session (2/5)
+    p = panel({1: (10.0, 1000), 2: (lambda d: 1.0 if d < D(2015, 2, 2) else 100.0, 1000)})
+    u = build_universes(p, CAL, sizes=(1,), rule=UniverseRule(**DAILY, buffer=1.0, confirm=3))[1]
+    assert members(u, D(2015, 2, 3)) == {1} and members(u, D(2015, 2, 4)) == {1}
+    assert members(u, D(2015, 2, 5)) == {1, 2}
+
+
+def test_min_stay_keeps_a_new_member_for_its_first_sessions():
+    # sec 2 is liquid on 2/2 only: it ranks 1st on 2/3, then falls back; min_stay=3 keeps it 2/3, 2/4, 2/5
+    p = panel({1: (10.0, 1000), 2: (lambda d: 1e6 if d == D(2015, 2, 2) else 1.0, 1000)})
+    u = build_universes(p, CAL, sizes=(1,), rule=UniverseRule(**DAILY, min_stay=3))[1]
+    assert members(u, D(2015, 2, 3)) == {2}
+    assert members(u, D(2015, 2, 5)) == {1, 2}
+    assert members(u, D(2015, 2, 6)) == {1}
+
+
+def test_require_close_skips_a_session_but_keeps_the_membership_state():
+    # sec 2 has no close on 2/4: not a member that day, back on 2/5 without a new confirmation
+    p = panel({1: (10.0, 1000), 2: (lambda d: None if d == D(2015, 2, 4) else 20.0, 1000)})
+    rule = UniverseRule(lookback=4, rebalance="daily", confirm=3, require_close=True)
+    u = build_universes(p, CAL, sizes=(2,), rule=rule)[2]
+    assert members(u, D(2015, 2, 3)) == {1, 2}
+    assert members(u, D(2015, 2, 4)) == {1}
+    assert members(u, D(2015, 2, 5)) == {1, 2}
+
+
+def test_daily_only_knobs_raise_on_other_rebalances():
+    import pytest
+
+    for kw in ({"cap_gate": 150.0}, {"confirm": 2}, {"min_stay": 5}, {"require_close": True}):
+        with pytest.raises(ValueError, match="daily"):
+            build_universes(panel({1: (1.0, 1)}), CAL, sizes=(1,), rule=UniverseRule(**kw))
+
+
+def test_rule_meta_lists_new_knobs_only_when_set():
+    from alphalab.build.universe import rule_meta
+
+    base = rule_meta(UniverseRule())
+    assert set(base) == {"metric", "lookback", "rebalance", "eligible_subtypes", "buffer"}  # old files stay valid
+    m = rule_meta(UniverseRule(rebalance="daily", cap_gate=150.0, size_buffers=((3000, 0.05),), confirm=3))
+    assert m["cap_gate"] == 150.0 and m["size_buffers"] == [[3000, 0.05]] and m["confirm"] == 3
+    assert "min_stay" not in m and "require_close" not in m

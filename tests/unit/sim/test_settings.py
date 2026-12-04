@@ -47,6 +47,10 @@ def test_conventions_yaml_roundtrip(tmp_path):
     d.dump(p)
     assert Conventions.load(p) == d
     assert Conventions().excluded_windows == (("2020-03-02", "2020-03-31"),)
+    e = Conventions(universe_rule=UniverseRule(rebalance="daily", cap_gate=150.0, size_buffers=((3000, 0.05),),
+                                               confirm=3, min_stay=10, require_close=True))
+    e.dump(p)
+    assert Conventions.load(p) == e
 
 
 def test_committed_yaml_has_every_convention():
