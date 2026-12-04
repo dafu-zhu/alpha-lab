@@ -270,7 +270,7 @@ anl4_af_cfps_value:
     measure: CPS
     pdicity: ANN
   status:
-  - unvalidated
+  - brain_only
   - history_only
 anl4_af_div_value:
   dataset: analyst4
@@ -288,7 +288,7 @@ anl4_af_eps_value:
     measure: EPS
     pdicity: ANN
   status:
-  - unvalidated
+  - brain_only
   - history_only
 anl4_afv4_actual:
   dataset: analyst4
@@ -307,7 +307,7 @@ anl4_afv4_cfps_high:
     fpi: 1
     stat: high
   status:
-  - unvalidated
+  - brain_only
   - history_only
 anl4_afv4_cfps_low:
   dataset: analyst4
@@ -318,7 +318,7 @@ anl4_afv4_cfps_low:
     fpi: 1
     stat: low
   status:
-  - unvalidated
+  - brain_only
   - history_only
 anl4_afv4_cfps_mean:
   dataset: analyst4
@@ -351,7 +351,7 @@ anl4_afv4_cfps_number:
     fpi: 1
     stat: number
   status:
-  - unvalidated
+  - brain_only
   - history_only
 anl4_afv4_div_high:
   dataset: analyst4
@@ -418,7 +418,7 @@ anl4_afv4_eps_high:
     fpi: 1
     stat: high
   status:
-  - unvalidated
+  - brain_only
   - history_only
 anl4_afv4_eps_low:
   dataset: analyst4
@@ -429,7 +429,7 @@ anl4_afv4_eps_low:
     fpi: 1
     stat: low
   status:
-  - unvalidated
+  - brain_only
   - history_only
 anl4_afv4_eps_mean:
   dataset: analyst4
@@ -451,7 +451,7 @@ anl4_afv4_eps_number:
     fpi: 1
     stat: number
   status:
-  - unvalidated
+  - brain_only
   - history_only
 anl4_afv4_maxguidance:
   dataset: analyst4
@@ -893,7 +893,7 @@ anl4_bvps_flag:
     measure: BPS
     fpi: 1
   status:
-  - unvalidated
+  - brain_only
   - history_only
 anl4_bvps_high:
   dataset: analyst4
@@ -904,7 +904,7 @@ anl4_bvps_high:
     fpi: 1
     stat: high
   status:
-  - unvalidated
+  - brain_only
   - history_only
 anl4_bvps_low:
   dataset: analyst4
@@ -915,7 +915,7 @@ anl4_bvps_low:
     fpi: 1
     stat: low
   status:
-  - unvalidated
+  - brain_only
   - history_only
 anl4_bvps_mean:
   dataset: analyst4
@@ -948,7 +948,7 @@ anl4_bvps_number:
     fpi: 1
     stat: number
   status:
-  - unvalidated
+  - brain_only
   - history_only
 anl4_bvps_value:
   dataset: analyst4
@@ -958,7 +958,7 @@ anl4_bvps_value:
     measure: BPS
     pdicity: ANN
   status:
-  - unvalidated
+  - brain_only
   - history_only
 anl4_capex_flag:
   dataset: analyst4
@@ -968,7 +968,7 @@ anl4_capex_flag:
     measure: CPX
     fpi: 1
   status:
-  - unvalidated
+  - brain_only
   - history_only
 anl4_capex_high:
   dataset: analyst4
@@ -979,7 +979,7 @@ anl4_capex_high:
     fpi: 1
     stat: high
   status:
-  - unvalidated
+  - brain_only
   - history_only
 anl4_capex_low:
   dataset: analyst4
@@ -990,7 +990,7 @@ anl4_capex_low:
     fpi: 1
     stat: low
   status:
-  - unvalidated
+  - brain_only
   - history_only
 anl4_capex_mean:
   dataset: analyst4
@@ -1012,7 +1012,7 @@ anl4_capex_number:
     fpi: 1
     stat: number
   status:
-  - unvalidated
+  - brain_only
   - history_only
 anl4_capex_std:
   dataset: analyst4
@@ -1023,7 +1023,7 @@ anl4_capex_std:
     fpi: 1
     stat: std
   status:
-  - unvalidated
+  - brain_only
   - history_only
 anl4_capex_value:
   dataset: analyst4
@@ -1033,7 +1033,7 @@ anl4_capex_value:
     measure: CPX
     pdicity: ANN
   status:
-  - unvalidated
+  - brain_only
   - history_only
 anl4_cff_flag:
   dataset: analyst4
@@ -1692,7 +1692,7 @@ anl4_ebit_high:
     fpi: 1
     stat: high
   status:
-  - unvalidated
+  - brain_only
   - history_only
 anl4_ebit_low:
   dataset: analyst4
@@ -1703,7 +1703,7 @@ anl4_ebit_low:
     fpi: 1
     stat: low
   status:
-  - unvalidated
+  - brain_only
   - history_only
 anl4_ebit_mean:
   dataset: analyst4
@@ -1736,7 +1736,7 @@ anl4_ebit_number:
     fpi: 1
     stat: number
   status:
-  - unvalidated
+  - brain_only
   - history_only
 anl4_ebit_std:
   dataset: analyst4
@@ -1747,7 +1747,7 @@ anl4_ebit_std:
     fpi: 1
     stat: std
   status:
-  - unvalidated
+  - brain_only
   - history_only
 anl4_ebit_value:
   dataset: analyst4
@@ -1757,7 +1757,7 @@ anl4_ebit_value:
     measure: EBI
     pdicity: ANN
   status:
-  - unvalidated
+  - brain_only
   - history_only
 anl4_ebitda_flag:
   dataset: analyst4
@@ -1767,7 +1767,7 @@ anl4_ebitda_flag:
     measure: EBT
     fpi: 1
   status:
-  - unvalidated
+  - brain_only
   - history_only
 anl4_ebitda_high:
   dataset: analyst4
@@ -1778,7 +1778,7 @@ anl4_ebitda_high:
     fpi: 1
     stat: high
   status:
-  - unvalidated
+  - brain_only
   - history_only
 anl4_ebitda_low:
   dataset: analyst4
@@ -1789,7 +1789,7 @@ anl4_ebitda_low:
     fpi: 1
     stat: low
   status:
-  - unvalidated
+  - brain_only
   - history_only
 anl4_ebitda_mean:
   dataset: analyst4
@@ -1811,7 +1811,7 @@ anl4_ebitda_number:
     fpi: 1
     stat: number
   status:
-  - unvalidated
+  - brain_only
   - history_only
 anl4_ebitda_std:
   dataset: analyst4
@@ -1822,7 +1822,7 @@ anl4_ebitda_std:
     fpi: 1
     stat: std
   status:
-  - unvalidated
+  - brain_only
   - history_only
 anl4_ebitda_value:
   dataset: analyst4
@@ -1832,7 +1832,7 @@ anl4_ebitda_value:
     measure: EBT
     pdicity: ANN
   status:
-  - unvalidated
+  - brain_only
   - history_only
 anl4_epsa_flag:
   dataset: analyst4
@@ -1850,7 +1850,7 @@ anl4_epsr_flag:
     measure: GPS
     fpi: 1
   status:
-  - unvalidated
+  - brain_only
   - history_only
 anl4_epsr_high:
   dataset: analyst4
@@ -1861,7 +1861,7 @@ anl4_epsr_high:
     fpi: 1
     stat: high
   status:
-  - unvalidated
+  - brain_only
   - history_only
 anl4_epsr_low:
   dataset: analyst4
@@ -1872,7 +1872,7 @@ anl4_epsr_low:
     fpi: 1
     stat: low
   status:
-  - unvalidated
+  - brain_only
   - history_only
 anl4_epsr_mean:
   dataset: analyst4
@@ -1894,7 +1894,7 @@ anl4_epsr_number:
     fpi: 1
     stat: number
   status:
-  - unvalidated
+  - brain_only
   - history_only
 anl4_epsr_value:
   dataset: analyst4
@@ -1904,7 +1904,7 @@ anl4_epsr_value:
     measure: GPS
     pdicity: ANN
   status:
-  - unvalidated
+  - brain_only
   - history_only
 anl4_fcf_flag:
   dataset: analyst4
@@ -2018,7 +2018,7 @@ anl4_ffo_flag:
     measure: FFO
     fpi: 1
   status:
-  - unvalidated
+  - brain_only
   - history_only
 anl4_flag_erbfintax:
   dataset: analyst4
@@ -2260,7 +2260,7 @@ anl4_fs_actuals_advanced_af_nd_bvps_value:
     measure: BPS
     pdicity: ANN
   status:
-  - unvalidated
+  - brain_only
   - history_only
 anl4_fs_actuals_advanced_af_nd_capex_value:
   dataset: analyst4
@@ -2270,7 +2270,7 @@ anl4_fs_actuals_advanced_af_nd_capex_value:
     measure: CPX
     pdicity: ANN
   status:
-  - unvalidated
+  - brain_only
   - history_only
 anl4_fs_actuals_advanced_af_nd_cff_value:
   dataset: analyst4
@@ -2312,7 +2312,7 @@ anl4_fs_actuals_advanced_af_nd_ebit_value:
     measure: EBI
     pdicity: ANN
   status:
-  - unvalidated
+  - brain_only
   - history_only
 anl4_fs_actuals_advanced_af_nd_ebitda_value:
   dataset: analyst4
@@ -2322,7 +2322,7 @@ anl4_fs_actuals_advanced_af_nd_ebitda_value:
     measure: EBT
     pdicity: ANN
   status:
-  - unvalidated
+  - brain_only
   - history_only
 anl4_fs_actuals_advanced_af_nd_epsr_value:
   dataset: analyst4
@@ -2332,7 +2332,7 @@ anl4_fs_actuals_advanced_af_nd_epsr_value:
     measure: GPS
     pdicity: ANN
   status:
-  - unvalidated
+  - brain_only
   - history_only
 anl4_fs_actuals_advanced_af_nd_fcf_value:
   dataset: analyst4
@@ -2366,7 +2366,7 @@ anl4_fs_actuals_advanced_af_nd_netdebt_value:
     measure: NDT
     pdicity: ANN
   status:
-  - unvalidated
+  - brain_only
   - history_only
 anl4_fs_actuals_advanced_af_nd_netprofit_value:
   dataset: analyst4
@@ -2376,7 +2376,7 @@ anl4_fs_actuals_advanced_af_nd_netprofit_value:
     measure: NET
     pdicity: ANN
   status:
-  - unvalidated
+  - brain_only
   - history_only
 anl4_fs_actuals_advanced_af_nd_netprofita_value:
   dataset: analyst4
@@ -2394,7 +2394,7 @@ anl4_fs_actuals_advanced_af_nd_ptp_value:
     measure: PRE
     pdicity: ANN
   status:
-  - unvalidated
+  - brain_only
   - history_only
 anl4_fs_actuals_advanced_af_nd_ptpr_value:
   dataset: analyst4
@@ -2646,7 +2646,7 @@ anl4_fs_actuals_basic_af_nd_cfps_value:
     measure: CPS
     pdicity: ANN
   status:
-  - unvalidated
+  - brain_only
   - history_only
 anl4_fs_actuals_basic_af_nd_div_value:
   dataset: analyst4
@@ -2664,7 +2664,7 @@ anl4_fs_actuals_basic_af_nd_eps_value:
     measure: EPS
     pdicity: ANN
   status:
-  - unvalidated
+  - brain_only
   - history_only
 anl4_fs_actuals_basic_af_nd_sales_value:
   dataset: analyst4
@@ -2674,7 +2674,7 @@ anl4_fs_actuals_basic_af_nd_sales_value:
     measure: SAL
     pdicity: ANN
   status:
-  - unvalidated
+  - brain_only
   - history_only
 anl4_fs_actuals_basic_qf_nd_cfps_value:
   dataset: analyst4
@@ -2771,7 +2771,7 @@ anl4_fs_detail_estimate_1qf_v4_nd_bvps_high:
     fpi: 6
     stat: high
   status:
-  - unvalidated
+  - brain_only
   - history_only
 anl4_fs_detail_estimate_1qf_v4_nd_bvps_low:
   dataset: analyst4
@@ -2782,7 +2782,7 @@ anl4_fs_detail_estimate_1qf_v4_nd_bvps_low:
     fpi: 6
     stat: low
   status:
-  - unvalidated
+  - brain_only
   - history_only
 anl4_fs_detail_estimate_1qf_v4_nd_bvps_mean:
   dataset: analyst4
@@ -2793,7 +2793,7 @@ anl4_fs_detail_estimate_1qf_v4_nd_bvps_mean:
     fpi: 6
     stat: mean
   status:
-  - unvalidated
+  - brain_only
   - history_only
 anl4_fs_detail_estimate_1qf_v4_nd_bvps_median:
   dataset: analyst4
@@ -2804,7 +2804,7 @@ anl4_fs_detail_estimate_1qf_v4_nd_bvps_median:
     fpi: 6
     stat: median
   status:
-  - unvalidated
+  - brain_only
   - history_only
 anl4_fs_detail_estimate_1qf_v4_nd_bvps_number:
   dataset: analyst4
@@ -2815,7 +2815,7 @@ anl4_fs_detail_estimate_1qf_v4_nd_bvps_number:
     fpi: 6
     stat: number
   status:
-  - unvalidated
+  - brain_only
   - history_only
 anl4_fs_detail_estimate_1qf_v4_nd_capex_high:
   dataset: analyst4
@@ -2826,7 +2826,7 @@ anl4_fs_detail_estimate_1qf_v4_nd_capex_high:
     fpi: 6
     stat: high
   status:
-  - unvalidated
+  - brain_only
   - history_only
 anl4_fs_detail_estimate_1qf_v4_nd_capex_low:
   dataset: analyst4
@@ -2837,7 +2837,7 @@ anl4_fs_detail_estimate_1qf_v4_nd_capex_low:
     fpi: 6
     stat: low
   status:
-  - unvalidated
+  - brain_only
   - history_only
 anl4_fs_detail_estimate_1qf_v4_nd_capex_mean:
   dataset: analyst4
@@ -2848,7 +2848,7 @@ anl4_fs_detail_estimate_1qf_v4_nd_capex_mean:
     fpi: 6
     stat: mean
   status:
-  - unvalidated
+  - brain_only
   - history_only
 anl4_fs_detail_estimate_1qf_v4_nd_capex_median:
   dataset: analyst4
@@ -2859,7 +2859,7 @@ anl4_fs_detail_estimate_1qf_v4_nd_capex_median:
     fpi: 6
     stat: median
   status:
-  - unvalidated
+  - brain_only
   - history_only
 anl4_fs_detail_estimate_1qf_v4_nd_capex_number:
   dataset: analyst4
@@ -2870,7 +2870,7 @@ anl4_fs_detail_estimate_1qf_v4_nd_capex_number:
     fpi: 6
     stat: number
   status:
-  - unvalidated
+  - brain_only
   - history_only
 anl4_fs_detail_estimate_1qf_v4_nd_cff_high:
   dataset: analyst4
@@ -3009,7 +3009,7 @@ anl4_fs_detail_estimate_1qf_v4_nd_ebit_high:
     fpi: 6
     stat: high
   status:
-  - unvalidated
+  - brain_only
   - history_only
 anl4_fs_detail_estimate_1qf_v4_nd_ebit_low:
   dataset: analyst4
@@ -3020,7 +3020,7 @@ anl4_fs_detail_estimate_1qf_v4_nd_ebit_low:
     fpi: 6
     stat: low
   status:
-  - unvalidated
+  - brain_only
   - history_only
 anl4_fs_detail_estimate_1qf_v4_nd_ebit_mean:
   dataset: analyst4
@@ -3031,7 +3031,7 @@ anl4_fs_detail_estimate_1qf_v4_nd_ebit_mean:
     fpi: 6
     stat: mean
   status:
-  - unvalidated
+  - brain_only
   - history_only
 anl4_fs_detail_estimate_1qf_v4_nd_ebit_median:
   dataset: analyst4
@@ -3042,7 +3042,7 @@ anl4_fs_detail_estimate_1qf_v4_nd_ebit_median:
     fpi: 6
     stat: median
   status:
-  - unvalidated
+  - brain_only
   - history_only
 anl4_fs_detail_estimate_1qf_v4_nd_ebit_number:
   dataset: analyst4
@@ -3053,7 +3053,7 @@ anl4_fs_detail_estimate_1qf_v4_nd_ebit_number:
     fpi: 6
     stat: number
   status:
-  - unvalidated
+  - brain_only
   - history_only
 anl4_fs_detail_estimate_1qf_v4_nd_ebit_std:
   dataset: analyst4
@@ -3064,7 +3064,7 @@ anl4_fs_detail_estimate_1qf_v4_nd_ebit_std:
     fpi: 6
     stat: std
   status:
-  - unvalidated
+  - brain_only
   - history_only
 anl4_fs_detail_estimate_1qf_v4_nd_ebitda_high:
   dataset: analyst4
@@ -3075,7 +3075,7 @@ anl4_fs_detail_estimate_1qf_v4_nd_ebitda_high:
     fpi: 6
     stat: high
   status:
-  - unvalidated
+  - brain_only
   - history_only
 anl4_fs_detail_estimate_1qf_v4_nd_ebitda_low:
   dataset: analyst4
@@ -3086,7 +3086,7 @@ anl4_fs_detail_estimate_1qf_v4_nd_ebitda_low:
     fpi: 6
     stat: low
   status:
-  - unvalidated
+  - brain_only
   - history_only
 anl4_fs_detail_estimate_1qf_v4_nd_ebitda_mean:
   dataset: analyst4
@@ -3097,7 +3097,7 @@ anl4_fs_detail_estimate_1qf_v4_nd_ebitda_mean:
     fpi: 6
     stat: mean
   status:
-  - unvalidated
+  - brain_only
   - history_only
 anl4_fs_detail_estimate_1qf_v4_nd_ebitda_median:
   dataset: analyst4
@@ -3108,7 +3108,7 @@ anl4_fs_detail_estimate_1qf_v4_nd_ebitda_median:
     fpi: 6
     stat: median
   status:
-  - unvalidated
+  - brain_only
   - history_only
 anl4_fs_detail_estimate_1qf_v4_nd_ebitda_number:
   dataset: analyst4
@@ -3119,7 +3119,7 @@ anl4_fs_detail_estimate_1qf_v4_nd_ebitda_number:
     fpi: 6
     stat: number
   status:
-  - unvalidated
+  - brain_only
   - history_only
 anl4_fs_detail_estimate_1qf_v4_nd_ebitda_std:
   dataset: analyst4
@@ -3130,7 +3130,7 @@ anl4_fs_detail_estimate_1qf_v4_nd_ebitda_std:
     fpi: 6
     stat: std
   status:
-  - unvalidated
+  - brain_only
   - history_only
 anl4_fs_detail_estimate_1qf_v4_nd_epsr_high:
   dataset: analyst4
@@ -3141,7 +3141,7 @@ anl4_fs_detail_estimate_1qf_v4_nd_epsr_high:
     fpi: 6
     stat: high
   status:
-  - unvalidated
+  - brain_only
   - history_only
 anl4_fs_detail_estimate_1qf_v4_nd_epsr_low:
   dataset: analyst4
@@ -3152,7 +3152,7 @@ anl4_fs_detail_estimate_1qf_v4_nd_epsr_low:
     fpi: 6
     stat: low
   status:
-  - unvalidated
+  - brain_only
   - history_only
 anl4_fs_detail_estimate_1qf_v4_nd_epsr_mean:
   dataset: analyst4
@@ -3163,7 +3163,7 @@ anl4_fs_detail_estimate_1qf_v4_nd_epsr_mean:
     fpi: 6
     stat: mean
   status:
-  - unvalidated
+  - brain_only
   - history_only
 anl4_fs_detail_estimate_1qf_v4_nd_epsr_median:
   dataset: analyst4
@@ -3174,7 +3174,7 @@ anl4_fs_detail_estimate_1qf_v4_nd_epsr_median:
     fpi: 6
     stat: median
   status:
-  - unvalidated
+  - brain_only
   - history_only
 anl4_fs_detail_estimate_1qf_v4_nd_epsr_number:
   dataset: analyst4
@@ -3185,7 +3185,7 @@ anl4_fs_detail_estimate_1qf_v4_nd_epsr_number:
     fpi: 6
     stat: number
   status:
-  - unvalidated
+  - brain_only
   - history_only
 anl4_fs_detail_estimate_1qf_v4_nd_fcf_high:
   dataset: analyst4
@@ -3324,7 +3324,7 @@ anl4_fs_detail_estimate_1qf_v4_nd_netdebt_high:
     fpi: 6
     stat: high
   status:
-  - unvalidated
+  - brain_only
   - history_only
 anl4_fs_detail_estimate_1qf_v4_nd_netdebt_low:
   dataset: analyst4
@@ -3335,7 +3335,7 @@ anl4_fs_detail_estimate_1qf_v4_nd_netdebt_low:
     fpi: 6
     stat: low
   status:
-  - unvalidated
+  - brain_only
   - history_only
 anl4_fs_detail_estimate_1qf_v4_nd_netdebt_mean:
   dataset: analyst4
@@ -3346,7 +3346,7 @@ anl4_fs_detail_estimate_1qf_v4_nd_netdebt_mean:
     fpi: 6
     stat: mean
   status:
-  - unvalidated
+  - brain_only
   - history_only
 anl4_fs_detail_estimate_1qf_v4_nd_netdebt_median:
   dataset: analyst4
@@ -3357,7 +3357,7 @@ anl4_fs_detail_estimate_1qf_v4_nd_netdebt_median:
     fpi: 6
     stat: median
   status:
-  - unvalidated
+  - brain_only
   - history_only
 anl4_fs_detail_estimate_1qf_v4_nd_netdebt_number:
   dataset: analyst4
@@ -3368,7 +3368,7 @@ anl4_fs_detail_estimate_1qf_v4_nd_netdebt_number:
     fpi: 6
     stat: number
   status:
-  - unvalidated
+  - brain_only
   - history_only
 anl4_fs_detail_estimate_1qf_v4_nd_netprofit_high:
   dataset: analyst4
@@ -3379,7 +3379,7 @@ anl4_fs_detail_estimate_1qf_v4_nd_netprofit_high:
     fpi: 6
     stat: high
   status:
-  - unvalidated
+  - brain_only
   - history_only
 anl4_fs_detail_estimate_1qf_v4_nd_netprofit_low:
   dataset: analyst4
@@ -3390,7 +3390,7 @@ anl4_fs_detail_estimate_1qf_v4_nd_netprofit_low:
     fpi: 6
     stat: low
   status:
-  - unvalidated
+  - brain_only
   - history_only
 anl4_fs_detail_estimate_1qf_v4_nd_netprofit_mean:
   dataset: analyst4
@@ -3401,7 +3401,7 @@ anl4_fs_detail_estimate_1qf_v4_nd_netprofit_mean:
     fpi: 6
     stat: mean
   status:
-  - unvalidated
+  - brain_only
   - history_only
 anl4_fs_detail_estimate_1qf_v4_nd_netprofit_median:
   dataset: analyst4
@@ -3412,7 +3412,7 @@ anl4_fs_detail_estimate_1qf_v4_nd_netprofit_median:
     fpi: 6
     stat: median
   status:
-  - unvalidated
+  - brain_only
   - history_only
 anl4_fs_detail_estimate_1qf_v4_nd_netprofit_number:
   dataset: analyst4
@@ -3423,7 +3423,7 @@ anl4_fs_detail_estimate_1qf_v4_nd_netprofit_number:
     fpi: 6
     stat: number
   status:
-  - unvalidated
+  - brain_only
   - history_only
 anl4_fs_detail_estimate_1qf_v4_nd_netprofit_std:
   dataset: analyst4
@@ -3434,7 +3434,7 @@ anl4_fs_detail_estimate_1qf_v4_nd_netprofit_std:
     fpi: 6
     stat: std
   status:
-  - unvalidated
+  - brain_only
   - history_only
 anl4_fs_detail_estimate_1qf_v4_nd_netprofita_high:
   dataset: analyst4
@@ -3493,7 +3493,7 @@ anl4_fs_detail_estimate_1qf_v4_nd_ptp_high:
     fpi: 6
     stat: high
   status:
-  - unvalidated
+  - brain_only
   - history_only
 anl4_fs_detail_estimate_1qf_v4_nd_ptp_low:
   dataset: analyst4
@@ -3504,7 +3504,7 @@ anl4_fs_detail_estimate_1qf_v4_nd_ptp_low:
     fpi: 6
     stat: low
   status:
-  - unvalidated
+  - brain_only
   - history_only
 anl4_fs_detail_estimate_1qf_v4_nd_ptp_mean:
   dataset: analyst4
@@ -3515,7 +3515,7 @@ anl4_fs_detail_estimate_1qf_v4_nd_ptp_mean:
     fpi: 6
     stat: mean
   status:
-  - unvalidated
+  - brain_only
   - history_only
 anl4_fs_detail_estimate_1qf_v4_nd_ptp_median:
   dataset: analyst4
@@ -3526,7 +3526,7 @@ anl4_fs_detail_estimate_1qf_v4_nd_ptp_median:
     fpi: 6
     stat: median
   status:
-  - unvalidated
+  - brain_only
   - history_only
 anl4_fs_detail_estimate_1qf_v4_nd_ptp_number:
   dataset: analyst4
@@ -3537,7 +3537,7 @@ anl4_fs_detail_estimate_1qf_v4_nd_ptp_number:
     fpi: 6
     stat: number
   status:
-  - unvalidated
+  - brain_only
   - history_only
 anl4_fs_detail_estimate_1qf_v4_nd_ptp_std:
   dataset: analyst4
@@ -3548,7 +3548,7 @@ anl4_fs_detail_estimate_1qf_v4_nd_ptp_std:
     fpi: 6
     stat: std
   status:
-  - unvalidated
+  - brain_only
   - history_only
 anl4_fs_detail_estimate_1qf_v4_nd_ptpr_high:
   dataset: analyst4
@@ -3863,7 +3863,7 @@ anl4_fs_detail_estimates_advanced_af_nd_bvps_high:
     fpi: 1
     stat: high
   status:
-  - unvalidated
+  - brain_only
   - history_only
 anl4_fs_detail_estimates_advanced_af_nd_bvps_low:
   dataset: analyst4
@@ -3874,7 +3874,7 @@ anl4_fs_detail_estimates_advanced_af_nd_bvps_low:
     fpi: 1
     stat: low
   status:
-  - unvalidated
+  - brain_only
   - history_only
 anl4_fs_detail_estimates_advanced_af_nd_bvps_mean:
   dataset: analyst4
@@ -3907,7 +3907,7 @@ anl4_fs_detail_estimates_advanced_af_nd_bvps_number:
     fpi: 1
     stat: number
   status:
-  - unvalidated
+  - brain_only
   - history_only
 anl4_fs_detail_estimates_advanced_af_nd_bvps_std:
   dataset: analyst4
@@ -3918,7 +3918,7 @@ anl4_fs_detail_estimates_advanced_af_nd_bvps_std:
     fpi: 1
     stat: std
   status:
-  - unvalidated
+  - brain_only
   - history_only
 anl4_fs_detail_estimates_advanced_af_nd_capex_high:
   dataset: analyst4
@@ -3929,7 +3929,7 @@ anl4_fs_detail_estimates_advanced_af_nd_capex_high:
     fpi: 1
     stat: high
   status:
-  - unvalidated
+  - brain_only
   - history_only
 anl4_fs_detail_estimates_advanced_af_nd_capex_low:
   dataset: analyst4
@@ -3940,7 +3940,7 @@ anl4_fs_detail_estimates_advanced_af_nd_capex_low:
     fpi: 1
     stat: low
   status:
-  - unvalidated
+  - brain_only
   - history_only
 anl4_fs_detail_estimates_advanced_af_nd_capex_mean:
   dataset: analyst4
@@ -3973,7 +3973,7 @@ anl4_fs_detail_estimates_advanced_af_nd_capex_number:
     fpi: 1
     stat: number
   status:
-  - unvalidated
+  - brain_only
   - history_only
 anl4_fs_detail_estimates_advanced_af_nd_capex_std:
   dataset: analyst4
@@ -3984,7 +3984,7 @@ anl4_fs_detail_estimates_advanced_af_nd_capex_std:
     fpi: 1
     stat: std
   status:
-  - unvalidated
+  - brain_only
   - history_only
 anl4_fs_detail_estimates_advanced_af_nd_cff_high:
   dataset: analyst4
@@ -4139,7 +4139,7 @@ anl4_fs_detail_estimates_advanced_af_nd_ebit_high:
     fpi: 1
     stat: high
   status:
-  - unvalidated
+  - brain_only
   - history_only
 anl4_fs_detail_estimates_advanced_af_nd_ebit_low:
   dataset: analyst4
@@ -4150,7 +4150,7 @@ anl4_fs_detail_estimates_advanced_af_nd_ebit_low:
     fpi: 1
     stat: low
   status:
-  - unvalidated
+  - brain_only
   - history_only
 anl4_fs_detail_estimates_advanced_af_nd_ebit_mean:
   dataset: analyst4
@@ -4183,7 +4183,7 @@ anl4_fs_detail_estimates_advanced_af_nd_ebit_number:
     fpi: 1
     stat: number
   status:
-  - unvalidated
+  - brain_only
   - history_only
 anl4_fs_detail_estimates_advanced_af_nd_ebit_std:
   dataset: analyst4
@@ -4194,7 +4194,7 @@ anl4_fs_detail_estimates_advanced_af_nd_ebit_std:
     fpi: 1
     stat: std
   status:
-  - unvalidated
+  - brain_only
   - history_only
 anl4_fs_detail_estimates_advanced_af_nd_ebitda_high:
   dataset: analyst4
@@ -4205,7 +4205,7 @@ anl4_fs_detail_estimates_advanced_af_nd_ebitda_high:
     fpi: 1
     stat: high
   status:
-  - unvalidated
+  - brain_only
   - history_only
 anl4_fs_detail_estimates_advanced_af_nd_ebitda_low:
   dataset: analyst4
@@ -4216,7 +4216,7 @@ anl4_fs_detail_estimates_advanced_af_nd_ebitda_low:
     fpi: 1
     stat: low
   status:
-  - unvalidated
+  - brain_only
   - history_only
 anl4_fs_detail_estimates_advanced_af_nd_ebitda_mean:
   dataset: analyst4
@@ -4249,7 +4249,7 @@ anl4_fs_detail_estimates_advanced_af_nd_ebitda_number:
     fpi: 1
     stat: number
   status:
-  - unvalidated
+  - brain_only
   - history_only
 anl4_fs_detail_estimates_advanced_af_nd_ebitda_std:
   dataset: analyst4
@@ -4260,7 +4260,7 @@ anl4_fs_detail_estimates_advanced_af_nd_ebitda_std:
     fpi: 1
     stat: std
   status:
-  - unvalidated
+  - brain_only
   - history_only
 anl4_fs_detail_estimates_advanced_af_nd_epsr_high:
   dataset: analyst4
@@ -4271,7 +4271,7 @@ anl4_fs_detail_estimates_advanced_af_nd_epsr_high:
     fpi: 1
     stat: high
   status:
-  - unvalidated
+  - brain_only
   - history_only
 anl4_fs_detail_estimates_advanced_af_nd_epsr_low:
   dataset: analyst4
@@ -4282,7 +4282,7 @@ anl4_fs_detail_estimates_advanced_af_nd_epsr_low:
     fpi: 1
     stat: low
   status:
-  - unvalidated
+  - brain_only
   - history_only
 anl4_fs_detail_estimates_advanced_af_nd_epsr_mean:
   dataset: analyst4
@@ -4315,7 +4315,7 @@ anl4_fs_detail_estimates_advanced_af_nd_epsr_number:
     fpi: 1
     stat: number
   status:
-  - unvalidated
+  - brain_only
   - history_only
 anl4_fs_detail_estimates_advanced_af_nd_epsr_std:
   dataset: analyst4
@@ -4326,7 +4326,7 @@ anl4_fs_detail_estimates_advanced_af_nd_epsr_std:
     fpi: 1
     stat: std
   status:
-  - unvalidated
+  - brain_only
   - history_only
 anl4_fs_detail_estimates_advanced_af_nd_fcf_high:
   dataset: analyst4
@@ -4473,7 +4473,7 @@ anl4_fs_detail_estimates_advanced_af_nd_netdebt_high:
     fpi: 1
     stat: high
   status:
-  - unvalidated
+  - brain_only
   - history_only
 anl4_fs_detail_estimates_advanced_af_nd_netdebt_low:
   dataset: analyst4
@@ -4484,7 +4484,7 @@ anl4_fs_detail_estimates_advanced_af_nd_netdebt_low:
     fpi: 1
     stat: low
   status:
-  - unvalidated
+  - brain_only
   - history_only
 anl4_fs_detail_estimates_advanced_af_nd_netdebt_mean:
   dataset: analyst4
@@ -4517,7 +4517,7 @@ anl4_fs_detail_estimates_advanced_af_nd_netdebt_number:
     fpi: 1
     stat: number
   status:
-  - unvalidated
+  - brain_only
   - history_only
 anl4_fs_detail_estimates_advanced_af_nd_netprofit_high:
   dataset: analyst4
@@ -4528,7 +4528,7 @@ anl4_fs_detail_estimates_advanced_af_nd_netprofit_high:
     fpi: 1
     stat: high
   status:
-  - unvalidated
+  - brain_only
   - history_only
 anl4_fs_detail_estimates_advanced_af_nd_netprofit_low:
   dataset: analyst4
@@ -4539,7 +4539,7 @@ anl4_fs_detail_estimates_advanced_af_nd_netprofit_low:
     fpi: 1
     stat: low
   status:
-  - unvalidated
+  - brain_only
   - history_only
 anl4_fs_detail_estimates_advanced_af_nd_netprofit_mean:
   dataset: analyst4
@@ -4572,7 +4572,7 @@ anl4_fs_detail_estimates_advanced_af_nd_netprofit_number:
     fpi: 1
     stat: number
   status:
-  - unvalidated
+  - brain_only
   - history_only
 anl4_fs_detail_estimates_advanced_af_nd_netprofit_std:
   dataset: analyst4
@@ -4583,7 +4583,7 @@ anl4_fs_detail_estimates_advanced_af_nd_netprofit_std:
     fpi: 1
     stat: std
   status:
-  - unvalidated
+  - brain_only
   - history_only
 anl4_fs_detail_estimates_advanced_af_nd_netprofita_high:
   dataset: analyst4
@@ -4642,7 +4642,7 @@ anl4_fs_detail_estimates_advanced_af_nd_ptp_high:
     fpi: 1
     stat: high
   status:
-  - unvalidated
+  - brain_only
   - history_only
 anl4_fs_detail_estimates_advanced_af_nd_ptp_low:
   dataset: analyst4
@@ -4653,7 +4653,7 @@ anl4_fs_detail_estimates_advanced_af_nd_ptp_low:
     fpi: 1
     stat: low
   status:
-  - unvalidated
+  - brain_only
   - history_only
 anl4_fs_detail_estimates_advanced_af_nd_ptp_mean:
   dataset: analyst4
@@ -4686,7 +4686,7 @@ anl4_fs_detail_estimates_advanced_af_nd_ptp_number:
     fpi: 1
     stat: number
   status:
-  - unvalidated
+  - brain_only
   - history_only
 anl4_fs_detail_estimates_advanced_af_nd_ptp_std:
   dataset: analyst4
@@ -4697,7 +4697,7 @@ anl4_fs_detail_estimates_advanced_af_nd_ptp_std:
     fpi: 1
     stat: std
   status:
-  - unvalidated
+  - brain_only
   - history_only
 anl4_fs_detail_estimates_advanced_af_nd_ptpr_high:
   dataset: analyst4
@@ -5004,7 +5004,7 @@ anl4_fs_detail_estimates_basic_af_v4_nd_cfps_high:
     fpi: 1
     stat: high
   status:
-  - unvalidated
+  - brain_only
   - history_only
 anl4_fs_detail_estimates_basic_af_v4_nd_cfps_low:
   dataset: analyst4
@@ -5015,7 +5015,7 @@ anl4_fs_detail_estimates_basic_af_v4_nd_cfps_low:
     fpi: 1
     stat: low
   status:
-  - unvalidated
+  - brain_only
   - history_only
 anl4_fs_detail_estimates_basic_af_v4_nd_cfps_mean:
   dataset: analyst4
@@ -5048,7 +5048,7 @@ anl4_fs_detail_estimates_basic_af_v4_nd_cfps_number:
     fpi: 1
     stat: number
   status:
-  - unvalidated
+  - brain_only
   - history_only
 anl4_fs_detail_estimates_basic_af_v4_nd_currency:
   dataset: analyst4
@@ -5115,7 +5115,7 @@ anl4_fs_detail_estimates_basic_af_v4_nd_eps_high:
     fpi: 1
     stat: high
   status:
-  - unvalidated
+  - brain_only
   - history_only
 anl4_fs_detail_estimates_basic_af_v4_nd_eps_low:
   dataset: analyst4
@@ -5126,7 +5126,7 @@ anl4_fs_detail_estimates_basic_af_v4_nd_eps_low:
     fpi: 1
     stat: low
   status:
-  - unvalidated
+  - brain_only
   - history_only
 anl4_fs_detail_estimates_basic_af_v4_nd_eps_mean:
   dataset: analyst4
@@ -5159,7 +5159,7 @@ anl4_fs_detail_estimates_basic_af_v4_nd_eps_number:
     fpi: 1
     stat: number
   status:
-  - unvalidated
+  - brain_only
   - history_only
 anl4_fs_detail_estimates_basic_af_v4_nd_eps_std:
   dataset: analyst4
@@ -5170,7 +5170,7 @@ anl4_fs_detail_estimates_basic_af_v4_nd_eps_std:
     fpi: 1
     stat: std
   status:
-  - unvalidated
+  - brain_only
   - history_only
 anl4_fs_detail_estimates_basic_af_v4_nd_sales_high:
   dataset: analyst4
@@ -5181,7 +5181,7 @@ anl4_fs_detail_estimates_basic_af_v4_nd_sales_high:
     fpi: 1
     stat: high
   status:
-  - unvalidated
+  - brain_only
   - history_only
 anl4_fs_detail_estimates_basic_af_v4_nd_sales_low:
   dataset: analyst4
@@ -5192,7 +5192,7 @@ anl4_fs_detail_estimates_basic_af_v4_nd_sales_low:
     fpi: 1
     stat: low
   status:
-  - unvalidated
+  - brain_only
   - history_only
 anl4_fs_detail_estimates_basic_af_v4_nd_sales_mean:
   dataset: analyst4
@@ -5225,7 +5225,7 @@ anl4_fs_detail_estimates_basic_af_v4_nd_sales_number:
     fpi: 1
     stat: number
   status:
-  - unvalidated
+  - brain_only
   - history_only
 anl4_fs_detail_estimates_basic_af_v4_nd_sales_std:
   dataset: analyst4
@@ -5236,7 +5236,7 @@ anl4_fs_detail_estimates_basic_af_v4_nd_sales_std:
     fpi: 1
     stat: std
   status:
-  - unvalidated
+  - brain_only
   - history_only
 anl4_fs_detail_estimates_basic_qf_delay1_v4_nd_cfps_high:
   dataset: analyst4
@@ -5247,7 +5247,7 @@ anl4_fs_detail_estimates_basic_qf_delay1_v4_nd_cfps_high:
     fpi: 6
     stat: high
   status:
-  - unvalidated
+  - brain_only
   - history_only
 anl4_fs_detail_estimates_basic_qf_delay1_v4_nd_cfps_low:
   dataset: analyst4
@@ -5258,7 +5258,7 @@ anl4_fs_detail_estimates_basic_qf_delay1_v4_nd_cfps_low:
     fpi: 6
     stat: low
   status:
-  - unvalidated
+  - brain_only
   - history_only
 anl4_fs_detail_estimates_basic_qf_delay1_v4_nd_cfps_mean:
   dataset: analyst4
@@ -5269,7 +5269,7 @@ anl4_fs_detail_estimates_basic_qf_delay1_v4_nd_cfps_mean:
     fpi: 6
     stat: mean
   status:
-  - unvalidated
+  - brain_only
   - history_only
 anl4_fs_detail_estimates_basic_qf_delay1_v4_nd_cfps_median:
   dataset: analyst4
@@ -5280,7 +5280,7 @@ anl4_fs_detail_estimates_basic_qf_delay1_v4_nd_cfps_median:
     fpi: 6
     stat: median
   status:
-  - unvalidated
+  - brain_only
   - history_only
 anl4_fs_detail_estimates_basic_qf_delay1_v4_nd_cfps_number:
   dataset: analyst4
@@ -5291,7 +5291,7 @@ anl4_fs_detail_estimates_basic_qf_delay1_v4_nd_cfps_number:
     fpi: 6
     stat: number
   status:
-  - unvalidated
+  - brain_only
   - history_only
 anl4_fs_detail_estimates_basic_qf_delay1_v4_nd_div_high:
   dataset: analyst4
@@ -5350,7 +5350,7 @@ anl4_fs_detail_estimates_basic_qf_delay1_v4_nd_eps_high:
     fpi: 6
     stat: high
   status:
-  - unvalidated
+  - brain_only
   - history_only
 anl4_fs_detail_estimates_basic_qf_delay1_v4_nd_eps_low:
   dataset: analyst4
@@ -5361,7 +5361,7 @@ anl4_fs_detail_estimates_basic_qf_delay1_v4_nd_eps_low:
     fpi: 6
     stat: low
   status:
-  - unvalidated
+  - brain_only
   - history_only
 anl4_fs_detail_estimates_basic_qf_delay1_v4_nd_eps_mean:
   dataset: analyst4
@@ -5372,7 +5372,7 @@ anl4_fs_detail_estimates_basic_qf_delay1_v4_nd_eps_mean:
     fpi: 6
     stat: mean
   status:
-  - unvalidated
+  - brain_only
   - history_only
 anl4_fs_detail_estimates_basic_qf_delay1_v4_nd_eps_median:
   dataset: analyst4
@@ -5383,7 +5383,7 @@ anl4_fs_detail_estimates_basic_qf_delay1_v4_nd_eps_median:
     fpi: 6
     stat: median
   status:
-  - unvalidated
+  - brain_only
   - history_only
 anl4_fs_detail_estimates_basic_qf_delay1_v4_nd_eps_number:
   dataset: analyst4
@@ -5394,7 +5394,7 @@ anl4_fs_detail_estimates_basic_qf_delay1_v4_nd_eps_number:
     fpi: 6
     stat: number
   status:
-  - unvalidated
+  - brain_only
   - history_only
 anl4_fs_detail_estimates_basic_qf_delay1_v4_nd_eps_std:
   dataset: analyst4
@@ -5405,7 +5405,7 @@ anl4_fs_detail_estimates_basic_qf_delay1_v4_nd_eps_std:
     fpi: 6
     stat: std
   status:
-  - unvalidated
+  - brain_only
   - history_only
 anl4_fs_detail_estimates_basic_qf_delay1_v4_nd_sales_high:
   dataset: analyst4
@@ -5416,7 +5416,7 @@ anl4_fs_detail_estimates_basic_qf_delay1_v4_nd_sales_high:
     fpi: 6
     stat: high
   status:
-  - unvalidated
+  - brain_only
   - history_only
 anl4_fs_detail_estimates_basic_qf_delay1_v4_nd_sales_low:
   dataset: analyst4
@@ -5427,7 +5427,7 @@ anl4_fs_detail_estimates_basic_qf_delay1_v4_nd_sales_low:
     fpi: 6
     stat: low
   status:
-  - unvalidated
+  - brain_only
   - history_only
 anl4_fs_detail_estimates_basic_qf_delay1_v4_nd_sales_mean:
   dataset: analyst4
@@ -5438,7 +5438,7 @@ anl4_fs_detail_estimates_basic_qf_delay1_v4_nd_sales_mean:
     fpi: 6
     stat: mean
   status:
-  - unvalidated
+  - brain_only
   - history_only
 anl4_fs_detail_estimates_basic_qf_delay1_v4_nd_sales_median:
   dataset: analyst4
@@ -5449,7 +5449,7 @@ anl4_fs_detail_estimates_basic_qf_delay1_v4_nd_sales_median:
     fpi: 6
     stat: median
   status:
-  - unvalidated
+  - brain_only
   - history_only
 anl4_fs_detail_estimates_basic_qf_delay1_v4_nd_sales_number:
   dataset: analyst4
@@ -5460,7 +5460,7 @@ anl4_fs_detail_estimates_basic_qf_delay1_v4_nd_sales_number:
     fpi: 6
     stat: number
   status:
-  - unvalidated
+  - brain_only
   - history_only
 anl4_fs_detail_estimates_basic_qf_delay1_v4_nd_sales_std:
   dataset: analyst4
@@ -5471,7 +5471,7 @@ anl4_fs_detail_estimates_basic_qf_delay1_v4_nd_sales_std:
     fpi: 6
     stat: std
   status:
-  - unvalidated
+  - brain_only
   - history_only
 anl4_fs_detail_estimates_basic_qf_v4_nd_cfps_high:
   dataset: analyst4
@@ -5482,7 +5482,7 @@ anl4_fs_detail_estimates_basic_qf_v4_nd_cfps_high:
     fpi: 6
     stat: high
   status:
-  - unvalidated
+  - brain_only
   - history_only
 anl4_fs_detail_estimates_basic_qf_v4_nd_cfps_low:
   dataset: analyst4
@@ -5493,7 +5493,7 @@ anl4_fs_detail_estimates_basic_qf_v4_nd_cfps_low:
     fpi: 6
     stat: low
   status:
-  - unvalidated
+  - brain_only
   - history_only
 anl4_fs_detail_estimates_basic_qf_v4_nd_cfps_mean:
   dataset: analyst4
@@ -5504,7 +5504,7 @@ anl4_fs_detail_estimates_basic_qf_v4_nd_cfps_mean:
     fpi: 6
     stat: mean
   status:
-  - unvalidated
+  - brain_only
   - history_only
 anl4_fs_detail_estimates_basic_qf_v4_nd_cfps_median:
   dataset: analyst4
@@ -5515,7 +5515,7 @@ anl4_fs_detail_estimates_basic_qf_v4_nd_cfps_median:
     fpi: 6
     stat: median
   status:
-  - unvalidated
+  - brain_only
   - history_only
 anl4_fs_detail_estimates_basic_qf_v4_nd_cfps_number:
   dataset: analyst4
@@ -5526,7 +5526,7 @@ anl4_fs_detail_estimates_basic_qf_v4_nd_cfps_number:
     fpi: 6
     stat: number
   status:
-  - unvalidated
+  - brain_only
   - history_only
 anl4_fs_detail_estimates_basic_qf_v4_nd_div_high:
   dataset: analyst4
@@ -5585,7 +5585,7 @@ anl4_fs_detail_estimates_basic_qf_v4_nd_eps_high:
     fpi: 6
     stat: high
   status:
-  - unvalidated
+  - brain_only
   - history_only
 anl4_fs_detail_estimates_basic_qf_v4_nd_eps_low:
   dataset: analyst4
@@ -5596,7 +5596,7 @@ anl4_fs_detail_estimates_basic_qf_v4_nd_eps_low:
     fpi: 6
     stat: low
   status:
-  - unvalidated
+  - brain_only
   - history_only
 anl4_fs_detail_estimates_basic_qf_v4_nd_eps_mean:
   dataset: analyst4
@@ -5607,7 +5607,7 @@ anl4_fs_detail_estimates_basic_qf_v4_nd_eps_mean:
     fpi: 6
     stat: mean
   status:
-  - unvalidated
+  - brain_only
   - history_only
 anl4_fs_detail_estimates_basic_qf_v4_nd_eps_median:
   dataset: analyst4
@@ -5618,7 +5618,7 @@ anl4_fs_detail_estimates_basic_qf_v4_nd_eps_median:
     fpi: 6
     stat: median
   status:
-  - unvalidated
+  - brain_only
   - history_only
 anl4_fs_detail_estimates_basic_qf_v4_nd_eps_number:
   dataset: analyst4
@@ -5629,7 +5629,7 @@ anl4_fs_detail_estimates_basic_qf_v4_nd_eps_number:
     fpi: 6
     stat: number
   status:
-  - unvalidated
+  - brain_only
   - history_only
 anl4_fs_detail_estimates_basic_qf_v4_nd_eps_std:
   dataset: analyst4
@@ -5640,7 +5640,7 @@ anl4_fs_detail_estimates_basic_qf_v4_nd_eps_std:
     fpi: 6
     stat: std
   status:
-  - unvalidated
+  - brain_only
   - history_only
 anl4_fs_detail_estimates_basic_qf_v4_nd_sales_high:
   dataset: analyst4
@@ -5651,7 +5651,7 @@ anl4_fs_detail_estimates_basic_qf_v4_nd_sales_high:
     fpi: 6
     stat: high
   status:
-  - unvalidated
+  - brain_only
   - history_only
 anl4_fs_detail_estimates_basic_qf_v4_nd_sales_low:
   dataset: analyst4
@@ -5662,7 +5662,7 @@ anl4_fs_detail_estimates_basic_qf_v4_nd_sales_low:
     fpi: 6
     stat: low
   status:
-  - unvalidated
+  - brain_only
   - history_only
 anl4_fs_detail_estimates_basic_qf_v4_nd_sales_mean:
   dataset: analyst4
@@ -5673,7 +5673,7 @@ anl4_fs_detail_estimates_basic_qf_v4_nd_sales_mean:
     fpi: 6
     stat: mean
   status:
-  - unvalidated
+  - brain_only
   - history_only
 anl4_fs_detail_estimates_basic_qf_v4_nd_sales_median:
   dataset: analyst4
@@ -5684,7 +5684,7 @@ anl4_fs_detail_estimates_basic_qf_v4_nd_sales_median:
     fpi: 6
     stat: median
   status:
-  - unvalidated
+  - brain_only
   - history_only
 anl4_fs_detail_estimates_basic_qf_v4_nd_sales_number:
   dataset: analyst4
@@ -5695,7 +5695,7 @@ anl4_fs_detail_estimates_basic_qf_v4_nd_sales_number:
     fpi: 6
     stat: number
   status:
-  - unvalidated
+  - brain_only
   - history_only
 anl4_fs_detail_estimates_basic_qf_v4_nd_sales_std:
   dataset: analyst4
@@ -5706,7 +5706,7 @@ anl4_fs_detail_estimates_basic_qf_v4_nd_sales_std:
     fpi: 6
     stat: std
   status:
-  - unvalidated
+  - brain_only
   - history_only
 anl4_fs_detail_lt_v4_nd_estimate:
   dataset: analyst4
@@ -5845,7 +5845,7 @@ anl4_fs_guidances_advanced_af_nd_bvps_maxguidance:
     pdicity: ANN
     stat: max
   status:
-  - unvalidated
+  - brain_only
   - history_only
 anl4_fs_guidances_advanced_af_nd_bvps_minguidance:
   dataset: analyst4
@@ -5856,7 +5856,7 @@ anl4_fs_guidances_advanced_af_nd_bvps_minguidance:
     pdicity: ANN
     stat: min
   status:
-  - unvalidated
+  - brain_only
   - history_only
 anl4_fs_guidances_advanced_af_nd_capex_maxguidance:
   dataset: analyst4
@@ -5867,7 +5867,7 @@ anl4_fs_guidances_advanced_af_nd_capex_maxguidance:
     pdicity: ANN
     stat: max
   status:
-  - unvalidated
+  - brain_only
   - history_only
 anl4_fs_guidances_advanced_af_nd_capex_minguidance:
   dataset: analyst4
@@ -5878,7 +5878,7 @@ anl4_fs_guidances_advanced_af_nd_capex_minguidance:
     pdicity: ANN
     stat: min
   status:
-  - unvalidated
+  - brain_only
   - history_only
 anl4_fs_guidances_advanced_af_nd_capex_value:
   dataset: analyst4
@@ -5889,7 +5889,7 @@ anl4_fs_guidances_advanced_af_nd_capex_value:
     pdicity: ANN
     stat: mid
   status:
-  - unvalidated
+  - brain_only
   - history_only
 anl4_fs_guidances_advanced_af_nd_cff_maxguidance:
   dataset: analyst4
@@ -5956,7 +5956,7 @@ anl4_fs_guidances_advanced_af_nd_custom_eps_maxguidance:
     pdicity: ANN
     stat: max
   status:
-  - unvalidated
+  - brain_only
   - history_only
 anl4_fs_guidances_advanced_af_nd_custom_eps_minguidance:
   dataset: analyst4
@@ -5967,7 +5967,7 @@ anl4_fs_guidances_advanced_af_nd_custom_eps_minguidance:
     pdicity: ANN
     stat: min
   status:
-  - unvalidated
+  - brain_only
   - history_only
 anl4_fs_guidances_advanced_af_nd_ebit_maxguidance:
   dataset: analyst4
@@ -5978,7 +5978,7 @@ anl4_fs_guidances_advanced_af_nd_ebit_maxguidance:
     pdicity: ANN
     stat: max
   status:
-  - unvalidated
+  - brain_only
   - history_only
 anl4_fs_guidances_advanced_af_nd_ebit_minguidance:
   dataset: analyst4
@@ -5989,7 +5989,7 @@ anl4_fs_guidances_advanced_af_nd_ebit_minguidance:
     pdicity: ANN
     stat: min
   status:
-  - unvalidated
+  - brain_only
   - history_only
 anl4_fs_guidances_advanced_af_nd_ebitda_maxguidance:
   dataset: analyst4
@@ -6000,7 +6000,7 @@ anl4_fs_guidances_advanced_af_nd_ebitda_maxguidance:
     pdicity: ANN
     stat: max
   status:
-  - unvalidated
+  - brain_only
   - history_only
 anl4_fs_guidances_advanced_af_nd_ebitda_minguidance:
   dataset: analyst4
@@ -6011,7 +6011,7 @@ anl4_fs_guidances_advanced_af_nd_ebitda_minguidance:
     pdicity: ANN
     stat: min
   status:
-  - unvalidated
+  - brain_only
   - history_only
 anl4_fs_guidances_advanced_af_nd_epsa_maxguidance:
   dataset: analyst4
@@ -6038,7 +6038,7 @@ anl4_fs_guidances_advanced_af_nd_epsr_maxguidance:
     pdicity: ANN
     stat: max
   status:
-  - unvalidated
+  - brain_only
   - history_only
 anl4_fs_guidances_advanced_af_nd_epsr_minguidance:
   dataset: analyst4
@@ -6049,7 +6049,7 @@ anl4_fs_guidances_advanced_af_nd_epsr_minguidance:
     pdicity: ANN
     stat: min
   status:
-  - unvalidated
+  - brain_only
   - history_only
 anl4_fs_guidances_advanced_af_nd_fcf_maxguidance:
   dataset: analyst4
@@ -6092,7 +6092,7 @@ anl4_fs_guidances_advanced_af_nd_ffo_maxguidance:
     pdicity: ANN
     stat: max
   status:
-  - unvalidated
+  - brain_only
   - history_only
 anl4_fs_guidances_advanced_af_nd_ffo_minguidance:
   dataset: analyst4
@@ -6103,7 +6103,7 @@ anl4_fs_guidances_advanced_af_nd_ffo_minguidance:
     pdicity: ANN
     stat: min
   status:
-  - unvalidated
+  - brain_only
   - history_only
 anl4_fs_guidances_advanced_af_nd_ffoa_maxguidance:
   dataset: analyst4
@@ -6146,7 +6146,7 @@ anl4_fs_guidances_advanced_af_nd_netdebt_maxguidance:
     pdicity: ANN
     stat: max
   status:
-  - unvalidated
+  - brain_only
   - history_only
 anl4_fs_guidances_advanced_af_nd_netdebt_minguidance:
   dataset: analyst4
@@ -6157,7 +6157,7 @@ anl4_fs_guidances_advanced_af_nd_netdebt_minguidance:
     pdicity: ANN
     stat: min
   status:
-  - unvalidated
+  - brain_only
   - history_only
 anl4_fs_guidances_advanced_af_nd_netprofit_maxguidance:
   dataset: analyst4
@@ -6168,7 +6168,7 @@ anl4_fs_guidances_advanced_af_nd_netprofit_maxguidance:
     pdicity: ANN
     stat: max
   status:
-  - unvalidated
+  - brain_only
   - history_only
 anl4_fs_guidances_advanced_af_nd_netprofit_minguidance:
   dataset: analyst4
@@ -6179,7 +6179,7 @@ anl4_fs_guidances_advanced_af_nd_netprofit_minguidance:
     pdicity: ANN
     stat: min
   status:
-  - unvalidated
+  - brain_only
   - history_only
 anl4_fs_guidances_advanced_af_nd_netprofita_maxguidance:
   dataset: analyst4
@@ -6206,7 +6206,7 @@ anl4_fs_guidances_advanced_af_nd_ptp_maxguidance:
     pdicity: ANN
     stat: max
   status:
-  - unvalidated
+  - brain_only
   - history_only
 anl4_fs_guidances_advanced_af_nd_ptp_minguidance:
   dataset: analyst4
@@ -6217,7 +6217,7 @@ anl4_fs_guidances_advanced_af_nd_ptp_minguidance:
     pdicity: ANN
     stat: min
   status:
-  - unvalidated
+  - brain_only
   - history_only
 anl4_fs_guidances_advanced_af_nd_ptpr_maxguidance:
   dataset: analyst4
@@ -6388,7 +6388,7 @@ anl4_fs_guidances_advanced_qf_nd_bvps_maxguidance:
     pdicity: QTR
     stat: max
   status:
-  - unvalidated
+  - brain_only
   - history_only
 anl4_fs_guidances_advanced_qf_nd_bvps_minguidance:
   dataset: analyst4
@@ -6399,7 +6399,7 @@ anl4_fs_guidances_advanced_qf_nd_bvps_minguidance:
     pdicity: QTR
     stat: min
   status:
-  - unvalidated
+  - brain_only
   - history_only
 anl4_fs_guidances_advanced_qf_nd_capex_maxguidance:
   dataset: analyst4
@@ -6410,7 +6410,7 @@ anl4_fs_guidances_advanced_qf_nd_capex_maxguidance:
     pdicity: QTR
     stat: max
   status:
-  - unvalidated
+  - brain_only
   - history_only
 anl4_fs_guidances_advanced_qf_nd_capex_minguidance:
   dataset: analyst4
@@ -6421,7 +6421,7 @@ anl4_fs_guidances_advanced_qf_nd_capex_minguidance:
     pdicity: QTR
     stat: min
   status:
-  - unvalidated
+  - brain_only
   - history_only
 anl4_fs_guidances_advanced_qf_nd_cff_maxguidance:
   dataset: analyst4
@@ -6480,7 +6480,7 @@ anl4_fs_guidances_advanced_qf_nd_custom_eps_maxguidance:
     pdicity: QTR
     stat: max
   status:
-  - unvalidated
+  - brain_only
   - history_only
 anl4_fs_guidances_advanced_qf_nd_custom_eps_minguidance:
   dataset: analyst4
@@ -6491,7 +6491,7 @@ anl4_fs_guidances_advanced_qf_nd_custom_eps_minguidance:
     pdicity: QTR
     stat: min
   status:
-  - unvalidated
+  - brain_only
   - history_only
 anl4_fs_guidances_advanced_qf_nd_ebit_maxguidance:
   dataset: analyst4
@@ -6502,7 +6502,7 @@ anl4_fs_guidances_advanced_qf_nd_ebit_maxguidance:
     pdicity: QTR
     stat: max
   status:
-  - unvalidated
+  - brain_only
   - history_only
 anl4_fs_guidances_advanced_qf_nd_ebit_minguidance:
   dataset: analyst4
@@ -6513,7 +6513,7 @@ anl4_fs_guidances_advanced_qf_nd_ebit_minguidance:
     pdicity: QTR
     stat: min
   status:
-  - unvalidated
+  - brain_only
   - history_only
 anl4_fs_guidances_advanced_qf_nd_ebitda_maxguidance:
   dataset: analyst4
@@ -6524,7 +6524,7 @@ anl4_fs_guidances_advanced_qf_nd_ebitda_maxguidance:
     pdicity: QTR
     stat: max
   status:
-  - unvalidated
+  - brain_only
   - history_only
 anl4_fs_guidances_advanced_qf_nd_ebitda_minguidance:
   dataset: analyst4
@@ -6535,7 +6535,7 @@ anl4_fs_guidances_advanced_qf_nd_ebitda_minguidance:
     pdicity: QTR
     stat: min
   status:
-  - unvalidated
+  - brain_only
   - history_only
 anl4_fs_guidances_advanced_qf_nd_epsa_maxguidance:
   dataset: analyst4
@@ -6562,7 +6562,7 @@ anl4_fs_guidances_advanced_qf_nd_epsr_maxguidance:
     pdicity: QTR
     stat: max
   status:
-  - unvalidated
+  - brain_only
   - history_only
 anl4_fs_guidances_advanced_qf_nd_epsr_minguidance:
   dataset: analyst4
@@ -6573,7 +6573,7 @@ anl4_fs_guidances_advanced_qf_nd_epsr_minguidance:
     pdicity: QTR
     stat: min
   status:
-  - unvalidated
+  - brain_only
   - history_only
 anl4_fs_guidances_advanced_qf_nd_fcf_maxguidance:
   dataset: analyst4
@@ -6616,7 +6616,7 @@ anl4_fs_guidances_advanced_qf_nd_ffo_maxguidance:
     pdicity: QTR
     stat: max
   status:
-  - unvalidated
+  - brain_only
   - history_only
 anl4_fs_guidances_advanced_qf_nd_ffo_minguidance:
   dataset: analyst4
@@ -6627,7 +6627,7 @@ anl4_fs_guidances_advanced_qf_nd_ffo_minguidance:
     pdicity: QTR
     stat: min
   status:
-  - unvalidated
+  - brain_only
   - history_only
 anl4_fs_guidances_advanced_qf_nd_ffoa_maxguidance:
   dataset: analyst4
@@ -6670,7 +6670,7 @@ anl4_fs_guidances_advanced_qf_nd_netdebt_maxguidance:
     pdicity: QTR
     stat: max
   status:
-  - unvalidated
+  - brain_only
   - history_only
 anl4_fs_guidances_advanced_qf_nd_netdebt_minguidance:
   dataset: analyst4
@@ -6681,7 +6681,7 @@ anl4_fs_guidances_advanced_qf_nd_netdebt_minguidance:
     pdicity: QTR
     stat: min
   status:
-  - unvalidated
+  - brain_only
   - history_only
 anl4_fs_guidances_advanced_qf_nd_netprofit_maxguidance:
   dataset: analyst4
@@ -6692,7 +6692,7 @@ anl4_fs_guidances_advanced_qf_nd_netprofit_maxguidance:
     pdicity: QTR
     stat: max
   status:
-  - unvalidated
+  - brain_only
   - history_only
 anl4_fs_guidances_advanced_qf_nd_netprofit_minguidance:
   dataset: analyst4
@@ -6703,7 +6703,7 @@ anl4_fs_guidances_advanced_qf_nd_netprofit_minguidance:
     pdicity: QTR
     stat: min
   status:
-  - unvalidated
+  - brain_only
   - history_only
 anl4_fs_guidances_advanced_qf_nd_netprofita_maxguidance:
   dataset: analyst4
@@ -6730,7 +6730,7 @@ anl4_fs_guidances_advanced_qf_nd_ptp_maxguidance:
     pdicity: QTR
     stat: max
   status:
-  - unvalidated
+  - brain_only
   - history_only
 anl4_fs_guidances_advanced_qf_nd_ptp_minguidance:
   dataset: analyst4
@@ -6741,7 +6741,7 @@ anl4_fs_guidances_advanced_qf_nd_ptp_minguidance:
     pdicity: QTR
     stat: min
   status:
-  - unvalidated
+  - brain_only
   - history_only
 anl4_fs_guidances_advanced_qf_nd_ptpr_maxguidance:
   dataset: analyst4
@@ -6912,7 +6912,7 @@ anl4_fs_guidances_basic_af_nd_cfps_maxguidance:
     pdicity: ANN
     stat: max
   status:
-  - unvalidated
+  - brain_only
   - history_only
 anl4_fs_guidances_basic_af_nd_cfps_minguidance:
   dataset: analyst4
@@ -6923,7 +6923,7 @@ anl4_fs_guidances_basic_af_nd_cfps_minguidance:
     pdicity: ANN
     stat: min
   status:
-  - unvalidated
+  - brain_only
   - history_only
 anl4_fs_guidances_basic_af_nd_div_maxguidance:
   dataset: analyst4
@@ -6950,7 +6950,7 @@ anl4_fs_guidances_basic_af_nd_eps_maxguidance:
     pdicity: ANN
     stat: max
   status:
-  - unvalidated
+  - brain_only
   - history_only
 anl4_fs_guidances_basic_af_nd_eps_minguidance:
   dataset: analyst4
@@ -6961,7 +6961,7 @@ anl4_fs_guidances_basic_af_nd_eps_minguidance:
     pdicity: ANN
     stat: min
   status:
-  - unvalidated
+  - brain_only
   - history_only
 anl4_fs_guidances_basic_af_nd_eps_value:
   dataset: analyst4
@@ -6972,7 +6972,7 @@ anl4_fs_guidances_basic_af_nd_eps_value:
     pdicity: ANN
     stat: mid
   status:
-  - unvalidated
+  - brain_only
   - history_only
 anl4_fs_guidances_basic_af_nd_sales_maxguidance:
   dataset: analyst4
@@ -6983,7 +6983,7 @@ anl4_fs_guidances_basic_af_nd_sales_maxguidance:
     pdicity: ANN
     stat: max
   status:
-  - unvalidated
+  - brain_only
   - history_only
 anl4_fs_guidances_basic_af_nd_sales_minguidance:
   dataset: analyst4
@@ -6994,7 +6994,7 @@ anl4_fs_guidances_basic_af_nd_sales_minguidance:
     pdicity: ANN
     stat: min
   status:
-  - unvalidated
+  - brain_only
   - history_only
 anl4_fs_guidances_basic_af_nd_sales_value:
   dataset: analyst4
@@ -7005,7 +7005,7 @@ anl4_fs_guidances_basic_af_nd_sales_value:
     pdicity: ANN
     stat: mid
   status:
-  - unvalidated
+  - brain_only
   - history_only
 anl4_fs_guidances_basic_qf_nd_cfps_maxguidance:
   dataset: analyst4
@@ -7016,7 +7016,7 @@ anl4_fs_guidances_basic_qf_nd_cfps_maxguidance:
     pdicity: QTR
     stat: max
   status:
-  - unvalidated
+  - brain_only
   - history_only
 anl4_fs_guidances_basic_qf_nd_cfps_minguidance:
   dataset: analyst4
@@ -7027,7 +7027,7 @@ anl4_fs_guidances_basic_qf_nd_cfps_minguidance:
     pdicity: QTR
     stat: min
   status:
-  - unvalidated
+  - brain_only
   - history_only
 anl4_fs_guidances_basic_qf_nd_div_maxguidance:
   dataset: analyst4
@@ -7054,7 +7054,7 @@ anl4_fs_guidances_basic_qf_nd_eps_maxguidance:
     pdicity: QTR
     stat: max
   status:
-  - unvalidated
+  - brain_only
   - history_only
 anl4_fs_guidances_basic_qf_nd_eps_minguidance:
   dataset: analyst4
@@ -7065,7 +7065,7 @@ anl4_fs_guidances_basic_qf_nd_eps_minguidance:
     pdicity: QTR
     stat: min
   status:
-  - unvalidated
+  - brain_only
   - history_only
 anl4_fs_guidances_basic_qf_nd_eps_value:
   dataset: analyst4
@@ -7076,7 +7076,7 @@ anl4_fs_guidances_basic_qf_nd_eps_value:
     pdicity: QTR
     stat: mid
   status:
-  - unvalidated
+  - brain_only
   - history_only
 anl4_fs_guidances_basic_qf_nd_sales_maxguidance:
   dataset: analyst4
@@ -7087,7 +7087,7 @@ anl4_fs_guidances_basic_qf_nd_sales_maxguidance:
     pdicity: QTR
     stat: max
   status:
-  - unvalidated
+  - brain_only
   - history_only
 anl4_fs_guidances_basic_qf_nd_sales_minguidance:
   dataset: analyst4
@@ -7098,7 +7098,7 @@ anl4_fs_guidances_basic_qf_nd_sales_minguidance:
     pdicity: QTR
     stat: min
   status:
-  - unvalidated
+  - brain_only
   - history_only
 anl4_fs_guidances_basic_qf_nd_sales_value:
   dataset: analyst4
@@ -7109,7 +7109,7 @@ anl4_fs_guidances_basic_qf_nd_sales_value:
     pdicity: QTR
     stat: mid
   status:
-  - unvalidated
+  - brain_only
   - history_only
 anl4_fsactualafv4_actual:
   dataset: analyst4
@@ -7279,7 +7279,7 @@ anl4_gric_flag:
     measure: GRM
     fpi: 1
   status:
-  - unvalidated
+  - brain_only
   - history_only
 anl4_gric_high:
   dataset: analyst4
@@ -7290,7 +7290,7 @@ anl4_gric_high:
     fpi: 1
     stat: high
   status:
-  - unvalidated
+  - brain_only
   - history_only
 anl4_gric_low:
   dataset: analyst4
@@ -7301,7 +7301,7 @@ anl4_gric_low:
     fpi: 1
     stat: low
   status:
-  - unvalidated
+  - brain_only
   - history_only
 anl4_gric_mean:
   dataset: analyst4
@@ -7334,7 +7334,7 @@ anl4_gric_number:
     fpi: 1
     stat: number
   status:
-  - unvalidated
+  - brain_only
   - history_only
 anl4_gric_std:
   dataset: analyst4
@@ -7345,7 +7345,7 @@ anl4_gric_std:
     fpi: 1
     stat: std
   status:
-  - unvalidated
+  - brain_only
   - history_only
 anl4_gric_value:
   dataset: analyst4
@@ -7355,7 +7355,7 @@ anl4_gric_value:
     measure: GRM
     pdicity: ANN
   status:
-  - unvalidated
+  - brain_only
   - history_only
 anl4_guiafv4_est:
   dataset: analyst4
@@ -7429,7 +7429,7 @@ anl4_netdebt_flag:
     measure: NDT
     fpi: 1
   status:
-  - unvalidated
+  - brain_only
   - history_only
 anl4_netdebt_high:
   dataset: analyst4
@@ -7440,7 +7440,7 @@ anl4_netdebt_high:
     fpi: 1
     stat: high
   status:
-  - unvalidated
+  - brain_only
   - history_only
 anl4_netdebt_low:
   dataset: analyst4
@@ -7451,7 +7451,7 @@ anl4_netdebt_low:
     fpi: 1
     stat: low
   status:
-  - unvalidated
+  - brain_only
   - history_only
 anl4_netdebt_mean:
   dataset: analyst4
@@ -7484,7 +7484,7 @@ anl4_netdebt_number:
     fpi: 1
     stat: number
   status:
-  - unvalidated
+  - brain_only
   - history_only
 anl4_netprofit_flag:
   dataset: analyst4
@@ -7494,7 +7494,7 @@ anl4_netprofit_flag:
     measure: NET
     fpi: 1
   status:
-  - unvalidated
+  - brain_only
   - history_only
 anl4_netprofit_high:
   dataset: analyst4
@@ -7505,7 +7505,7 @@ anl4_netprofit_high:
     fpi: 1
     stat: high
   status:
-  - unvalidated
+  - brain_only
   - history_only
 anl4_netprofit_low:
   dataset: analyst4
@@ -7516,7 +7516,7 @@ anl4_netprofit_low:
     fpi: 1
     stat: low
   status:
-  - unvalidated
+  - brain_only
   - history_only
 anl4_netprofit_mean:
   dataset: analyst4
@@ -7549,7 +7549,7 @@ anl4_netprofit_number:
     fpi: 1
     stat: number
   status:
-  - unvalidated
+  - brain_only
   - history_only
 anl4_netprofit_std:
   dataset: analyst4
@@ -7560,7 +7560,7 @@ anl4_netprofit_std:
     fpi: 1
     stat: std
   status:
-  - unvalidated
+  - brain_only
   - history_only
 anl4_netprofit_value:
   dataset: analyst4
@@ -7570,7 +7570,7 @@ anl4_netprofit_value:
     measure: NET
     pdicity: ANN
   status:
-  - unvalidated
+  - brain_only
   - history_only
 anl4_netprofita_high:
   dataset: analyst4
@@ -7644,7 +7644,7 @@ anl4_ptp_flag:
     measure: PRE
     fpi: 1
   status:
-  - unvalidated
+  - brain_only
   - history_only
 anl4_ptp_high:
   dataset: analyst4
@@ -7655,7 +7655,7 @@ anl4_ptp_high:
     fpi: 1
     stat: high
   status:
-  - unvalidated
+  - brain_only
   - history_only
 anl4_ptp_low:
   dataset: analyst4
@@ -7666,7 +7666,7 @@ anl4_ptp_low:
     fpi: 1
     stat: low
   status:
-  - unvalidated
+  - brain_only
   - history_only
 anl4_ptp_mean:
   dataset: analyst4
@@ -7699,7 +7699,7 @@ anl4_ptp_number:
     fpi: 1
     stat: number
   status:
-  - unvalidated
+  - brain_only
   - history_only
 anl4_ptp_value:
   dataset: analyst4
@@ -7709,7 +7709,7 @@ anl4_ptp_value:
     measure: PRE
     pdicity: ANN
   status:
-  - unvalidated
+  - brain_only
   - history_only
 anl4_ptpr_flag:
   dataset: analyst4
@@ -7768,7 +7768,7 @@ anl4_qf_az_cfps_mean:
     fpi: 6
     stat: mean
   status:
-  - unvalidated
+  - brain_only
   - history_only
 anl4_qf_az_cfps_median:
   dataset: analyst4
@@ -7779,7 +7779,7 @@ anl4_qf_az_cfps_median:
     fpi: 6
     stat: median
   status:
-  - unvalidated
+  - brain_only
   - history_only
 anl4_qf_az_cfps_number:
   dataset: analyst4
@@ -7790,7 +7790,7 @@ anl4_qf_az_cfps_number:
     fpi: 6
     stat: number
   status:
-  - unvalidated
+  - brain_only
   - history_only
 anl4_qf_az_div_mean:
   dataset: analyst4
@@ -7841,7 +7841,7 @@ anl4_qf_az_eps_mean:
     fpi: 6
     stat: mean
   status:
-  - unvalidated
+  - brain_only
   - history_only
 anl4_qf_az_eps_number:
   dataset: analyst4
@@ -7852,7 +7852,7 @@ anl4_qf_az_eps_number:
     fpi: 6
     stat: number
   status:
-  - unvalidated
+  - brain_only
   - history_only
 anl4_qf_az_hgih_spe:
   dataset: analyst4
@@ -7911,7 +7911,7 @@ anl4_qfd1_az_cfps_median:
     fpi: 6
     stat: median
   status:
-  - unvalidated
+  - brain_only
   - history_only
 anl4_qfd1_az_cfps_number:
   dataset: analyst4
@@ -7922,7 +7922,7 @@ anl4_qfd1_az_cfps_number:
     fpi: 6
     stat: number
   status:
-  - unvalidated
+  - brain_only
   - history_only
 anl4_qfd1_az_div_median:
   dataset: analyst4
@@ -7957,7 +7957,7 @@ anl4_qfd1_az_eps_number:
     fpi: 6
     stat: number
   status:
-  - unvalidated
+  - brain_only
   - history_only
 anl4_qfd1_az_hgih_spe:
   dataset: analyst4
@@ -8032,7 +8032,7 @@ anl4_qfv4_cfps_high:
     fpi: 6
     stat: high
   status:
-  - unvalidated
+  - brain_only
   - history_only
 anl4_qfv4_cfps_low:
   dataset: analyst4
@@ -8043,7 +8043,7 @@ anl4_qfv4_cfps_low:
     fpi: 6
     stat: low
   status:
-  - unvalidated
+  - brain_only
   - history_only
 anl4_qfv4_cfps_mean:
   dataset: analyst4
@@ -8054,7 +8054,7 @@ anl4_qfv4_cfps_mean:
     fpi: 6
     stat: mean
   status:
-  - unvalidated
+  - brain_only
   - history_only
 anl4_qfv4_cfps_median:
   dataset: analyst4
@@ -8065,7 +8065,7 @@ anl4_qfv4_cfps_median:
     fpi: 6
     stat: median
   status:
-  - unvalidated
+  - brain_only
   - history_only
 anl4_qfv4_cfps_number:
   dataset: analyst4
@@ -8076,7 +8076,7 @@ anl4_qfv4_cfps_number:
     fpi: 6
     stat: number
   status:
-  - unvalidated
+  - brain_only
   - history_only
 anl4_qfv4_div_high:
   dataset: analyst4
@@ -8135,7 +8135,7 @@ anl4_qfv4_eps_high:
     fpi: 6
     stat: high
   status:
-  - unvalidated
+  - brain_only
   - history_only
 anl4_qfv4_eps_low:
   dataset: analyst4
@@ -8146,7 +8146,7 @@ anl4_qfv4_eps_low:
     fpi: 6
     stat: low
   status:
-  - unvalidated
+  - brain_only
   - history_only
 anl4_qfv4_eps_mean:
   dataset: analyst4
@@ -8157,7 +8157,7 @@ anl4_qfv4_eps_mean:
     fpi: 6
     stat: mean
   status:
-  - unvalidated
+  - brain_only
   - history_only
 anl4_qfv4_eps_number:
   dataset: analyst4
@@ -8168,7 +8168,7 @@ anl4_qfv4_eps_number:
     fpi: 6
     stat: number
   status:
-  - unvalidated
+  - brain_only
   - history_only
 anl4_qfv4_maxguidance:
   dataset: analyst4
@@ -11569,7 +11569,7 @@ capex:
     table: a
     expr: capx
   status:
-  - unvalidated
+  - approximated
 cash:
   dataset: fundamental6
   kind: MATRIX
@@ -11594,7 +11594,7 @@ cashflow:
     table: a
     expr: chech
   status:
-  - unvalidated
+  - approximated
 cashflow_dividends:
   dataset: fundamental6
   kind: MATRIX
@@ -11624,7 +11624,7 @@ cashflow_op:
     table: a
     expr: oancf
   status:
-  - unvalidated
+  - approximated
 cogs:
   dataset: fundamental6
   kind: MATRIX
@@ -11735,7 +11735,7 @@ fnd6_acdo:
     table: a
     item: acdo
   status:
-  - unvalidated
+  - approximated
 fnd6_acodo:
   dataset: fundamental6
   kind: MATRIX
@@ -11744,7 +11744,7 @@ fnd6_acodo:
     table: a
     item: acodo
   status:
-  - unvalidated
+  - approximated
 fnd6_acox:
   dataset: fundamental6
   kind: MATRIX
@@ -11753,7 +11753,7 @@ fnd6_acox:
     table: a
     item: acox
   status:
-  - unvalidated
+  - approximated
 fnd6_acqgdwl:
   dataset: fundamental6
   kind: MATRIX
@@ -11762,7 +11762,7 @@ fnd6_acqgdwl:
     table: a
     item: acqgdwl
   status:
-  - unvalidated
+  - approximated
 fnd6_acqintan:
   dataset: fundamental6
   kind: MATRIX
@@ -11771,7 +11771,7 @@ fnd6_acqintan:
     table: a
     item: acqintan
   status:
-  - unvalidated
+  - approximated
 fnd6_adesinda_curcd:
   dataset: fundamental6
   kind: MATRIX
@@ -11787,7 +11787,7 @@ fnd6_aldo:
     table: a
     item: aldo
   status:
-  - unvalidated
+  - approximated
 fnd6_am:
   dataset: fundamental6
   kind: MATRIX
@@ -11796,7 +11796,7 @@ fnd6_am:
     table: a
     item: am
   status:
-  - unvalidated
+  - approximated
 fnd6_aodo:
   dataset: fundamental6
   kind: MATRIX
@@ -11805,7 +11805,7 @@ fnd6_aodo:
     table: a
     item: aodo
   status:
-  - unvalidated
+  - approximated
 fnd6_aox:
   dataset: fundamental6
   kind: MATRIX
@@ -11814,7 +11814,7 @@ fnd6_aox:
     table: a
     item: aox
   status:
-  - unvalidated
+  - approximated
 fnd6_aqc:
   dataset: fundamental6
   kind: MATRIX
@@ -11823,7 +11823,7 @@ fnd6_aqc:
     table: a
     item: aqc
   status:
-  - unvalidated
+  - approximated
 fnd6_aqi:
   dataset: fundamental6
   kind: MATRIX
@@ -11832,7 +11832,7 @@ fnd6_aqi:
     table: a
     item: aqi
   status:
-  - unvalidated
+  - approximated
 fnd6_aqs:
   dataset: fundamental6
   kind: MATRIX
@@ -11841,7 +11841,7 @@ fnd6_aqs:
     table: a
     item: aqs
   status:
-  - unvalidated
+  - approximated
 fnd6_beta:
   dataset: fundamental6
   kind: MATRIX
@@ -11864,7 +11864,7 @@ fnd6_capxv:
     table: a
     item: capxv
   status:
-  - unvalidated
+  - approximated
 fnd6_caxts:
   dataset: fundamental6
   kind: VECTOR
@@ -11880,7 +11880,7 @@ fnd6_ceql:
     table: a
     item: ceql
   status:
-  - unvalidated
+  - approximated
 fnd6_ch:
   dataset: fundamental6
   kind: MATRIX
@@ -11889,7 +11889,7 @@ fnd6_ch:
     table: a
     item: ch
   status:
-  - unvalidated
+  - approximated
 fnd6_ci:
   dataset: fundamental6
   kind: MATRIX
@@ -11898,7 +11898,7 @@ fnd6_ci:
     table: a
     item: ci
   status:
-  - unvalidated
+  - approximated
 fnd6_cibegni:
   dataset: fundamental6
   kind: MATRIX
@@ -11907,7 +11907,7 @@ fnd6_cibegni:
     table: a
     item: cibegni
   status:
-  - unvalidated
+  - approximated
 fnd6_cicurr:
   dataset: fundamental6
   kind: MATRIX
@@ -11916,7 +11916,7 @@ fnd6_cicurr:
     table: a
     item: cicurr
   status:
-  - unvalidated
+  - approximated
 fnd6_cidergl:
   dataset: fundamental6
   kind: MATRIX
@@ -11925,7 +11925,7 @@ fnd6_cidergl:
     table: a
     item: cidergl
   status:
-  - unvalidated
+  - approximated
 fnd6_cik:
   dataset: fundamental6
   kind: MATRIX
@@ -11941,7 +11941,7 @@ fnd6_cimii:
     table: a
     item: cimii
   status:
-  - unvalidated
+  - approximated
 fnd6_ciother:
   dataset: fundamental6
   kind: MATRIX
@@ -11950,7 +11950,7 @@ fnd6_ciother:
     table: a
     item: ciother
   status:
-  - unvalidated
+  - approximated
 fnd6_cipen:
   dataset: fundamental6
   kind: MATRIX
@@ -11959,7 +11959,7 @@ fnd6_cipen:
     table: a
     item: cipen
   status:
-  - unvalidated
+  - approximated
 fnd6_cisecgl:
   dataset: fundamental6
   kind: MATRIX
@@ -11968,7 +11968,7 @@ fnd6_cisecgl:
     table: a
     item: cisecgl
   status:
-  - unvalidated
+  - approximated
 fnd6_citotal:
   dataset: fundamental6
   kind: MATRIX
@@ -11977,7 +11977,7 @@ fnd6_citotal:
     table: a
     item: citotal
   status:
-  - unvalidated
+  - approximated
 fnd6_city:
   dataset: fundamental6
   kind: MATRIX
@@ -11993,7 +11993,7 @@ fnd6_cld2:
     table: a
     item: cld2
   status:
-  - unvalidated
+  - approximated
 fnd6_cld3:
   dataset: fundamental6
   kind: MATRIX
@@ -12002,7 +12002,7 @@ fnd6_cld3:
     table: a
     item: cld3
   status:
-  - unvalidated
+  - approximated
 fnd6_cld4:
   dataset: fundamental6
   kind: MATRIX
@@ -12011,7 +12011,7 @@ fnd6_cld4:
     table: a
     item: cld4
   status:
-  - unvalidated
+  - approximated
 fnd6_cld5:
   dataset: fundamental6
   kind: MATRIX
@@ -12020,7 +12020,7 @@ fnd6_cld5:
     table: a
     item: cld5
   status:
-  - unvalidated
+  - approximated
 fnd6_cogss:
   dataset: fundamental6
   kind: VECTOR
@@ -12099,7 +12099,7 @@ fnd6_cptnewqeventv110_actq:
     table: q
     item: actq
   status:
-  - unvalidated
+  - brain_only
 fnd6_cptnewqeventv110_apq:
   dataset: fundamental6
   kind: VECTOR
@@ -12108,7 +12108,7 @@ fnd6_cptnewqeventv110_apq:
     table: q
     item: apq
   status:
-  - unvalidated
+  - brain_only
 fnd6_cptnewqeventv110_atq:
   dataset: fundamental6
   kind: VECTOR
@@ -12117,7 +12117,7 @@ fnd6_cptnewqeventv110_atq:
     table: q
     item: atq
   status:
-  - unvalidated
+  - brain_only
 fnd6_cptnewqeventv110_ceqq:
   dataset: fundamental6
   kind: VECTOR
@@ -12126,7 +12126,7 @@ fnd6_cptnewqeventv110_ceqq:
     table: q
     item: ceqq
   status:
-  - unvalidated
+  - brain_only
 fnd6_cptnewqeventv110_dlttq:
   dataset: fundamental6
   kind: VECTOR
@@ -12135,7 +12135,7 @@ fnd6_cptnewqeventv110_dlttq:
     table: q
     item: dlttq
   status:
-  - unvalidated
+  - brain_only
 fnd6_cptnewqeventv110_dpq:
   dataset: fundamental6
   kind: VECTOR
@@ -12144,7 +12144,7 @@ fnd6_cptnewqeventv110_dpq:
     table: q
     item: dpq
   status:
-  - unvalidated
+  - brain_only
 fnd6_cptnewqeventv110_epsf12:
   dataset: fundamental6
   kind: VECTOR
@@ -12153,7 +12153,7 @@ fnd6_cptnewqeventv110_epsf12:
     table: q
     item: epsf12
   status:
-  - unvalidated
+  - brain_only
 fnd6_cptnewqeventv110_epsfxq:
   dataset: fundamental6
   kind: VECTOR
@@ -12162,7 +12162,7 @@ fnd6_cptnewqeventv110_epsfxq:
     table: q
     item: epsfxq
   status:
-  - unvalidated
+  - brain_only
 fnd6_cptnewqeventv110_epsx12:
   dataset: fundamental6
   kind: VECTOR
@@ -12171,7 +12171,7 @@ fnd6_cptnewqeventv110_epsx12:
     table: q
     item: epsx12
   status:
-  - unvalidated
+  - brain_only
 fnd6_cptnewqeventv110_lctq:
   dataset: fundamental6
   kind: VECTOR
@@ -12180,7 +12180,7 @@ fnd6_cptnewqeventv110_lctq:
     table: q
     item: lctq
   status:
-  - unvalidated
+  - brain_only
 fnd6_cptnewqeventv110_ltq:
   dataset: fundamental6
   kind: VECTOR
@@ -12189,7 +12189,7 @@ fnd6_cptnewqeventv110_ltq:
     table: q
     item: ltq
   status:
-  - unvalidated
+  - brain_only
 fnd6_cptnewqeventv110_nopiq:
   dataset: fundamental6
   kind: VECTOR
@@ -12198,7 +12198,7 @@ fnd6_cptnewqeventv110_nopiq:
     table: q
     item: nopiq
   status:
-  - unvalidated
+  - brain_only
 fnd6_cptnewqeventv110_oeps12:
   dataset: fundamental6
   kind: VECTOR
@@ -12207,7 +12207,7 @@ fnd6_cptnewqeventv110_oeps12:
     table: q
     item: oeps12
   status:
-  - unvalidated
+  - brain_only
 fnd6_cptnewqeventv110_oiadpq:
   dataset: fundamental6
   kind: VECTOR
@@ -12216,7 +12216,7 @@ fnd6_cptnewqeventv110_oiadpq:
     table: q
     item: oiadpq
   status:
-  - unvalidated
+  - brain_only
 fnd6_cptnewqeventv110_oibdpq:
   dataset: fundamental6
   kind: VECTOR
@@ -12225,7 +12225,7 @@ fnd6_cptnewqeventv110_oibdpq:
     table: q
     item: oibdpq
   status:
-  - unvalidated
+  - brain_only
 fnd6_cptnewqeventv110_opepsq:
   dataset: fundamental6
   kind: VECTOR
@@ -12234,7 +12234,7 @@ fnd6_cptnewqeventv110_opepsq:
     table: q
     item: opepsq
   status:
-  - unvalidated
+  - brain_only
 fnd6_cptnewqeventv110_rectq:
   dataset: fundamental6
   kind: VECTOR
@@ -12243,7 +12243,7 @@ fnd6_cptnewqeventv110_rectq:
     table: q
     item: rectq
   status:
-  - unvalidated
+  - brain_only
 fnd6_cptnewqeventv110_req:
   dataset: fundamental6
   kind: VECTOR
@@ -12252,7 +12252,7 @@ fnd6_cptnewqeventv110_req:
     table: q
     item: req
   status:
-  - unvalidated
+  - brain_only
 fnd6_cptnewqeventv110_saleq:
   dataset: fundamental6
   kind: VECTOR
@@ -12261,7 +12261,7 @@ fnd6_cptnewqeventv110_saleq:
     table: q
     item: saleq
   status:
-  - unvalidated
+  - brain_only
 fnd6_cptnewqv1300_actq:
   dataset: fundamental6
   kind: MATRIX
@@ -12410,7 +12410,7 @@ fnd6_cshpri:
     table: a
     item: cshpri
   status:
-  - unvalidated
+  - approximated
 fnd6_cshr:
   dataset: fundamental6
   kind: MATRIX
@@ -12419,7 +12419,7 @@ fnd6_cshr:
     table: a
     item: cshr
   status:
-  - unvalidated
+  - approximated
 fnd6_cshtr:
   dataset: fundamental6
   kind: MATRIX
@@ -12442,7 +12442,7 @@ fnd6_cstkcv:
     table: a
     item: cstkcv
   status:
-  - unvalidated
+  - approximated
 fnd6_cstkcvq:
   dataset: fundamental6
   kind: MATRIX
@@ -12451,7 +12451,7 @@ fnd6_cstkcvq:
     table: q
     item: cstkcvq
   status:
-  - unvalidated
+  - approximated
 fnd6_curcddv:
   dataset: fundamental6
   kind: VECTOR
@@ -12481,7 +12481,7 @@ fnd6_dc:
     table: a
     item: dc
   status:
-  - unvalidated
+  - approximated
 fnd6_dclo:
   dataset: fundamental6
   kind: MATRIX
@@ -12490,7 +12490,7 @@ fnd6_dclo:
     table: a
     item: dclo
   status:
-  - unvalidated
+  - approximated
 fnd6_dcpstk:
   dataset: fundamental6
   kind: MATRIX
@@ -12499,7 +12499,7 @@ fnd6_dcpstk:
     table: a
     item: dcpstk
   status:
-  - unvalidated
+  - approximated
 fnd6_dcvsr:
   dataset: fundamental6
   kind: MATRIX
@@ -12508,7 +12508,7 @@ fnd6_dcvsr:
     table: a
     item: dcvsr
   status:
-  - unvalidated
+  - approximated
 fnd6_dcvsub:
   dataset: fundamental6
   kind: MATRIX
@@ -12517,7 +12517,7 @@ fnd6_dcvsub:
     table: a
     item: dcvsub
   status:
-  - unvalidated
+  - approximated
 fnd6_dcvt:
   dataset: fundamental6
   kind: MATRIX
@@ -12526,7 +12526,7 @@ fnd6_dcvt:
     table: a
     item: dcvt
   status:
-  - unvalidated
+  - approximated
 fnd6_dd:
   dataset: fundamental6
   kind: MATRIX
@@ -12535,7 +12535,7 @@ fnd6_dd:
     table: a
     item: dd
   status:
-  - unvalidated
+  - approximated
 fnd6_dd1:
   dataset: fundamental6
   kind: MATRIX
@@ -12544,7 +12544,7 @@ fnd6_dd1:
     table: a
     item: dd1
   status:
-  - unvalidated
+  - approximated
 fnd6_dd1q:
   dataset: fundamental6
   kind: MATRIX
@@ -12553,7 +12553,7 @@ fnd6_dd1q:
     table: q
     item: dd1q
   status:
-  - unvalidated
+  - approximated
 fnd6_dd2:
   dataset: fundamental6
   kind: MATRIX
@@ -12562,7 +12562,7 @@ fnd6_dd2:
     table: a
     item: dd2
   status:
-  - unvalidated
+  - approximated
 fnd6_dd3:
   dataset: fundamental6
   kind: MATRIX
@@ -12571,7 +12571,7 @@ fnd6_dd3:
     table: a
     item: dd3
   status:
-  - unvalidated
+  - approximated
 fnd6_dd4:
   dataset: fundamental6
   kind: MATRIX
@@ -12580,7 +12580,7 @@ fnd6_dd4:
     table: a
     item: dd4
   status:
-  - unvalidated
+  - approximated
 fnd6_dd5:
   dataset: fundamental6
   kind: MATRIX
@@ -12589,7 +12589,7 @@ fnd6_dd5:
     table: a
     item: dd5
   status:
-  - unvalidated
+  - approximated
 fnd6_dilavx:
   dataset: fundamental6
   kind: MATRIX
@@ -12598,7 +12598,7 @@ fnd6_dilavx:
     table: a
     item: dilavx
   status:
-  - unvalidated
+  - approximated
 fnd6_divd:
   dataset: fundamental6
   kind: VECTOR
@@ -12614,7 +12614,7 @@ fnd6_dlcch:
     table: a
     item: dlcch
   status:
-  - unvalidated
+  - approximated
 fnd6_dltis:
   dataset: fundamental6
   kind: MATRIX
@@ -12623,7 +12623,7 @@ fnd6_dltis:
     table: a
     item: dltis
   status:
-  - unvalidated
+  - approximated
 fnd6_dlto:
   dataset: fundamental6
   kind: MATRIX
@@ -12632,7 +12632,7 @@ fnd6_dlto:
     table: a
     item: dlto
   status:
-  - unvalidated
+  - approximated
 fnd6_dltp:
   dataset: fundamental6
   kind: MATRIX
@@ -12641,7 +12641,7 @@ fnd6_dltp:
     table: a
     item: dltp
   status:
-  - unvalidated
+  - approximated
 fnd6_dltr:
   dataset: fundamental6
   kind: MATRIX
@@ -12650,7 +12650,7 @@ fnd6_dltr:
     table: a
     item: dltr
   status:
-  - unvalidated
+  - approximated
 fnd6_dm:
   dataset: fundamental6
   kind: MATRIX
@@ -12659,7 +12659,7 @@ fnd6_dm:
     table: a
     item: dm
   status:
-  - unvalidated
+  - approximated
 fnd6_dn:
   dataset: fundamental6
   kind: MATRIX
@@ -12668,7 +12668,7 @@ fnd6_dn:
     table: a
     item: dn
   status:
-  - unvalidated
+  - approximated
 fnd6_donr:
   dataset: fundamental6
   kind: MATRIX
@@ -12677,7 +12677,7 @@ fnd6_donr:
     table: a
     item: donr
   status:
-  - unvalidated
+  - approximated
 fnd6_dps:
   dataset: fundamental6
   kind: VECTOR
@@ -12693,7 +12693,7 @@ fnd6_dpvieb:
     table: a
     item: dpvieb
   status:
-  - unvalidated
+  - approximated
 fnd6_drc:
   dataset: fundamental6
   kind: MATRIX
@@ -12702,7 +12702,7 @@ fnd6_drc:
     table: a
     item: drc
   status:
-  - unvalidated
+  - approximated
 fnd6_drlt:
   dataset: fundamental6
   kind: MATRIX
@@ -12711,7 +12711,7 @@ fnd6_drlt:
     table: a
     item: drlt
   status:
-  - unvalidated
+  - approximated
 fnd6_ds:
   dataset: fundamental6
   kind: MATRIX
@@ -12720,7 +12720,7 @@ fnd6_ds:
     table: a
     item: ds
   status:
-  - unvalidated
+  - approximated
 fnd6_dudd:
   dataset: fundamental6
   kind: MATRIX
@@ -12729,7 +12729,7 @@ fnd6_dudd:
     table: a
     item: dudd
   status:
-  - unvalidated
+  - approximated
 fnd6_dvpa:
   dataset: fundamental6
   kind: MATRIX
@@ -12738,7 +12738,7 @@ fnd6_dvpa:
     table: a
     item: dvpa
   status:
-  - unvalidated
+  - approximated
 fnd6_dvrated:
   dataset: fundamental6
   kind: VECTOR
@@ -12754,7 +12754,7 @@ fnd6_dxd2:
     table: a
     item: dxd2
   status:
-  - unvalidated
+  - approximated
 fnd6_dxd3:
   dataset: fundamental6
   kind: MATRIX
@@ -12763,7 +12763,7 @@ fnd6_dxd3:
     table: a
     item: dxd3
   status:
-  - unvalidated
+  - approximated
 fnd6_dxd4:
   dataset: fundamental6
   kind: MATRIX
@@ -12772,7 +12772,7 @@ fnd6_dxd4:
     table: a
     item: dxd4
   status:
-  - unvalidated
+  - approximated
 fnd6_dxd5:
   dataset: fundamental6
   kind: MATRIX
@@ -12781,7 +12781,7 @@ fnd6_dxd5:
     table: a
     item: dxd5
   status:
-  - unvalidated
+  - approximated
 fnd6_ein:
   dataset: fundamental6
   kind: MATRIX
@@ -12804,7 +12804,7 @@ fnd6_esopct:
     table: a
     item: esopct
   status:
-  - unvalidated
+  - approximated
 fnd6_esopnr:
   dataset: fundamental6
   kind: MATRIX
@@ -12813,7 +12813,7 @@ fnd6_esopnr:
     table: a
     item: esopnr
   status:
-  - unvalidated
+  - approximated
 fnd6_esopr:
   dataset: fundamental6
   kind: MATRIX
@@ -12822,7 +12822,7 @@ fnd6_esopr:
     table: a
     item: esopr
   status:
-  - unvalidated
+  - approximated
 fnd6_esubc:
   dataset: fundamental6
   kind: MATRIX
@@ -12831,7 +12831,7 @@ fnd6_esubc:
     table: a
     item: esubc
   status:
-  - unvalidated
+  - approximated
 fnd6_esubs:
   dataset: fundamental6
   kind: VECTOR
@@ -12847,7 +12847,7 @@ fnd6_eventv110_aqdq:
     table: q
     item: aqdq
   status:
-  - unvalidated
+  - brain_only
 fnd6_eventv110_aqepsq:
   dataset: fundamental6
   kind: VECTOR
@@ -12856,7 +12856,7 @@ fnd6_eventv110_aqepsq:
     table: q
     item: aqepsq
   status:
-  - unvalidated
+  - brain_only
 fnd6_eventv110_cstkcvq:
   dataset: fundamental6
   kind: VECTOR
@@ -12865,7 +12865,7 @@ fnd6_eventv110_cstkcvq:
     table: q
     item: cstkcvq
   status:
-  - unvalidated
+  - brain_only
 fnd6_eventv110_dd1q:
   dataset: fundamental6
   kind: VECTOR
@@ -12874,7 +12874,7 @@ fnd6_eventv110_dd1q:
     table: q
     item: dd1q
   status:
-  - unvalidated
+  - brain_only
 fnd6_eventv110_dtedq:
   dataset: fundamental6
   kind: VECTOR
@@ -12883,7 +12883,7 @@ fnd6_eventv110_dtedq:
     table: q
     item: dtedq
   status:
-  - unvalidated
+  - brain_only
 fnd6_eventv110_dteepsq:
   dataset: fundamental6
   kind: VECTOR
@@ -12892,7 +12892,7 @@ fnd6_eventv110_dteepsq:
     table: q
     item: dteepsq
   status:
-  - unvalidated
+  - brain_only
 fnd6_eventv110_gdwlid12:
   dataset: fundamental6
   kind: VECTOR
@@ -12901,7 +12901,7 @@ fnd6_eventv110_gdwlid12:
     table: q
     item: gdwlid12
   status:
-  - unvalidated
+  - brain_only
 fnd6_eventv110_gdwlidq:
   dataset: fundamental6
   kind: VECTOR
@@ -12910,7 +12910,7 @@ fnd6_eventv110_gdwlidq:
     table: q
     item: gdwlidq
   status:
-  - unvalidated
+  - brain_only
 fnd6_eventv110_gdwlieps12:
   dataset: fundamental6
   kind: VECTOR
@@ -12919,7 +12919,7 @@ fnd6_eventv110_gdwlieps12:
     table: q
     item: gdwlieps12
   status:
-  - unvalidated
+  - brain_only
 fnd6_eventv110_gdwliepsq:
   dataset: fundamental6
   kind: VECTOR
@@ -12928,7 +12928,7 @@ fnd6_eventv110_gdwliepsq:
     table: q
     item: gdwliepsq
   status:
-  - unvalidated
+  - brain_only
 fnd6_eventv110_gldq:
   dataset: fundamental6
   kind: VECTOR
@@ -12937,7 +12937,7 @@ fnd6_eventv110_gldq:
     table: q
     item: gldq
   status:
-  - unvalidated
+  - brain_only
 fnd6_eventv110_glepsq:
   dataset: fundamental6
   kind: VECTOR
@@ -12946,7 +12946,7 @@ fnd6_eventv110_glepsq:
     table: q
     item: glepsq
   status:
-  - unvalidated
+  - brain_only
 fnd6_eventv110_npq:
   dataset: fundamental6
   kind: VECTOR
@@ -12955,7 +12955,7 @@ fnd6_eventv110_npq:
     table: q
     item: npq
   status:
-  - unvalidated
+  - brain_only
 fnd6_eventv110_nrtxtdq:
   dataset: fundamental6
   kind: VECTOR
@@ -12964,7 +12964,7 @@ fnd6_eventv110_nrtxtdq:
     table: q
     item: nrtxtdq
   status:
-  - unvalidated
+  - brain_only
 fnd6_eventv110_nrtxtepsq:
   dataset: fundamental6
   kind: VECTOR
@@ -12973,7 +12973,7 @@ fnd6_eventv110_nrtxtepsq:
     table: q
     item: nrtxtepsq
   status:
-  - unvalidated
+  - brain_only
 fnd6_eventv110_optdrq:
   dataset: fundamental6
   kind: VECTOR
@@ -12982,7 +12982,7 @@ fnd6_eventv110_optdrq:
     table: q
     item: optdrq
   status:
-  - unvalidated
+  - brain_only
 fnd6_eventv110_optlifeq:
   dataset: fundamental6
   kind: VECTOR
@@ -12991,7 +12991,7 @@ fnd6_eventv110_optlifeq:
     table: q
     item: optlifeq
   status:
-  - unvalidated
+  - brain_only
 fnd6_eventv110_optvolq:
   dataset: fundamental6
   kind: VECTOR
@@ -13000,7 +13000,7 @@ fnd6_eventv110_optvolq:
     table: q
     item: optvolq
   status:
-  - unvalidated
+  - brain_only
 fnd6_eventv110_pncd12:
   dataset: fundamental6
   kind: VECTOR
@@ -13009,7 +13009,7 @@ fnd6_eventv110_pncd12:
     table: q
     item: pncd12
   status:
-  - unvalidated
+  - brain_only
 fnd6_eventv110_pncdq:
   dataset: fundamental6
   kind: VECTOR
@@ -13018,7 +13018,7 @@ fnd6_eventv110_pncdq:
     table: q
     item: pncdq
   status:
-  - unvalidated
+  - brain_only
 fnd6_eventv110_pnceps12:
   dataset: fundamental6
   kind: VECTOR
@@ -13027,7 +13027,7 @@ fnd6_eventv110_pnceps12:
     table: q
     item: pnceps12
   status:
-  - unvalidated
+  - brain_only
 fnd6_eventv110_pncepsq:
   dataset: fundamental6
   kind: VECTOR
@@ -13036,7 +13036,7 @@ fnd6_eventv110_pncepsq:
     table: q
     item: pncepsq
   status:
-  - unvalidated
+  - brain_only
 fnd6_eventv110_pncidq:
   dataset: fundamental6
   kind: VECTOR
@@ -13045,7 +13045,7 @@ fnd6_eventv110_pncidq:
     table: q
     item: pncidq
   status:
-  - unvalidated
+  - brain_only
 fnd6_eventv110_pncwidq:
   dataset: fundamental6
   kind: VECTOR
@@ -13054,7 +13054,7 @@ fnd6_eventv110_pncwidq:
     table: q
     item: pncwidq
   status:
-  - unvalidated
+  - brain_only
 fnd6_eventv110_pncwiepsq:
   dataset: fundamental6
   kind: VECTOR
@@ -13063,7 +13063,7 @@ fnd6_eventv110_pncwiepsq:
     table: q
     item: pncwiepsq
   status:
-  - unvalidated
+  - brain_only
 fnd6_eventv110_setdq:
   dataset: fundamental6
   kind: VECTOR
@@ -13072,7 +13072,7 @@ fnd6_eventv110_setdq:
     table: q
     item: setdq
   status:
-  - unvalidated
+  - brain_only
 fnd6_eventv110_setepsq:
   dataset: fundamental6
   kind: VECTOR
@@ -13081,7 +13081,7 @@ fnd6_eventv110_setepsq:
     table: q
     item: setepsq
   status:
-  - unvalidated
+  - brain_only
 fnd6_eventv110_spced12:
   dataset: fundamental6
   kind: VECTOR
@@ -13090,7 +13090,7 @@ fnd6_eventv110_spced12:
     table: q
     item: spced12
   status:
-  - unvalidated
+  - brain_only
 fnd6_eventv110_spidq:
   dataset: fundamental6
   kind: VECTOR
@@ -13099,7 +13099,7 @@ fnd6_eventv110_spidq:
     table: q
     item: spidq
   status:
-  - unvalidated
+  - brain_only
 fnd6_eventv110_spiepsq:
   dataset: fundamental6
   kind: VECTOR
@@ -13108,7 +13108,7 @@ fnd6_eventv110_spiepsq:
     table: q
     item: spiepsq
   status:
-  - unvalidated
+  - brain_only
 fnd6_eventv110_txdbcaq:
   dataset: fundamental6
   kind: VECTOR
@@ -13117,7 +13117,7 @@ fnd6_eventv110_txdbcaq:
     table: q
     item: txdbcaq
   status:
-  - unvalidated
+  - brain_only
 fnd6_eventv110_txdbclq:
   dataset: fundamental6
   kind: VECTOR
@@ -13126,7 +13126,7 @@ fnd6_eventv110_txdbclq:
     table: q
     item: txdbclq
   status:
-  - unvalidated
+  - brain_only
 fnd6_eventv110_wddq:
   dataset: fundamental6
   kind: VECTOR
@@ -13135,7 +13135,7 @@ fnd6_eventv110_wddq:
     table: q
     item: wddq
   status:
-  - unvalidated
+  - brain_only
 fnd6_eventv110_wdepsq:
   dataset: fundamental6
   kind: VECTOR
@@ -13144,7 +13144,7 @@ fnd6_eventv110_wdepsq:
     table: q
     item: wdepsq
   status:
-  - unvalidated
+  - brain_only
 fnd6_eventv110_xaccq:
   dataset: fundamental6
   kind: VECTOR
@@ -13153,7 +13153,7 @@ fnd6_eventv110_xaccq:
     table: q
     item: xaccq
   status:
-  - unvalidated
+  - brain_only
 fnd6_exre:
   dataset: fundamental6
   kind: MATRIX
@@ -13162,7 +13162,7 @@ fnd6_exre:
     table: a
     item: exre
   status:
-  - unvalidated
+  - approximated
 fnd6_fatb:
   dataset: fundamental6
   kind: MATRIX
@@ -13171,7 +13171,7 @@ fnd6_fatb:
     table: a
     item: fatb
   status:
-  - unvalidated
+  - approximated
 fnd6_fatc:
   dataset: fundamental6
   kind: MATRIX
@@ -13180,7 +13180,7 @@ fnd6_fatc:
     table: a
     item: fatc
   status:
-  - unvalidated
+  - approximated
 fnd6_fate:
   dataset: fundamental6
   kind: MATRIX
@@ -13189,7 +13189,7 @@ fnd6_fate:
     table: a
     item: fate
   status:
-  - unvalidated
+  - approximated
 fnd6_fatl:
   dataset: fundamental6
   kind: MATRIX
@@ -13198,7 +13198,7 @@ fnd6_fatl:
     table: a
     item: fatl
   status:
-  - unvalidated
+  - approximated
 fnd6_fatn:
   dataset: fundamental6
   kind: MATRIX
@@ -13207,7 +13207,7 @@ fnd6_fatn:
     table: a
     item: fatn
   status:
-  - unvalidated
+  - approximated
 fnd6_fato:
   dataset: fundamental6
   kind: MATRIX
@@ -13216,7 +13216,7 @@ fnd6_fato:
     table: a
     item: fato
   status:
-  - unvalidated
+  - approximated
 fnd6_fatp:
   dataset: fundamental6
   kind: MATRIX
@@ -13225,7 +13225,7 @@ fnd6_fatp:
     table: a
     item: fatp
   status:
-  - unvalidated
+  - approximated
 fnd6_fiao:
   dataset: fundamental6
   kind: MATRIX
@@ -13234,7 +13234,7 @@ fnd6_fiao:
     table: a
     item: fiao
   status:
-  - unvalidated
+  - approximated
 fnd6_fic:
   dataset: fundamental6
   kind: MATRIX
@@ -13250,7 +13250,7 @@ fnd6_fopo:
     table: a
     item: fopo
   status:
-  - unvalidated
+  - approximated
 fnd6_fopox:
   dataset: fundamental6
   kind: MATRIX
@@ -13259,7 +13259,7 @@ fnd6_fopox:
     table: a
     item: fopox
   status:
-  - unvalidated
+  - approximated
 fnd6_fyrc:
   dataset: fundamental6
   kind: MATRIX
@@ -13289,7 +13289,7 @@ fnd6_ibmii:
     table: a
     item: ibmii
   status:
-  - unvalidated
+  - approximated
 fnd6_ibs:
   dataset: fundamental6
   kind: VECTOR
@@ -13312,7 +13312,7 @@ fnd6_idit:
     table: a
     item: idit
   status:
-  - unvalidated
+  - approximated
 fnd6_iints:
   dataset: fundamental6
   kind: VECTOR
@@ -13335,7 +13335,7 @@ fnd6_intan:
     table: a
     item: intan
   status:
-  - unvalidated
+  - approximated
 fnd6_intc:
   dataset: fundamental6
   kind: MATRIX
@@ -13344,7 +13344,7 @@ fnd6_intc:
     table: a
     item: intc
   status:
-  - unvalidated
+  - approximated
 fnd6_intpn:
   dataset: fundamental6
   kind: MATRIX
@@ -13353,7 +13353,7 @@ fnd6_intpn:
     table: a
     item: intpn
   status:
-  - unvalidated
+  - approximated
 fnd6_intseg:
   dataset: fundamental6
   kind: VECTOR
@@ -13369,7 +13369,7 @@ fnd6_invfg:
     table: a
     item: invfg
   status:
-  - unvalidated
+  - approximated
 fnd6_invo:
   dataset: fundamental6
   kind: MATRIX
@@ -13378,7 +13378,7 @@ fnd6_invo:
     table: a
     item: invo
   status:
-  - unvalidated
+  - approximated
 fnd6_invrm:
   dataset: fundamental6
   kind: MATRIX
@@ -13387,7 +13387,7 @@ fnd6_invrm:
     table: a
     item: invrm
   status:
-  - unvalidated
+  - approximated
 fnd6_invwip:
   dataset: fundamental6
   kind: MATRIX
@@ -13396,7 +13396,7 @@ fnd6_invwip:
     table: a
     item: invwip
   status:
-  - unvalidated
+  - approximated
 fnd6_itcb:
   dataset: fundamental6
   kind: MATRIX
@@ -13405,7 +13405,7 @@ fnd6_itcb:
     table: a
     item: itcb
   status:
-  - unvalidated
+  - approximated
 fnd6_itci:
   dataset: fundamental6
   kind: MATRIX
@@ -13414,7 +13414,7 @@ fnd6_itci:
     table: a
     item: itci
   status:
-  - unvalidated
+  - approximated
 fnd6_ivaco:
   dataset: fundamental6
   kind: MATRIX
@@ -13423,7 +13423,7 @@ fnd6_ivaco:
     table: a
     item: ivaco
   status:
-  - unvalidated
+  - approximated
 fnd6_ivaeq:
   dataset: fundamental6
   kind: MATRIX
@@ -13432,7 +13432,7 @@ fnd6_ivaeq:
     table: a
     item: ivaeq
   status:
-  - unvalidated
+  - approximated
 fnd6_ivaeqs:
   dataset: fundamental6
   kind: VECTOR
@@ -13448,7 +13448,7 @@ fnd6_ivao:
     table: a
     item: ivao
   status:
-  - unvalidated
+  - approximated
 fnd6_ivch:
   dataset: fundamental6
   kind: MATRIX
@@ -13457,7 +13457,7 @@ fnd6_ivch:
     table: a
     item: ivch
   status:
-  - unvalidated
+  - approximated
 fnd6_ivst:
   dataset: fundamental6
   kind: MATRIX
@@ -13466,7 +13466,7 @@ fnd6_ivst:
     table: a
     item: ivst
   status:
-  - unvalidated
+  - approximated
 fnd6_ivstch:
   dataset: fundamental6
   kind: MATRIX
@@ -13475,7 +13475,7 @@ fnd6_ivstch:
     table: a
     item: ivstch
   status:
-  - unvalidated
+  - approximated
 fnd6_lcox:
   dataset: fundamental6
   kind: MATRIX
@@ -13484,7 +13484,7 @@ fnd6_lcox:
     table: a
     item: lcox
   status:
-  - unvalidated
+  - approximated
 fnd6_lcoxdr:
   dataset: fundamental6
   kind: MATRIX
@@ -13493,7 +13493,7 @@ fnd6_lcoxdr:
     table: a
     item: lcoxdr
   status:
-  - unvalidated
+  - approximated
 fnd6_lifr:
   dataset: fundamental6
   kind: MATRIX
@@ -13502,7 +13502,7 @@ fnd6_lifr:
     table: a
     item: lifr
   status:
-  - unvalidated
+  - approximated
 fnd6_lno:
   dataset: fundamental6
   kind: MATRIX
@@ -13511,7 +13511,7 @@ fnd6_lno:
     table: a
     item: lno
   status:
-  - unvalidated
+  - approximated
 fnd6_loc:
   dataset: fundamental6
   kind: MATRIX
@@ -13527,7 +13527,7 @@ fnd6_lol2:
     table: a
     item: lol2
   status:
-  - unvalidated
+  - approximated
 fnd6_loxdr:
   dataset: fundamental6
   kind: MATRIX
@@ -13536,7 +13536,7 @@ fnd6_loxdr:
     table: a
     item: loxdr
   status:
-  - unvalidated
+  - approximated
 fnd6_lqpl1:
   dataset: fundamental6
   kind: MATRIX
@@ -13545,7 +13545,7 @@ fnd6_lqpl1:
     table: a
     item: lqpl1
   status:
-  - unvalidated
+  - approximated
 fnd6_lul3:
   dataset: fundamental6
   kind: MATRIX
@@ -13554,7 +13554,7 @@ fnd6_lul3:
     table: a
     item: lul3
   status:
-  - unvalidated
+  - approximated
 fnd6_mfma1_aoloch:
   dataset: fundamental6
   kind: MATRIX
@@ -13703,7 +13703,7 @@ fnd6_mibn:
     table: a
     item: mibn
   status:
-  - unvalidated
+  - approximated
 fnd6_mibt:
   dataset: fundamental6
   kind: MATRIX
@@ -13712,7 +13712,7 @@ fnd6_mibt:
     table: a
     item: mibt
   status:
-  - unvalidated
+  - approximated
 fnd6_mkvalt:
   dataset: fundamental6
   kind: MATRIX
@@ -13735,7 +13735,7 @@ fnd6_mrc1:
     table: a
     item: mrc1
   status:
-  - unvalidated
+  - approximated
 fnd6_mrc2:
   dataset: fundamental6
   kind: MATRIX
@@ -13744,7 +13744,7 @@ fnd6_mrc2:
     table: a
     item: mrc2
   status:
-  - unvalidated
+  - approximated
 fnd6_mrc3:
   dataset: fundamental6
   kind: MATRIX
@@ -13753,7 +13753,7 @@ fnd6_mrc3:
     table: a
     item: mrc3
   status:
-  - unvalidated
+  - approximated
 fnd6_mrc4:
   dataset: fundamental6
   kind: MATRIX
@@ -13762,7 +13762,7 @@ fnd6_mrc4:
     table: a
     item: mrc4
   status:
-  - unvalidated
+  - approximated
 fnd6_mrc5:
   dataset: fundamental6
   kind: MATRIX
@@ -13771,7 +13771,7 @@ fnd6_mrc5:
     table: a
     item: mrc5
   status:
-  - unvalidated
+  - approximated
 fnd6_mrct:
   dataset: fundamental6
   kind: MATRIX
@@ -13780,7 +13780,7 @@ fnd6_mrct:
     table: a
     item: mrct
   status:
-  - unvalidated
+  - approximated
 fnd6_mrcta:
   dataset: fundamental6
   kind: MATRIX
@@ -13789,7 +13789,7 @@ fnd6_mrcta:
     table: a
     item: mrcta
   status:
-  - unvalidated
+  - approximated
 fnd6_msa:
   dataset: fundamental6
   kind: MATRIX
@@ -13798,7 +13798,7 @@ fnd6_msa:
     table: a
     item: msa
   status:
-  - unvalidated
+  - approximated
 fnd6_naicss:
   dataset: fundamental6
   kind: VECTOR
@@ -14563,7 +14563,7 @@ fnd6_newqeventv110_acchgq:
     table: q
     item: acchgq
   status:
-  - unvalidated
+  - brain_only
 fnd6_newqeventv110_acomincq:
   dataset: fundamental6
   kind: VECTOR
@@ -14572,7 +14572,7 @@ fnd6_newqeventv110_acomincq:
     table: q
     item: acomincq
   status:
-  - unvalidated
+  - brain_only
 fnd6_newqeventv110_acoq:
   dataset: fundamental6
   kind: VECTOR
@@ -14581,7 +14581,7 @@ fnd6_newqeventv110_acoq:
     table: q
     item: acoq
   status:
-  - unvalidated
+  - brain_only
 fnd6_newqeventv110_altoq:
   dataset: fundamental6
   kind: VECTOR
@@ -14590,7 +14590,7 @@ fnd6_newqeventv110_altoq:
     table: q
     item: altoq
   status:
-  - unvalidated
+  - brain_only
 fnd6_newqeventv110_ancq:
   dataset: fundamental6
   kind: VECTOR
@@ -14599,7 +14599,7 @@ fnd6_newqeventv110_ancq:
     table: q
     item: ancq
   status:
-  - unvalidated
+  - brain_only
 fnd6_newqeventv110_anoq:
   dataset: fundamental6
   kind: VECTOR
@@ -14608,7 +14608,7 @@ fnd6_newqeventv110_anoq:
     table: q
     item: anoq
   status:
-  - unvalidated
+  - brain_only
 fnd6_newqeventv110_aociderglq:
   dataset: fundamental6
   kind: VECTOR
@@ -14617,7 +14617,7 @@ fnd6_newqeventv110_aociderglq:
     table: q
     item: aociderglq
   status:
-  - unvalidated
+  - brain_only
 fnd6_newqeventv110_aociotherq:
   dataset: fundamental6
   kind: VECTOR
@@ -14626,7 +14626,7 @@ fnd6_newqeventv110_aociotherq:
     table: q
     item: aociotherq
   status:
-  - unvalidated
+  - brain_only
 fnd6_newqeventv110_aocipenq:
   dataset: fundamental6
   kind: VECTOR
@@ -14635,7 +14635,7 @@ fnd6_newqeventv110_aocipenq:
     table: q
     item: aocipenq
   status:
-  - unvalidated
+  - brain_only
 fnd6_newqeventv110_aocisecglq:
   dataset: fundamental6
   kind: VECTOR
@@ -14644,7 +14644,7 @@ fnd6_newqeventv110_aocisecglq:
     table: q
     item: aocisecglq
   status:
-  - unvalidated
+  - brain_only
 fnd6_newqeventv110_aol2q:
   dataset: fundamental6
   kind: VECTOR
@@ -14653,7 +14653,7 @@ fnd6_newqeventv110_aol2q:
     table: q
     item: aol2q
   status:
-  - unvalidated
+  - brain_only
 fnd6_newqeventv110_aoq:
   dataset: fundamental6
   kind: VECTOR
@@ -14662,7 +14662,7 @@ fnd6_newqeventv110_aoq:
     table: q
     item: aoq
   status:
-  - unvalidated
+  - brain_only
 fnd6_newqeventv110_aqaq:
   dataset: fundamental6
   kind: VECTOR
@@ -14671,7 +14671,7 @@ fnd6_newqeventv110_aqaq:
     table: q
     item: aqaq
   status:
-  - unvalidated
+  - brain_only
 fnd6_newqeventv110_aqpl1q:
   dataset: fundamental6
   kind: VECTOR
@@ -14680,7 +14680,7 @@ fnd6_newqeventv110_aqpl1q:
     table: q
     item: aqpl1q
   status:
-  - unvalidated
+  - brain_only
 fnd6_newqeventv110_aqpq:
   dataset: fundamental6
   kind: VECTOR
@@ -14689,7 +14689,7 @@ fnd6_newqeventv110_aqpq:
     table: q
     item: aqpq
   status:
-  - unvalidated
+  - brain_only
 fnd6_newqeventv110_aul3q:
   dataset: fundamental6
   kind: VECTOR
@@ -14698,7 +14698,7 @@ fnd6_newqeventv110_aul3q:
     table: q
     item: aul3q
   status:
-  - unvalidated
+  - brain_only
 fnd6_newqeventv110_capsq:
   dataset: fundamental6
   kind: VECTOR
@@ -14707,7 +14707,7 @@ fnd6_newqeventv110_capsq:
     table: q
     item: capsq
   status:
-  - unvalidated
+  - brain_only
 fnd6_newqeventv110_cheq:
   dataset: fundamental6
   kind: VECTOR
@@ -14716,7 +14716,7 @@ fnd6_newqeventv110_cheq:
     table: q
     item: cheq
   status:
-  - unvalidated
+  - brain_only
 fnd6_newqeventv110_chq:
   dataset: fundamental6
   kind: VECTOR
@@ -14725,7 +14725,7 @@ fnd6_newqeventv110_chq:
     table: q
     item: chq
   status:
-  - unvalidated
+  - brain_only
 fnd6_newqeventv110_cibegniq:
   dataset: fundamental6
   kind: VECTOR
@@ -14734,7 +14734,7 @@ fnd6_newqeventv110_cibegniq:
     table: q
     item: cibegniq
   status:
-  - unvalidated
+  - brain_only
 fnd6_newqeventv110_cicurrq:
   dataset: fundamental6
   kind: VECTOR
@@ -14743,7 +14743,7 @@ fnd6_newqeventv110_cicurrq:
     table: q
     item: cicurrq
   status:
-  - unvalidated
+  - brain_only
 fnd6_newqeventv110_ciderglq:
   dataset: fundamental6
   kind: VECTOR
@@ -14752,7 +14752,7 @@ fnd6_newqeventv110_ciderglq:
     table: q
     item: ciderglq
   status:
-  - unvalidated
+  - brain_only
 fnd6_newqeventv110_cimiiq:
   dataset: fundamental6
   kind: VECTOR
@@ -14761,7 +14761,7 @@ fnd6_newqeventv110_cimiiq:
     table: q
     item: cimiiq
   status:
-  - unvalidated
+  - brain_only
 fnd6_newqeventv110_ciotherq:
   dataset: fundamental6
   kind: VECTOR
@@ -14770,7 +14770,7 @@ fnd6_newqeventv110_ciotherq:
     table: q
     item: ciotherq
   status:
-  - unvalidated
+  - brain_only
 fnd6_newqeventv110_cipenq:
   dataset: fundamental6
   kind: VECTOR
@@ -14779,7 +14779,7 @@ fnd6_newqeventv110_cipenq:
     table: q
     item: cipenq
   status:
-  - unvalidated
+  - brain_only
 fnd6_newqeventv110_ciq:
   dataset: fundamental6
   kind: VECTOR
@@ -14788,7 +14788,7 @@ fnd6_newqeventv110_ciq:
     table: q
     item: ciq
   status:
-  - unvalidated
+  - brain_only
 fnd6_newqeventv110_cisecglq:
   dataset: fundamental6
   kind: VECTOR
@@ -14797,7 +14797,7 @@ fnd6_newqeventv110_cisecglq:
     table: q
     item: cisecglq
   status:
-  - unvalidated
+  - brain_only
 fnd6_newqeventv110_citotalq:
   dataset: fundamental6
   kind: VECTOR
@@ -14806,7 +14806,7 @@ fnd6_newqeventv110_citotalq:
     table: q
     item: citotalq
   status:
-  - unvalidated
+  - brain_only
 fnd6_newqeventv110_cogsq:
   dataset: fundamental6
   kind: VECTOR
@@ -14815,7 +14815,7 @@ fnd6_newqeventv110_cogsq:
     table: q
     item: cogsq
   status:
-  - unvalidated
+  - brain_only
 fnd6_newqeventv110_csh12q:
   dataset: fundamental6
   kind: VECTOR
@@ -14824,7 +14824,7 @@ fnd6_newqeventv110_csh12q:
     table: q
     item: csh12q
   status:
-  - unvalidated
+  - brain_only
 fnd6_newqeventv110_cshfdq:
   dataset: fundamental6
   kind: VECTOR
@@ -14833,7 +14833,7 @@ fnd6_newqeventv110_cshfdq:
     table: q
     item: cshfdq
   status:
-  - unvalidated
+  - brain_only
 fnd6_newqeventv110_cshiq:
   dataset: fundamental6
   kind: VECTOR
@@ -14842,7 +14842,7 @@ fnd6_newqeventv110_cshiq:
     table: q
     item: cshiq
   status:
-  - unvalidated
+  - brain_only
 fnd6_newqeventv110_cshopq:
   dataset: fundamental6
   kind: VECTOR
@@ -14851,7 +14851,7 @@ fnd6_newqeventv110_cshopq:
     table: q
     item: cshopq
   status:
-  - unvalidated
+  - brain_only
 fnd6_newqeventv110_cshoq:
   dataset: fundamental6
   kind: VECTOR
@@ -14860,7 +14860,7 @@ fnd6_newqeventv110_cshoq:
     table: q
     item: cshoq
   status:
-  - unvalidated
+  - brain_only
 fnd6_newqeventv110_cshprq:
   dataset: fundamental6
   kind: VECTOR
@@ -14869,7 +14869,7 @@ fnd6_newqeventv110_cshprq:
     table: q
     item: cshprq
   status:
-  - unvalidated
+  - brain_only
 fnd6_newqeventv110_cstkeq:
   dataset: fundamental6
   kind: VECTOR
@@ -14878,7 +14878,7 @@ fnd6_newqeventv110_cstkeq:
     table: q
     item: cstkeq
   status:
-  - unvalidated
+  - brain_only
 fnd6_newqeventv110_cstkq:
   dataset: fundamental6
   kind: VECTOR
@@ -14887,7 +14887,7 @@ fnd6_newqeventv110_cstkq:
     table: q
     item: cstkq
   status:
-  - unvalidated
+  - brain_only
 fnd6_newqeventv110_dcomq:
   dataset: fundamental6
   kind: VECTOR
@@ -14896,7 +14896,7 @@ fnd6_newqeventv110_dcomq:
     table: q
     item: dcomq
   status:
-  - unvalidated
+  - brain_only
 fnd6_newqeventv110_diladq:
   dataset: fundamental6
   kind: VECTOR
@@ -14905,7 +14905,7 @@ fnd6_newqeventv110_diladq:
     table: q
     item: diladq
   status:
-  - unvalidated
+  - brain_only
 fnd6_newqeventv110_dilavq:
   dataset: fundamental6
   kind: VECTOR
@@ -14914,7 +14914,7 @@ fnd6_newqeventv110_dilavq:
     table: q
     item: dilavq
   status:
-  - unvalidated
+  - brain_only
 fnd6_newqeventv110_dlcq:
   dataset: fundamental6
   kind: VECTOR
@@ -14923,7 +14923,7 @@ fnd6_newqeventv110_dlcq:
     table: q
     item: dlcq
   status:
-  - unvalidated
+  - brain_only
 fnd6_newqeventv110_doq:
   dataset: fundamental6
   kind: VECTOR
@@ -14932,7 +14932,7 @@ fnd6_newqeventv110_doq:
     table: q
     item: doq
   status:
-  - unvalidated
+  - brain_only
 fnd6_newqeventv110_dpactq:
   dataset: fundamental6
   kind: VECTOR
@@ -14941,7 +14941,7 @@ fnd6_newqeventv110_dpactq:
     table: q
     item: dpactq
   status:
-  - unvalidated
+  - brain_only
 fnd6_newqeventv110_drcq:
   dataset: fundamental6
   kind: VECTOR
@@ -14950,7 +14950,7 @@ fnd6_newqeventv110_drcq:
     table: q
     item: drcq
   status:
-  - unvalidated
+  - brain_only
 fnd6_newqeventv110_drltq:
   dataset: fundamental6
   kind: VECTOR
@@ -14959,7 +14959,7 @@ fnd6_newqeventv110_drltq:
     table: q
     item: drltq
   status:
-  - unvalidated
+  - brain_only
 fnd6_newqeventv110_dteaq:
   dataset: fundamental6
   kind: VECTOR
@@ -14968,7 +14968,7 @@ fnd6_newqeventv110_dteaq:
     table: q
     item: dteaq
   status:
-  - unvalidated
+  - brain_only
 fnd6_newqeventv110_dtepq:
   dataset: fundamental6
   kind: VECTOR
@@ -14977,7 +14977,7 @@ fnd6_newqeventv110_dtepq:
     table: q
     item: dtepq
   status:
-  - unvalidated
+  - brain_only
 fnd6_newqeventv110_dvpq:
   dataset: fundamental6
   kind: VECTOR
@@ -14986,7 +14986,7 @@ fnd6_newqeventv110_dvpq:
     table: q
     item: dvpq
   status:
-  - unvalidated
+  - brain_only
 fnd6_newqeventv110_epsfiq:
   dataset: fundamental6
   kind: VECTOR
@@ -14995,7 +14995,7 @@ fnd6_newqeventv110_epsfiq:
     table: q
     item: epsfiq
   status:
-  - unvalidated
+  - brain_only
 fnd6_newqeventv110_epspiq:
   dataset: fundamental6
   kind: VECTOR
@@ -15004,7 +15004,7 @@ fnd6_newqeventv110_epspiq:
     table: q
     item: epspiq
   status:
-  - unvalidated
+  - brain_only
 fnd6_newqeventv110_epspxq:
   dataset: fundamental6
   kind: VECTOR
@@ -15013,7 +15013,7 @@ fnd6_newqeventv110_epspxq:
     table: q
     item: epspxq
   status:
-  - unvalidated
+  - brain_only
 fnd6_newqeventv110_esopctq:
   dataset: fundamental6
   kind: VECTOR
@@ -15022,7 +15022,7 @@ fnd6_newqeventv110_esopctq:
     table: q
     item: esopctq
   status:
-  - unvalidated
+  - brain_only
 fnd6_newqeventv110_esopnrq:
   dataset: fundamental6
   kind: VECTOR
@@ -15031,7 +15031,7 @@ fnd6_newqeventv110_esopnrq:
     table: q
     item: esopnrq
   status:
-  - unvalidated
+  - brain_only
 fnd6_newqeventv110_esoprq:
   dataset: fundamental6
   kind: VECTOR
@@ -15040,7 +15040,7 @@ fnd6_newqeventv110_esoprq:
     table: q
     item: esoprq
   status:
-  - unvalidated
+  - brain_only
 fnd6_newqeventv110_esoptq:
   dataset: fundamental6
   kind: VECTOR
@@ -15049,7 +15049,7 @@ fnd6_newqeventv110_esoptq:
     table: q
     item: esoptq
   status:
-  - unvalidated
+  - brain_only
 fnd6_newqeventv110_fcaq:
   dataset: fundamental6
   kind: VECTOR
@@ -15058,7 +15058,7 @@ fnd6_newqeventv110_fcaq:
     table: q
     item: fcaq
   status:
-  - unvalidated
+  - brain_only
 fnd6_newqeventv110_gdwlamq:
   dataset: fundamental6
   kind: VECTOR
@@ -15067,7 +15067,7 @@ fnd6_newqeventv110_gdwlamq:
     table: q
     item: gdwlamq
   status:
-  - unvalidated
+  - brain_only
 fnd6_newqeventv110_gdwlia12:
   dataset: fundamental6
   kind: VECTOR
@@ -15076,7 +15076,7 @@ fnd6_newqeventv110_gdwlia12:
     table: q
     item: gdwlia12
   status:
-  - unvalidated
+  - brain_only
 fnd6_newqeventv110_gdwliaq:
   dataset: fundamental6
   kind: VECTOR
@@ -15085,7 +15085,7 @@ fnd6_newqeventv110_gdwliaq:
     table: q
     item: gdwliaq
   status:
-  - unvalidated
+  - brain_only
 fnd6_newqeventv110_gdwlipq:
   dataset: fundamental6
   kind: VECTOR
@@ -15094,7 +15094,7 @@ fnd6_newqeventv110_gdwlipq:
     table: q
     item: gdwlipq
   status:
-  - unvalidated
+  - brain_only
 fnd6_newqeventv110_gdwlq:
   dataset: fundamental6
   kind: VECTOR
@@ -15103,7 +15103,7 @@ fnd6_newqeventv110_gdwlq:
     table: q
     item: gdwlq
   status:
-  - unvalidated
+  - brain_only
 fnd6_newqeventv110_glaq:
   dataset: fundamental6
   kind: VECTOR
@@ -15112,7 +15112,7 @@ fnd6_newqeventv110_glaq:
     table: q
     item: glaq
   status:
-  - unvalidated
+  - brain_only
 fnd6_newqeventv110_glcea12:
   dataset: fundamental6
   kind: VECTOR
@@ -15121,7 +15121,7 @@ fnd6_newqeventv110_glcea12:
     table: q
     item: glcea12
   status:
-  - unvalidated
+  - brain_only
 fnd6_newqeventv110_glceaq:
   dataset: fundamental6
   kind: VECTOR
@@ -15130,7 +15130,7 @@ fnd6_newqeventv110_glceaq:
     table: q
     item: glceaq
   status:
-  - unvalidated
+  - brain_only
 fnd6_newqeventv110_glced12:
   dataset: fundamental6
   kind: VECTOR
@@ -15139,7 +15139,7 @@ fnd6_newqeventv110_glced12:
     table: q
     item: glced12
   status:
-  - unvalidated
+  - brain_only
 fnd6_newqeventv110_glcedq:
   dataset: fundamental6
   kind: VECTOR
@@ -15148,7 +15148,7 @@ fnd6_newqeventv110_glcedq:
     table: q
     item: glcedq
   status:
-  - unvalidated
+  - brain_only
 fnd6_newqeventv110_glceeps12:
   dataset: fundamental6
   kind: VECTOR
@@ -15157,7 +15157,7 @@ fnd6_newqeventv110_glceeps12:
     table: q
     item: glceeps12
   status:
-  - unvalidated
+  - brain_only
 fnd6_newqeventv110_glceepsq:
   dataset: fundamental6
   kind: VECTOR
@@ -15166,7 +15166,7 @@ fnd6_newqeventv110_glceepsq:
     table: q
     item: glceepsq
   status:
-  - unvalidated
+  - brain_only
 fnd6_newqeventv110_glcepq:
   dataset: fundamental6
   kind: VECTOR
@@ -15175,7 +15175,7 @@ fnd6_newqeventv110_glcepq:
     table: q
     item: glcepq
   status:
-  - unvalidated
+  - brain_only
 fnd6_newqeventv110_glpq:
   dataset: fundamental6
   kind: VECTOR
@@ -15184,7 +15184,7 @@ fnd6_newqeventv110_glpq:
     table: q
     item: glpq
   status:
-  - unvalidated
+  - brain_only
 fnd6_newqeventv110_hedgeglq:
   dataset: fundamental6
   kind: VECTOR
@@ -15193,7 +15193,7 @@ fnd6_newqeventv110_hedgeglq:
     table: q
     item: hedgeglq
   status:
-  - unvalidated
+  - brain_only
 fnd6_newqeventv110_ibadj12:
   dataset: fundamental6
   kind: VECTOR
@@ -15202,7 +15202,7 @@ fnd6_newqeventv110_ibadj12:
     table: q
     item: ibadj12
   status:
-  - unvalidated
+  - brain_only
 fnd6_newqeventv110_ibadjq:
   dataset: fundamental6
   kind: VECTOR
@@ -15211,7 +15211,7 @@ fnd6_newqeventv110_ibadjq:
     table: q
     item: ibadjq
   status:
-  - unvalidated
+  - brain_only
 fnd6_newqeventv110_ibcomq:
   dataset: fundamental6
   kind: VECTOR
@@ -15220,7 +15220,7 @@ fnd6_newqeventv110_ibcomq:
     table: q
     item: ibcomq
   status:
-  - unvalidated
+  - brain_only
 fnd6_newqeventv110_ibmiiq:
   dataset: fundamental6
   kind: VECTOR
@@ -15229,7 +15229,7 @@ fnd6_newqeventv110_ibmiiq:
     table: q
     item: ibmiiq
   status:
-  - unvalidated
+  - brain_only
 fnd6_newqeventv110_ibq:
   dataset: fundamental6
   kind: VECTOR
@@ -15238,7 +15238,7 @@ fnd6_newqeventv110_ibq:
     table: q
     item: ibq
   status:
-  - unvalidated
+  - brain_only
 fnd6_newqeventv110_icaptq:
   dataset: fundamental6
   kind: VECTOR
@@ -15247,7 +15247,7 @@ fnd6_newqeventv110_icaptq:
     table: q
     item: icaptq
   status:
-  - unvalidated
+  - brain_only
 fnd6_newqeventv110_intanoq:
   dataset: fundamental6
   kind: VECTOR
@@ -15256,7 +15256,7 @@ fnd6_newqeventv110_intanoq:
     table: q
     item: intanoq
   status:
-  - unvalidated
+  - brain_only
 fnd6_newqeventv110_intanq:
   dataset: fundamental6
   kind: VECTOR
@@ -15265,7 +15265,7 @@ fnd6_newqeventv110_intanq:
     table: q
     item: intanq
   status:
-  - unvalidated
+  - brain_only
 fnd6_newqeventv110_invfgq:
   dataset: fundamental6
   kind: VECTOR
@@ -15274,7 +15274,7 @@ fnd6_newqeventv110_invfgq:
     table: q
     item: invfgq
   status:
-  - unvalidated
+  - brain_only
 fnd6_newqeventv110_invoq:
   dataset: fundamental6
   kind: VECTOR
@@ -15283,7 +15283,7 @@ fnd6_newqeventv110_invoq:
     table: q
     item: invoq
   status:
-  - unvalidated
+  - brain_only
 fnd6_newqeventv110_invrmq:
   dataset: fundamental6
   kind: VECTOR
@@ -15292,7 +15292,7 @@ fnd6_newqeventv110_invrmq:
     table: q
     item: invrmq
   status:
-  - unvalidated
+  - brain_only
 fnd6_newqeventv110_invtq:
   dataset: fundamental6
   kind: VECTOR
@@ -15301,7 +15301,7 @@ fnd6_newqeventv110_invtq:
     table: q
     item: invtq
   status:
-  - unvalidated
+  - brain_only
 fnd6_newqeventv110_invwipq:
   dataset: fundamental6
   kind: VECTOR
@@ -15310,7 +15310,7 @@ fnd6_newqeventv110_invwipq:
     table: q
     item: invwipq
   status:
-  - unvalidated
+  - brain_only
 fnd6_newqeventv110_ivltq:
   dataset: fundamental6
   kind: VECTOR
@@ -15319,7 +15319,7 @@ fnd6_newqeventv110_ivltq:
     table: q
     item: ivltq
   status:
-  - unvalidated
+  - brain_only
 fnd6_newqeventv110_ivstq:
   dataset: fundamental6
   kind: VECTOR
@@ -15328,7 +15328,7 @@ fnd6_newqeventv110_ivstq:
     table: q
     item: ivstq
   status:
-  - unvalidated
+  - brain_only
 fnd6_newqeventv110_lcoq:
   dataset: fundamental6
   kind: VECTOR
@@ -15337,7 +15337,7 @@ fnd6_newqeventv110_lcoq:
     table: q
     item: lcoq
   status:
-  - unvalidated
+  - brain_only
 fnd6_newqeventv110_lltq:
   dataset: fundamental6
   kind: VECTOR
@@ -15346,7 +15346,7 @@ fnd6_newqeventv110_lltq:
     table: q
     item: lltq
   status:
-  - unvalidated
+  - brain_only
 fnd6_newqeventv110_lnoq:
   dataset: fundamental6
   kind: VECTOR
@@ -15355,7 +15355,7 @@ fnd6_newqeventv110_lnoq:
     table: q
     item: lnoq
   status:
-  - unvalidated
+  - brain_only
 fnd6_newqeventv110_lol2q:
   dataset: fundamental6
   kind: VECTOR
@@ -15364,7 +15364,7 @@ fnd6_newqeventv110_lol2q:
     table: q
     item: lol2q
   status:
-  - unvalidated
+  - brain_only
 fnd6_newqeventv110_loq:
   dataset: fundamental6
   kind: VECTOR
@@ -15373,7 +15373,7 @@ fnd6_newqeventv110_loq:
     table: q
     item: loq
   status:
-  - unvalidated
+  - brain_only
 fnd6_newqeventv110_loxdrq:
   dataset: fundamental6
   kind: VECTOR
@@ -15382,7 +15382,7 @@ fnd6_newqeventv110_loxdrq:
     table: q
     item: loxdrq
   status:
-  - unvalidated
+  - brain_only
 fnd6_newqeventv110_lqpl1q:
   dataset: fundamental6
   kind: VECTOR
@@ -15391,7 +15391,7 @@ fnd6_newqeventv110_lqpl1q:
     table: q
     item: lqpl1q
   status:
-  - unvalidated
+  - brain_only
 fnd6_newqeventv110_lseq:
   dataset: fundamental6
   kind: VECTOR
@@ -15400,7 +15400,7 @@ fnd6_newqeventv110_lseq:
     table: q
     item: lseq
   status:
-  - unvalidated
+  - brain_only
 fnd6_newqeventv110_ltmibq:
   dataset: fundamental6
   kind: VECTOR
@@ -15409,7 +15409,7 @@ fnd6_newqeventv110_ltmibq:
     table: q
     item: ltmibq
   status:
-  - unvalidated
+  - brain_only
 fnd6_newqeventv110_lul3q:
   dataset: fundamental6
   kind: VECTOR
@@ -15418,7 +15418,7 @@ fnd6_newqeventv110_lul3q:
     table: q
     item: lul3q
   status:
-  - unvalidated
+  - brain_only
 fnd6_newqeventv110_mibnq:
   dataset: fundamental6
   kind: VECTOR
@@ -15427,7 +15427,7 @@ fnd6_newqeventv110_mibnq:
     table: q
     item: mibnq
   status:
-  - unvalidated
+  - brain_only
 fnd6_newqeventv110_mibq:
   dataset: fundamental6
   kind: VECTOR
@@ -15436,7 +15436,7 @@ fnd6_newqeventv110_mibq:
     table: q
     item: mibq
   status:
-  - unvalidated
+  - brain_only
 fnd6_newqeventv110_mibtq:
   dataset: fundamental6
   kind: VECTOR
@@ -15445,7 +15445,7 @@ fnd6_newqeventv110_mibtq:
     table: q
     item: mibtq
   status:
-  - unvalidated
+  - brain_only
 fnd6_newqeventv110_miiq:
   dataset: fundamental6
   kind: VECTOR
@@ -15454,7 +15454,7 @@ fnd6_newqeventv110_miiq:
     table: q
     item: miiq
   status:
-  - unvalidated
+  - brain_only
 fnd6_newqeventv110_msaq:
   dataset: fundamental6
   kind: VECTOR
@@ -15463,7 +15463,7 @@ fnd6_newqeventv110_msaq:
     table: q
     item: msaq
   status:
-  - unvalidated
+  - brain_only
 fnd6_newqeventv110_nrtxtq:
   dataset: fundamental6
   kind: VECTOR
@@ -15472,7 +15472,7 @@ fnd6_newqeventv110_nrtxtq:
     table: q
     item: nrtxtq
   status:
-  - unvalidated
+  - brain_only
 fnd6_newqeventv110_oepf12:
   dataset: fundamental6
   kind: VECTOR
@@ -15481,7 +15481,7 @@ fnd6_newqeventv110_oepf12:
     table: q
     item: oepf12
   status:
-  - unvalidated
+  - brain_only
 fnd6_newqeventv110_oepsxq:
   dataset: fundamental6
   kind: VECTOR
@@ -15490,7 +15490,7 @@ fnd6_newqeventv110_oepsxq:
     table: q
     item: oepsxq
   status:
-  - unvalidated
+  - brain_only
 fnd6_newqeventv110_optfvgrq:
   dataset: fundamental6
   kind: VECTOR
@@ -15499,7 +15499,7 @@ fnd6_newqeventv110_optfvgrq:
     table: q
     item: optfvgrq
   status:
-  - unvalidated
+  - brain_only
 fnd6_newqeventv110_optrfrq:
   dataset: fundamental6
   kind: VECTOR
@@ -15508,7 +15508,7 @@ fnd6_newqeventv110_optrfrq:
     table: q
     item: optrfrq
   status:
-  - unvalidated
+  - brain_only
 fnd6_newqeventv110_piq:
   dataset: fundamental6
   kind: VECTOR
@@ -15517,7 +15517,7 @@ fnd6_newqeventv110_piq:
     table: q
     item: piq
   status:
-  - unvalidated
+  - brain_only
 fnd6_newqeventv110_pnc12:
   dataset: fundamental6
   kind: VECTOR
@@ -15526,7 +15526,7 @@ fnd6_newqeventv110_pnc12:
     table: q
     item: pnc12
   status:
-  - unvalidated
+  - brain_only
 fnd6_newqeventv110_pnciapq:
   dataset: fundamental6
   kind: VECTOR
@@ -15535,7 +15535,7 @@ fnd6_newqeventv110_pnciapq:
     table: q
     item: pnciapq
   status:
-  - unvalidated
+  - brain_only
 fnd6_newqeventv110_pnciaq:
   dataset: fundamental6
   kind: VECTOR
@@ -15544,7 +15544,7 @@ fnd6_newqeventv110_pnciaq:
     table: q
     item: pnciaq
   status:
-  - unvalidated
+  - brain_only
 fnd6_newqeventv110_pncidpq:
   dataset: fundamental6
   kind: VECTOR
@@ -15553,7 +15553,7 @@ fnd6_newqeventv110_pncidpq:
     table: q
     item: pncidpq
   status:
-  - unvalidated
+  - brain_only
 fnd6_newqeventv110_pnciepspq:
   dataset: fundamental6
   kind: VECTOR
@@ -15562,7 +15562,7 @@ fnd6_newqeventv110_pnciepspq:
     table: q
     item: pnciepspq
   status:
-  - unvalidated
+  - brain_only
 fnd6_newqeventv110_pnciepsq:
   dataset: fundamental6
   kind: VECTOR
@@ -15571,7 +15571,7 @@ fnd6_newqeventv110_pnciepsq:
     table: q
     item: pnciepsq
   status:
-  - unvalidated
+  - brain_only
 fnd6_newqeventv110_pncippq:
   dataset: fundamental6
   kind: VECTOR
@@ -15580,7 +15580,7 @@ fnd6_newqeventv110_pncippq:
     table: q
     item: pncippq
   status:
-  - unvalidated
+  - brain_only
 fnd6_newqeventv110_pncipq:
   dataset: fundamental6
   kind: VECTOR
@@ -15589,7 +15589,7 @@ fnd6_newqeventv110_pncipq:
     table: q
     item: pncipq
   status:
-  - unvalidated
+  - brain_only
 fnd6_newqeventv110_pncpd12:
   dataset: fundamental6
   kind: VECTOR
@@ -15598,7 +15598,7 @@ fnd6_newqeventv110_pncpd12:
     table: q
     item: pncpd12
   status:
-  - unvalidated
+  - brain_only
 fnd6_newqeventv110_pncpdq:
   dataset: fundamental6
   kind: VECTOR
@@ -15607,7 +15607,7 @@ fnd6_newqeventv110_pncpdq:
     table: q
     item: pncpdq
   status:
-  - unvalidated
+  - brain_only
 fnd6_newqeventv110_pncpeps12:
   dataset: fundamental6
   kind: VECTOR
@@ -15616,7 +15616,7 @@ fnd6_newqeventv110_pncpeps12:
     table: q
     item: pncpeps12
   status:
-  - unvalidated
+  - brain_only
 fnd6_newqeventv110_pncpepsq:
   dataset: fundamental6
   kind: VECTOR
@@ -15625,7 +15625,7 @@ fnd6_newqeventv110_pncpepsq:
     table: q
     item: pncpepsq
   status:
-  - unvalidated
+  - brain_only
 fnd6_newqeventv110_pncpq:
   dataset: fundamental6
   kind: VECTOR
@@ -15634,7 +15634,7 @@ fnd6_newqeventv110_pncpq:
     table: q
     item: pncpq
   status:
-  - unvalidated
+  - brain_only
 fnd6_newqeventv110_pncq:
   dataset: fundamental6
   kind: VECTOR
@@ -15643,7 +15643,7 @@ fnd6_newqeventv110_pncq:
     table: q
     item: pncq
   status:
-  - unvalidated
+  - brain_only
 fnd6_newqeventv110_pncwiapq:
   dataset: fundamental6
   kind: VECTOR
@@ -15652,7 +15652,7 @@ fnd6_newqeventv110_pncwiapq:
     table: q
     item: pncwiapq
   status:
-  - unvalidated
+  - brain_only
 fnd6_newqeventv110_pncwiaq:
   dataset: fundamental6
   kind: VECTOR
@@ -15661,7 +15661,7 @@ fnd6_newqeventv110_pncwiaq:
     table: q
     item: pncwiaq
   status:
-  - unvalidated
+  - brain_only
 fnd6_newqeventv110_pncwidpq:
   dataset: fundamental6
   kind: VECTOR
@@ -15670,7 +15670,7 @@ fnd6_newqeventv110_pncwidpq:
     table: q
     item: pncwidpq
   status:
-  - unvalidated
+  - brain_only
 fnd6_newqeventv110_pncwiepq:
   dataset: fundamental6
   kind: VECTOR
@@ -15679,7 +15679,7 @@ fnd6_newqeventv110_pncwiepq:
     table: q
     item: pncwiepq
   status:
-  - unvalidated
+  - brain_only
 fnd6_newqeventv110_pncwippq:
   dataset: fundamental6
   kind: VECTOR
@@ -15688,7 +15688,7 @@ fnd6_newqeventv110_pncwippq:
     table: q
     item: pncwippq
   status:
-  - unvalidated
+  - brain_only
 fnd6_newqeventv110_pncwipq:
   dataset: fundamental6
   kind: VECTOR
@@ -15697,7 +15697,7 @@ fnd6_newqeventv110_pncwipq:
     table: q
     item: pncwipq
   status:
-  - unvalidated
+  - brain_only
 fnd6_newqeventv110_pnrshoq:
   dataset: fundamental6
   kind: VECTOR
@@ -15706,7 +15706,7 @@ fnd6_newqeventv110_pnrshoq:
     table: q
     item: pnrshoq
   status:
-  - unvalidated
+  - brain_only
 fnd6_newqeventv110_ppegtq:
   dataset: fundamental6
   kind: VECTOR
@@ -15715,7 +15715,7 @@ fnd6_newqeventv110_ppegtq:
     table: q
     item: ppegtq
   status:
-  - unvalidated
+  - brain_only
 fnd6_newqeventv110_ppentq:
   dataset: fundamental6
   kind: VECTOR
@@ -15724,7 +15724,7 @@ fnd6_newqeventv110_ppentq:
     table: q
     item: ppentq
   status:
-  - unvalidated
+  - brain_only
 fnd6_newqeventv110_prcaq:
   dataset: fundamental6
   kind: VECTOR
@@ -15733,7 +15733,7 @@ fnd6_newqeventv110_prcaq:
     table: q
     item: prcaq
   status:
-  - unvalidated
+  - brain_only
 fnd6_newqeventv110_prcd12:
   dataset: fundamental6
   kind: VECTOR
@@ -15742,7 +15742,7 @@ fnd6_newqeventv110_prcd12:
     table: q
     item: prcd12
   status:
-  - unvalidated
+  - brain_only
 fnd6_newqeventv110_prcdq:
   dataset: fundamental6
   kind: VECTOR
@@ -15751,7 +15751,7 @@ fnd6_newqeventv110_prcdq:
     table: q
     item: prcdq
   status:
-  - unvalidated
+  - brain_only
 fnd6_newqeventv110_prce12:
   dataset: fundamental6
   kind: VECTOR
@@ -15760,7 +15760,7 @@ fnd6_newqeventv110_prce12:
     table: q
     item: prce12
   status:
-  - unvalidated
+  - brain_only
 fnd6_newqeventv110_prceps12:
   dataset: fundamental6
   kind: VECTOR
@@ -15769,7 +15769,7 @@ fnd6_newqeventv110_prceps12:
     table: q
     item: prceps12
   status:
-  - unvalidated
+  - brain_only
 fnd6_newqeventv110_prcepsq:
   dataset: fundamental6
   kind: VECTOR
@@ -15778,7 +15778,7 @@ fnd6_newqeventv110_prcepsq:
     table: q
     item: prcepsq
   status:
-  - unvalidated
+  - brain_only
 fnd6_newqeventv110_prcpd12:
   dataset: fundamental6
   kind: VECTOR
@@ -15787,7 +15787,7 @@ fnd6_newqeventv110_prcpd12:
     table: q
     item: prcpd12
   status:
-  - unvalidated
+  - brain_only
 fnd6_newqeventv110_prcpdq:
   dataset: fundamental6
   kind: VECTOR
@@ -15796,7 +15796,7 @@ fnd6_newqeventv110_prcpdq:
     table: q
     item: prcpdq
   status:
-  - unvalidated
+  - brain_only
 fnd6_newqeventv110_prcpeps12:
   dataset: fundamental6
   kind: VECTOR
@@ -15805,7 +15805,7 @@ fnd6_newqeventv110_prcpeps12:
     table: q
     item: prcpeps12
   status:
-  - unvalidated
+  - brain_only
 fnd6_newqeventv110_prcpepsq:
   dataset: fundamental6
   kind: VECTOR
@@ -15814,7 +15814,7 @@ fnd6_newqeventv110_prcpepsq:
     table: q
     item: prcpepsq
   status:
-  - unvalidated
+  - brain_only
 fnd6_newqeventv110_prcpq:
   dataset: fundamental6
   kind: VECTOR
@@ -15823,7 +15823,7 @@ fnd6_newqeventv110_prcpq:
     table: q
     item: prcpq
   status:
-  - unvalidated
+  - brain_only
 fnd6_newqeventv110_prcraq:
   dataset: fundamental6
   kind: VECTOR
@@ -15832,7 +15832,7 @@ fnd6_newqeventv110_prcraq:
     table: q
     item: prcraq
   status:
-  - unvalidated
+  - brain_only
 fnd6_newqeventv110_prshoq:
   dataset: fundamental6
   kind: VECTOR
@@ -15841,7 +15841,7 @@ fnd6_newqeventv110_prshoq:
     table: q
     item: prshoq
   status:
-  - unvalidated
+  - brain_only
 fnd6_newqeventv110_pstknq:
   dataset: fundamental6
   kind: VECTOR
@@ -15850,7 +15850,7 @@ fnd6_newqeventv110_pstknq:
     table: q
     item: pstknq
   status:
-  - unvalidated
+  - brain_only
 fnd6_newqeventv110_pstkq:
   dataset: fundamental6
   kind: VECTOR
@@ -15859,7 +15859,7 @@ fnd6_newqeventv110_pstkq:
     table: q
     item: pstkq
   status:
-  - unvalidated
+  - brain_only
 fnd6_newqeventv110_pstkrq:
   dataset: fundamental6
   kind: VECTOR
@@ -15868,7 +15868,7 @@ fnd6_newqeventv110_pstkrq:
     table: q
     item: pstkrq
   status:
-  - unvalidated
+  - brain_only
 fnd6_newqeventv110_rcaq:
   dataset: fundamental6
   kind: VECTOR
@@ -15877,7 +15877,7 @@ fnd6_newqeventv110_rcaq:
     table: q
     item: rcaq
   status:
-  - unvalidated
+  - brain_only
 fnd6_newqeventv110_rcdq:
   dataset: fundamental6
   kind: VECTOR
@@ -15886,7 +15886,7 @@ fnd6_newqeventv110_rcdq:
     table: q
     item: rcdq
   status:
-  - unvalidated
+  - brain_only
 fnd6_newqeventv110_rcepsq:
   dataset: fundamental6
   kind: VECTOR
@@ -15895,7 +15895,7 @@ fnd6_newqeventv110_rcepsq:
     table: q
     item: rcepsq
   status:
-  - unvalidated
+  - brain_only
 fnd6_newqeventv110_rcpq:
   dataset: fundamental6
   kind: VECTOR
@@ -15904,7 +15904,7 @@ fnd6_newqeventv110_rcpq:
     table: q
     item: rcpq
   status:
-  - unvalidated
+  - brain_only
 fnd6_newqeventv110_rdipaq:
   dataset: fundamental6
   kind: VECTOR
@@ -15913,7 +15913,7 @@ fnd6_newqeventv110_rdipaq:
     table: q
     item: rdipaq
   status:
-  - unvalidated
+  - brain_only
 fnd6_newqeventv110_rdipdq:
   dataset: fundamental6
   kind: VECTOR
@@ -15922,7 +15922,7 @@ fnd6_newqeventv110_rdipdq:
     table: q
     item: rdipdq
   status:
-  - unvalidated
+  - brain_only
 fnd6_newqeventv110_rdipepsq:
   dataset: fundamental6
   kind: VECTOR
@@ -15931,7 +15931,7 @@ fnd6_newqeventv110_rdipepsq:
     table: q
     item: rdipepsq
   status:
-  - unvalidated
+  - brain_only
 fnd6_newqeventv110_rdipq:
   dataset: fundamental6
   kind: VECTOR
@@ -15940,7 +15940,7 @@ fnd6_newqeventv110_rdipq:
     table: q
     item: rdipq
   status:
-  - unvalidated
+  - brain_only
 fnd6_newqeventv110_recdq:
   dataset: fundamental6
   kind: VECTOR
@@ -15949,7 +15949,7 @@ fnd6_newqeventv110_recdq:
     table: q
     item: recdq
   status:
-  - unvalidated
+  - brain_only
 fnd6_newqeventv110_rectaq:
   dataset: fundamental6
   kind: VECTOR
@@ -15958,7 +15958,7 @@ fnd6_newqeventv110_rectaq:
     table: q
     item: rectaq
   status:
-  - unvalidated
+  - brain_only
 fnd6_newqeventv110_rectoq:
   dataset: fundamental6
   kind: VECTOR
@@ -15967,7 +15967,7 @@ fnd6_newqeventv110_rectoq:
     table: q
     item: rectoq
   status:
-  - unvalidated
+  - brain_only
 fnd6_newqeventv110_rectrq:
   dataset: fundamental6
   kind: VECTOR
@@ -15976,7 +15976,7 @@ fnd6_newqeventv110_rectrq:
     table: q
     item: rectrq
   status:
-  - unvalidated
+  - brain_only
 fnd6_newqeventv110_reunaq:
   dataset: fundamental6
   kind: VECTOR
@@ -15985,7 +15985,7 @@ fnd6_newqeventv110_reunaq:
     table: q
     item: reunaq
   status:
-  - unvalidated
+  - brain_only
 fnd6_newqeventv110_revtq:
   dataset: fundamental6
   kind: VECTOR
@@ -15994,7 +15994,7 @@ fnd6_newqeventv110_revtq:
     table: q
     item: revtq
   status:
-  - unvalidated
+  - brain_only
 fnd6_newqeventv110_rrpq:
   dataset: fundamental6
   kind: VECTOR
@@ -16003,7 +16003,7 @@ fnd6_newqeventv110_rrpq:
     table: q
     item: rrpq
   status:
-  - unvalidated
+  - brain_only
 fnd6_newqeventv110_seqoq:
   dataset: fundamental6
   kind: VECTOR
@@ -16012,7 +16012,7 @@ fnd6_newqeventv110_seqoq:
     table: q
     item: seqoq
   status:
-  - unvalidated
+  - brain_only
 fnd6_newqeventv110_seqq:
   dataset: fundamental6
   kind: VECTOR
@@ -16021,7 +16021,7 @@ fnd6_newqeventv110_seqq:
     table: q
     item: seqq
   status:
-  - unvalidated
+  - brain_only
 fnd6_newqeventv110_seta12:
   dataset: fundamental6
   kind: VECTOR
@@ -16030,7 +16030,7 @@ fnd6_newqeventv110_seta12:
     table: q
     item: seta12
   status:
-  - unvalidated
+  - brain_only
 fnd6_newqeventv110_setaq:
   dataset: fundamental6
   kind: VECTOR
@@ -16039,7 +16039,7 @@ fnd6_newqeventv110_setaq:
     table: q
     item: setaq
   status:
-  - unvalidated
+  - brain_only
 fnd6_newqeventv110_setd12:
   dataset: fundamental6
   kind: VECTOR
@@ -16048,7 +16048,7 @@ fnd6_newqeventv110_setd12:
     table: q
     item: setd12
   status:
-  - unvalidated
+  - brain_only
 fnd6_newqeventv110_seteps12:
   dataset: fundamental6
   kind: VECTOR
@@ -16057,7 +16057,7 @@ fnd6_newqeventv110_seteps12:
     table: q
     item: seteps12
   status:
-  - unvalidated
+  - brain_only
 fnd6_newqeventv110_setpq:
   dataset: fundamental6
   kind: VECTOR
@@ -16066,7 +16066,7 @@ fnd6_newqeventv110_setpq:
     table: q
     item: setpq
   status:
-  - unvalidated
+  - brain_only
 fnd6_newqeventv110_spce12:
   dataset: fundamental6
   kind: VECTOR
@@ -16075,7 +16075,7 @@ fnd6_newqeventv110_spce12:
     table: q
     item: spce12
   status:
-  - unvalidated
+  - brain_only
 fnd6_newqeventv110_spcedpq:
   dataset: fundamental6
   kind: VECTOR
@@ -16084,7 +16084,7 @@ fnd6_newqeventv110_spcedpq:
     table: q
     item: spcedpq
   status:
-  - unvalidated
+  - brain_only
 fnd6_newqeventv110_spcedq:
   dataset: fundamental6
   kind: VECTOR
@@ -16093,7 +16093,7 @@ fnd6_newqeventv110_spcedq:
     table: q
     item: spcedq
   status:
-  - unvalidated
+  - brain_only
 fnd6_newqeventv110_spceeps12:
   dataset: fundamental6
   kind: VECTOR
@@ -16102,7 +16102,7 @@ fnd6_newqeventv110_spceeps12:
     table: q
     item: spceeps12
   status:
-  - unvalidated
+  - brain_only
 fnd6_newqeventv110_spceepsp12:
   dataset: fundamental6
   kind: VECTOR
@@ -16111,7 +16111,7 @@ fnd6_newqeventv110_spceepsp12:
     table: q
     item: spceepsp12
   status:
-  - unvalidated
+  - brain_only
 fnd6_newqeventv110_spceepspq:
   dataset: fundamental6
   kind: VECTOR
@@ -16120,7 +16120,7 @@ fnd6_newqeventv110_spceepspq:
     table: q
     item: spceepspq
   status:
-  - unvalidated
+  - brain_only
 fnd6_newqeventv110_spceepsq:
   dataset: fundamental6
   kind: VECTOR
@@ -16129,7 +16129,7 @@ fnd6_newqeventv110_spceepsq:
     table: q
     item: spceepsq
   status:
-  - unvalidated
+  - brain_only
 fnd6_newqeventv110_spcep12:
   dataset: fundamental6
   kind: VECTOR
@@ -16138,7 +16138,7 @@ fnd6_newqeventv110_spcep12:
     table: q
     item: spcep12
   status:
-  - unvalidated
+  - brain_only
 fnd6_newqeventv110_spcepd12:
   dataset: fundamental6
   kind: VECTOR
@@ -16147,7 +16147,7 @@ fnd6_newqeventv110_spcepd12:
     table: q
     item: spcepd12
   status:
-  - unvalidated
+  - brain_only
 fnd6_newqeventv110_spcepq:
   dataset: fundamental6
   kind: VECTOR
@@ -16156,7 +16156,7 @@ fnd6_newqeventv110_spcepq:
     table: q
     item: spcepq
   status:
-  - unvalidated
+  - brain_only
 fnd6_newqeventv110_spceq:
   dataset: fundamental6
   kind: VECTOR
@@ -16165,7 +16165,7 @@ fnd6_newqeventv110_spceq:
     table: q
     item: spceq
   status:
-  - unvalidated
+  - brain_only
 fnd6_newqeventv110_spioaq:
   dataset: fundamental6
   kind: VECTOR
@@ -16174,7 +16174,7 @@ fnd6_newqeventv110_spioaq:
     table: q
     item: spioaq
   status:
-  - unvalidated
+  - brain_only
 fnd6_newqeventv110_spiopq:
   dataset: fundamental6
   kind: VECTOR
@@ -16183,7 +16183,7 @@ fnd6_newqeventv110_spiopq:
     table: q
     item: spiopq
   status:
-  - unvalidated
+  - brain_only
 fnd6_newqeventv110_spiq:
   dataset: fundamental6
   kind: VECTOR
@@ -16192,7 +16192,7 @@ fnd6_newqeventv110_spiq:
     table: q
     item: spiq
   status:
-  - unvalidated
+  - brain_only
 fnd6_newqeventv110_stkcoq:
   dataset: fundamental6
   kind: VECTOR
@@ -16201,7 +16201,7 @@ fnd6_newqeventv110_stkcoq:
     table: q
     item: stkcoq
   status:
-  - unvalidated
+  - brain_only
 fnd6_newqeventv110_stkcpaq:
   dataset: fundamental6
   kind: VECTOR
@@ -16210,7 +16210,7 @@ fnd6_newqeventv110_stkcpaq:
     table: q
     item: stkcpaq
   status:
-  - unvalidated
+  - brain_only
 fnd6_newqeventv110_teqq:
   dataset: fundamental6
   kind: VECTOR
@@ -16219,7 +16219,7 @@ fnd6_newqeventv110_teqq:
     table: q
     item: teqq
   status:
-  - unvalidated
+  - brain_only
 fnd6_newqeventv110_tfvaq:
   dataset: fundamental6
   kind: VECTOR
@@ -16228,7 +16228,7 @@ fnd6_newqeventv110_tfvaq:
     table: q
     item: tfvaq
   status:
-  - unvalidated
+  - brain_only
 fnd6_newqeventv110_tfvceq:
   dataset: fundamental6
   kind: VECTOR
@@ -16237,7 +16237,7 @@ fnd6_newqeventv110_tfvceq:
     table: q
     item: tfvceq
   status:
-  - unvalidated
+  - brain_only
 fnd6_newqeventv110_tfvlq:
   dataset: fundamental6
   kind: VECTOR
@@ -16246,7 +16246,7 @@ fnd6_newqeventv110_tfvlq:
     table: q
     item: tfvlq
   status:
-  - unvalidated
+  - brain_only
 fnd6_newqeventv110_tstknq:
   dataset: fundamental6
   kind: VECTOR
@@ -16255,7 +16255,7 @@ fnd6_newqeventv110_tstknq:
     table: q
     item: tstknq
   status:
-  - unvalidated
+  - brain_only
 fnd6_newqeventv110_tstkq:
   dataset: fundamental6
   kind: VECTOR
@@ -16264,7 +16264,7 @@ fnd6_newqeventv110_tstkq:
     table: q
     item: tstkq
   status:
-  - unvalidated
+  - brain_only
 fnd6_newqeventv110_txdbaq:
   dataset: fundamental6
   kind: VECTOR
@@ -16273,7 +16273,7 @@ fnd6_newqeventv110_txdbaq:
     table: q
     item: txdbaq
   status:
-  - unvalidated
+  - brain_only
 fnd6_newqeventv110_txdbq:
   dataset: fundamental6
   kind: VECTOR
@@ -16282,7 +16282,7 @@ fnd6_newqeventv110_txdbq:
     table: q
     item: txdbq
   status:
-  - unvalidated
+  - brain_only
 fnd6_newqeventv110_txdiq:
   dataset: fundamental6
   kind: VECTOR
@@ -16291,7 +16291,7 @@ fnd6_newqeventv110_txdiq:
     table: q
     item: txdiq
   status:
-  - unvalidated
+  - brain_only
 fnd6_newqeventv110_txditcq:
   dataset: fundamental6
   kind: VECTOR
@@ -16300,7 +16300,7 @@ fnd6_newqeventv110_txditcq:
     table: q
     item: txditcq
   status:
-  - unvalidated
+  - brain_only
 fnd6_newqeventv110_txpq:
   dataset: fundamental6
   kind: VECTOR
@@ -16309,7 +16309,7 @@ fnd6_newqeventv110_txpq:
     table: q
     item: txpq
   status:
-  - unvalidated
+  - brain_only
 fnd6_newqeventv110_txtq:
   dataset: fundamental6
   kind: VECTOR
@@ -16318,7 +16318,7 @@ fnd6_newqeventv110_txtq:
     table: q
     item: txtq
   status:
-  - unvalidated
+  - brain_only
 fnd6_newqeventv110_txwq:
   dataset: fundamental6
   kind: VECTOR
@@ -16327,7 +16327,7 @@ fnd6_newqeventv110_txwq:
     table: q
     item: txwq
   status:
-  - unvalidated
+  - brain_only
 fnd6_newqeventv110_wcapq:
   dataset: fundamental6
   kind: VECTOR
@@ -16336,7 +16336,7 @@ fnd6_newqeventv110_wcapq:
     table: q
     item: wcapq
   status:
-  - unvalidated
+  - brain_only
 fnd6_newqeventv110_wdaq:
   dataset: fundamental6
   kind: VECTOR
@@ -16345,7 +16345,7 @@ fnd6_newqeventv110_wdaq:
     table: q
     item: wdaq
   status:
-  - unvalidated
+  - brain_only
 fnd6_newqeventv110_wdpq:
   dataset: fundamental6
   kind: VECTOR
@@ -16354,7 +16354,7 @@ fnd6_newqeventv110_wdpq:
     table: q
     item: wdpq
   status:
-  - unvalidated
+  - brain_only
 fnd6_newqeventv110_xidoq:
   dataset: fundamental6
   kind: VECTOR
@@ -16363,7 +16363,7 @@ fnd6_newqeventv110_xidoq:
     table: q
     item: xidoq
   status:
-  - unvalidated
+  - brain_only
 fnd6_newqeventv110_xintq:
   dataset: fundamental6
   kind: VECTOR
@@ -16372,7 +16372,7 @@ fnd6_newqeventv110_xintq:
     table: q
     item: xintq
   status:
-  - unvalidated
+  - brain_only
 fnd6_newqeventv110_xiq:
   dataset: fundamental6
   kind: VECTOR
@@ -16381,7 +16381,7 @@ fnd6_newqeventv110_xiq:
     table: q
     item: xiq
   status:
-  - unvalidated
+  - brain_only
 fnd6_newqeventv110_xoprq:
   dataset: fundamental6
   kind: VECTOR
@@ -16390,7 +16390,7 @@ fnd6_newqeventv110_xoprq:
     table: q
     item: xoprq
   status:
-  - unvalidated
+  - brain_only
 fnd6_newqeventv110_xopt12:
   dataset: fundamental6
   kind: VECTOR
@@ -16399,7 +16399,7 @@ fnd6_newqeventv110_xopt12:
     table: q
     item: xopt12
   status:
-  - unvalidated
+  - brain_only
 fnd6_newqeventv110_xoptd12:
   dataset: fundamental6
   kind: VECTOR
@@ -16408,7 +16408,7 @@ fnd6_newqeventv110_xoptd12:
     table: q
     item: xoptd12
   status:
-  - unvalidated
+  - brain_only
 fnd6_newqeventv110_xoptd12p:
   dataset: fundamental6
   kind: VECTOR
@@ -16417,7 +16417,7 @@ fnd6_newqeventv110_xoptd12p:
     table: q
     item: xoptd12p
   status:
-  - unvalidated
+  - brain_only
 fnd6_newqeventv110_xoptdq:
   dataset: fundamental6
   kind: VECTOR
@@ -16426,7 +16426,7 @@ fnd6_newqeventv110_xoptdq:
     table: q
     item: xoptdq
   status:
-  - unvalidated
+  - brain_only
 fnd6_newqeventv110_xoptdqp:
   dataset: fundamental6
   kind: VECTOR
@@ -16435,7 +16435,7 @@ fnd6_newqeventv110_xoptdqp:
     table: q
     item: xoptdqp
   status:
-  - unvalidated
+  - brain_only
 fnd6_newqeventv110_xopteps12:
   dataset: fundamental6
   kind: VECTOR
@@ -16444,7 +16444,7 @@ fnd6_newqeventv110_xopteps12:
     table: q
     item: xopteps12
   status:
-  - unvalidated
+  - brain_only
 fnd6_newqeventv110_xoptepsp12:
   dataset: fundamental6
   kind: VECTOR
@@ -16453,7 +16453,7 @@ fnd6_newqeventv110_xoptepsp12:
     table: q
     item: xoptepsp12
   status:
-  - unvalidated
+  - brain_only
 fnd6_newqeventv110_xoptepsq:
   dataset: fundamental6
   kind: VECTOR
@@ -16462,7 +16462,7 @@ fnd6_newqeventv110_xoptepsq:
     table: q
     item: xoptepsq
   status:
-  - unvalidated
+  - brain_only
 fnd6_newqeventv110_xoptepsqp:
   dataset: fundamental6
   kind: VECTOR
@@ -16471,7 +16471,7 @@ fnd6_newqeventv110_xoptepsqp:
     table: q
     item: xoptepsqp
   status:
-  - unvalidated
+  - brain_only
 fnd6_newqeventv110_xoptq:
   dataset: fundamental6
   kind: VECTOR
@@ -16480,7 +16480,7 @@ fnd6_newqeventv110_xoptq:
     table: q
     item: xoptq
   status:
-  - unvalidated
+  - brain_only
 fnd6_newqeventv110_xoptqp:
   dataset: fundamental6
   kind: VECTOR
@@ -16489,7 +16489,7 @@ fnd6_newqeventv110_xoptqp:
     table: q
     item: xoptqp
   status:
-  - unvalidated
+  - brain_only
 fnd6_newqeventv110_xrdq:
   dataset: fundamental6
   kind: VECTOR
@@ -16498,7 +16498,7 @@ fnd6_newqeventv110_xrdq:
     table: q
     item: xrdq
   status:
-  - unvalidated
+  - brain_only
 fnd6_newqeventv110_xsgaq:
   dataset: fundamental6
   kind: VECTOR
@@ -16507,7 +16507,7 @@ fnd6_newqeventv110_xsgaq:
     table: q
     item: xsgaq
   status:
-  - unvalidated
+  - brain_only
 fnd6_newqv1300_acomincq:
   dataset: fundamental6
   kind: MATRIX
@@ -17461,7 +17461,7 @@ fnd6_niadj:
     table: a
     item: niadj
   status:
-  - unvalidated
+  - approximated
 fnd6_nis:
   dataset: fundamental6
   kind: VECTOR
@@ -17477,7 +17477,7 @@ fnd6_nopio:
     table: a
     item: nopio
   status:
-  - unvalidated
+  - approximated
 fnd6_nopxs:
   dataset: fundamental6
   kind: VECTOR
@@ -17493,7 +17493,7 @@ fnd6_np:
     table: a
     item: np
   status:
-  - unvalidated
+  - approximated
 fnd6_npq:
   dataset: fundamental6
   kind: MATRIX
@@ -17502,7 +17502,7 @@ fnd6_npq:
     table: q
     item: npq
   status:
-  - unvalidated
+  - approximated
 fnd6_nxints:
   dataset: fundamental6
   kind: VECTOR
@@ -17553,7 +17553,7 @@ fnd6_oprepsx:
     table: a
     item: oprepsx
   status:
-  - unvalidated
+  - approximated
 fnd6_ops:
   dataset: fundamental6
   kind: VECTOR
@@ -17569,7 +17569,7 @@ fnd6_optca:
     table: a
     item: optca
   status:
-  - unvalidated
+  - approximated
 fnd6_optdr:
   dataset: fundamental6
   kind: MATRIX
@@ -17578,7 +17578,7 @@ fnd6_optdr:
     table: a
     item: optdr
   status:
-  - unvalidated
+  - approximated
 fnd6_optdrq:
   dataset: fundamental6
   kind: MATRIX
@@ -17587,7 +17587,7 @@ fnd6_optdrq:
     table: q
     item: optdrq
   status:
-  - unvalidated
+  - approximated
 fnd6_optex:
   dataset: fundamental6
   kind: MATRIX
@@ -17596,7 +17596,7 @@ fnd6_optex:
     table: a
     item: optex
   status:
-  - unvalidated
+  - approximated
 fnd6_optfvgr:
   dataset: fundamental6
   kind: MATRIX
@@ -17605,7 +17605,7 @@ fnd6_optfvgr:
     table: a
     item: optfvgr
   status:
-  - unvalidated
+  - approximated
 fnd6_optgr:
   dataset: fundamental6
   kind: MATRIX
@@ -17614,7 +17614,7 @@ fnd6_optgr:
     table: a
     item: optgr
   status:
-  - unvalidated
+  - approximated
 fnd6_optlife:
   dataset: fundamental6
   kind: MATRIX
@@ -17623,7 +17623,7 @@ fnd6_optlife:
     table: a
     item: optlife
   status:
-  - unvalidated
+  - approximated
 fnd6_optlifeq:
   dataset: fundamental6
   kind: MATRIX
@@ -17632,7 +17632,7 @@ fnd6_optlifeq:
     table: q
     item: optlifeq
   status:
-  - unvalidated
+  - approximated
 fnd6_optosby:
   dataset: fundamental6
   kind: MATRIX
@@ -17641,7 +17641,7 @@ fnd6_optosby:
     table: a
     item: optosby
   status:
-  - unvalidated
+  - approximated
 fnd6_optosey:
   dataset: fundamental6
   kind: MATRIX
@@ -17650,7 +17650,7 @@ fnd6_optosey:
     table: a
     item: optosey
   status:
-  - unvalidated
+  - approximated
 fnd6_optprcby:
   dataset: fundamental6
   kind: MATRIX
@@ -17659,7 +17659,7 @@ fnd6_optprcby:
     table: a
     item: optprcby
   status:
-  - unvalidated
+  - approximated
 fnd6_optprcca:
   dataset: fundamental6
   kind: MATRIX
@@ -17668,7 +17668,7 @@ fnd6_optprcca:
     table: a
     item: optprcca
   status:
-  - unvalidated
+  - approximated
 fnd6_optprcex:
   dataset: fundamental6
   kind: MATRIX
@@ -17677,7 +17677,7 @@ fnd6_optprcex:
     table: a
     item: optprcex
   status:
-  - unvalidated
+  - approximated
 fnd6_optprcey:
   dataset: fundamental6
   kind: MATRIX
@@ -17686,7 +17686,7 @@ fnd6_optprcey:
     table: a
     item: optprcey
   status:
-  - unvalidated
+  - approximated
 fnd6_optprcgr:
   dataset: fundamental6
   kind: MATRIX
@@ -17695,7 +17695,7 @@ fnd6_optprcgr:
     table: a
     item: optprcgr
   status:
-  - unvalidated
+  - approximated
 fnd6_optprcwa:
   dataset: fundamental6
   kind: MATRIX
@@ -17704,7 +17704,7 @@ fnd6_optprcwa:
     table: a
     item: optprcwa
   status:
-  - unvalidated
+  - approximated
 fnd6_optrfr:
   dataset: fundamental6
   kind: MATRIX
@@ -17713,7 +17713,7 @@ fnd6_optrfr:
     table: a
     item: optrfr
   status:
-  - unvalidated
+  - approximated
 fnd6_optvol:
   dataset: fundamental6
   kind: MATRIX
@@ -17722,7 +17722,7 @@ fnd6_optvol:
     table: a
     item: optvol
   status:
-  - unvalidated
+  - approximated
 fnd6_optvolq:
   dataset: fundamental6
   kind: MATRIX
@@ -17731,7 +17731,7 @@ fnd6_optvolq:
     table: q
     item: optvolq
   status:
-  - unvalidated
+  - approximated
 fnd6_pidom:
   dataset: fundamental6
   kind: MATRIX
@@ -17740,7 +17740,7 @@ fnd6_pidom:
     table: a
     item: pidom
   status:
-  - unvalidated
+  - approximated
 fnd6_pifo:
   dataset: fundamental6
   kind: MATRIX
@@ -17749,7 +17749,7 @@ fnd6_pifo:
     table: a
     item: pifo
   status:
-  - unvalidated
+  - approximated
 fnd6_pncdq:
   dataset: fundamental6
   kind: MATRIX
@@ -17758,7 +17758,7 @@ fnd6_pncdq:
     table: q
     item: pncdq
   status:
-  - unvalidated
+  - approximated
 fnd6_pncepsq:
   dataset: fundamental6
   kind: MATRIX
@@ -17767,7 +17767,7 @@ fnd6_pncepsq:
     table: q
     item: pncepsq
   status:
-  - unvalidated
+  - approximated
 fnd6_pnrsho:
   dataset: fundamental6
   kind: MATRIX
@@ -17776,7 +17776,7 @@ fnd6_pnrsho:
     table: a
     item: pnrsho
   status:
-  - unvalidated
+  - approximated
 fnd6_ppents:
   dataset: fundamental6
   kind: VECTOR
@@ -17792,7 +17792,7 @@ fnd6_ppeveb:
     table: a
     item: ppeveb
   status:
-  - unvalidated
+  - approximated
 fnd6_prcc:
   dataset: fundamental6
   kind: MATRIX
@@ -17843,7 +17843,7 @@ fnd6_prstkc:
     table: a
     item: prstkc
   status:
-  - unvalidated
+  - approximated
 fnd6_pstkc:
   dataset: fundamental6
   kind: MATRIX
@@ -17852,7 +17852,7 @@ fnd6_pstkc:
     table: a
     item: pstkc
   status:
-  - unvalidated
+  - approximated
 fnd6_pstkl:
   dataset: fundamental6
   kind: MATRIX
@@ -17861,7 +17861,7 @@ fnd6_pstkl:
     table: a
     item: pstkl
   status:
-  - unvalidated
+  - approximated
 fnd6_pstkrv:
   dataset: fundamental6
   kind: MATRIX
@@ -17870,7 +17870,7 @@ fnd6_pstkrv:
     table: a
     item: pstkrv
   status:
-  - unvalidated
+  - approximated
 fnd6_ptis:
   dataset: fundamental6
   kind: VECTOR
@@ -17907,7 +17907,7 @@ fnd6_rea:
     table: a
     item: rea
   status:
-  - unvalidated
+  - approximated
 fnd6_reajo:
   dataset: fundamental6
   kind: MATRIX
@@ -17916,7 +17916,7 @@ fnd6_reajo:
     table: a
     item: reajo
   status:
-  - unvalidated
+  - approximated
 fnd6_recco:
   dataset: fundamental6
   kind: MATRIX
@@ -17925,7 +17925,7 @@ fnd6_recco:
     table: a
     item: recco
   status:
-  - unvalidated
+  - approximated
 fnd6_recd:
   dataset: fundamental6
   kind: MATRIX
@@ -17934,7 +17934,7 @@ fnd6_recd:
     table: a
     item: recd
   status:
-  - unvalidated
+  - approximated
 fnd6_recta:
   dataset: fundamental6
   kind: MATRIX
@@ -17943,7 +17943,7 @@ fnd6_recta:
     table: a
     item: recta
   status:
-  - unvalidated
+  - approximated
 fnd6_rectr:
   dataset: fundamental6
   kind: MATRIX
@@ -17952,7 +17952,7 @@ fnd6_rectr:
     table: a
     item: rectr
   status:
-  - unvalidated
+  - approximated
 fnd6_revts:
   dataset: fundamental6
   kind: VECTOR
@@ -17989,7 +17989,7 @@ fnd6_siv:
     table: a
     item: siv
   status:
-  - unvalidated
+  - approximated
 fnd6_snms:
   dataset: fundamental6
   kind: VECTOR
@@ -18005,7 +18005,7 @@ fnd6_spce:
     table: a
     item: spce
   status:
-  - unvalidated
+  - approximated
 fnd6_spis:
   dataset: fundamental6
   kind: VECTOR
@@ -18021,7 +18021,7 @@ fnd6_sppe:
     table: a
     item: sppe
   status:
-  - unvalidated
+  - approximated
 fnd6_sppiv:
   dataset: fundamental6
   kind: MATRIX
@@ -18030,7 +18030,7 @@ fnd6_sppiv:
     table: a
     item: sppiv
   status:
-  - unvalidated
+  - approximated
 fnd6_sstk:
   dataset: fundamental6
   kind: MATRIX
@@ -18039,7 +18039,7 @@ fnd6_sstk:
     table: a
     item: sstk
   status:
-  - unvalidated
+  - approximated
 fnd6_state:
   dataset: fundamental6
   kind: MATRIX
@@ -18055,7 +18055,7 @@ fnd6_stkcpa:
     table: a
     item: stkcpa
   status:
-  - unvalidated
+  - approximated
 fnd6_stype:
   dataset: fundamental6
   kind: VECTOR
@@ -18071,7 +18071,7 @@ fnd6_teq:
     table: a
     item: teq
   status:
-  - unvalidated
+  - approximated
 fnd6_tfva:
   dataset: fundamental6
   kind: MATRIX
@@ -18080,7 +18080,7 @@ fnd6_tfva:
     table: a
     item: tfva
   status:
-  - unvalidated
+  - approximated
 fnd6_tfvce:
   dataset: fundamental6
   kind: MATRIX
@@ -18089,7 +18089,7 @@ fnd6_tfvce:
     table: a
     item: tfvce
   status:
-  - unvalidated
+  - approximated
 fnd6_tfvl:
   dataset: fundamental6
   kind: MATRIX
@@ -18098,7 +18098,7 @@ fnd6_tfvl:
     table: a
     item: tfvl
   status:
-  - unvalidated
+  - approximated
 fnd6_tlcf:
   dataset: fundamental6
   kind: MATRIX
@@ -18107,7 +18107,7 @@ fnd6_tlcf:
     table: a
     item: tlcf
   status:
-  - unvalidated
+  - approximated
 fnd6_tstkc:
   dataset: fundamental6
   kind: MATRIX
@@ -18116,7 +18116,7 @@ fnd6_tstkc:
     table: a
     item: tstkc
   status:
-  - unvalidated
+  - approximated
 fnd6_txbco:
   dataset: fundamental6
   kind: MATRIX
@@ -18125,7 +18125,7 @@ fnd6_txbco:
     table: a
     item: txbco
   status:
-  - unvalidated
+  - approximated
 fnd6_txbcof:
   dataset: fundamental6
   kind: MATRIX
@@ -18134,7 +18134,7 @@ fnd6_txbcof:
     table: a
     item: txbcof
   status:
-  - unvalidated
+  - approximated
 fnd6_txc:
   dataset: fundamental6
   kind: MATRIX
@@ -18143,7 +18143,7 @@ fnd6_txc:
     table: a
     item: txc
   status:
-  - unvalidated
+  - approximated
 fnd6_txdba:
   dataset: fundamental6
   kind: MATRIX
@@ -18152,7 +18152,7 @@ fnd6_txdba:
     table: a
     item: txdba
   status:
-  - unvalidated
+  - approximated
 fnd6_txdbca:
   dataset: fundamental6
   kind: MATRIX
@@ -18161,7 +18161,7 @@ fnd6_txdbca:
     table: a
     item: txdbca
   status:
-  - unvalidated
+  - approximated
 fnd6_txdbcl:
   dataset: fundamental6
   kind: MATRIX
@@ -18170,7 +18170,7 @@ fnd6_txdbcl:
     table: a
     item: txdbcl
   status:
-  - unvalidated
+  - approximated
 fnd6_txdbclq:
   dataset: fundamental6
   kind: MATRIX
@@ -18179,7 +18179,7 @@ fnd6_txdbclq:
     table: q
     item: txdbclq
   status:
-  - unvalidated
+  - approximated
 fnd6_txdc:
   dataset: fundamental6
   kind: MATRIX
@@ -18188,7 +18188,7 @@ fnd6_txdc:
     table: a
     item: txdc
   status:
-  - unvalidated
+  - approximated
 fnd6_txdfed:
   dataset: fundamental6
   kind: MATRIX
@@ -18197,7 +18197,7 @@ fnd6_txdfed:
     table: a
     item: txdfed
   status:
-  - unvalidated
+  - approximated
 fnd6_txdfo:
   dataset: fundamental6
   kind: MATRIX
@@ -18206,7 +18206,7 @@ fnd6_txdfo:
     table: a
     item: txdfo
   status:
-  - unvalidated
+  - approximated
 fnd6_txdi:
   dataset: fundamental6
   kind: MATRIX
@@ -18215,7 +18215,7 @@ fnd6_txdi:
     table: a
     item: txdi
   status:
-  - unvalidated
+  - approximated
 fnd6_txds:
   dataset: fundamental6
   kind: MATRIX
@@ -18224,7 +18224,7 @@ fnd6_txds:
     table: a
     item: txds
   status:
-  - unvalidated
+  - approximated
 fnd6_txfed:
   dataset: fundamental6
   kind: MATRIX
@@ -18233,7 +18233,7 @@ fnd6_txfed:
     table: a
     item: txfed
   status:
-  - unvalidated
+  - approximated
 fnd6_txfo:
   dataset: fundamental6
   kind: MATRIX
@@ -18242,7 +18242,7 @@ fnd6_txfo:
     table: a
     item: txfo
   status:
-  - unvalidated
+  - approximated
 fnd6_txndb:
   dataset: fundamental6
   kind: MATRIX
@@ -18251,7 +18251,7 @@ fnd6_txndb:
     table: a
     item: txndb
   status:
-  - unvalidated
+  - approximated
 fnd6_txndba:
   dataset: fundamental6
   kind: MATRIX
@@ -18260,7 +18260,7 @@ fnd6_txndba:
     table: a
     item: txndba
   status:
-  - unvalidated
+  - approximated
 fnd6_txndbl:
   dataset: fundamental6
   kind: MATRIX
@@ -18269,7 +18269,7 @@ fnd6_txndbl:
     table: a
     item: txndbl
   status:
-  - unvalidated
+  - approximated
 fnd6_txndbr:
   dataset: fundamental6
   kind: MATRIX
@@ -18278,7 +18278,7 @@ fnd6_txndbr:
     table: a
     item: txndbr
   status:
-  - unvalidated
+  - approximated
 fnd6_txo:
   dataset: fundamental6
   kind: MATRIX
@@ -18287,7 +18287,7 @@ fnd6_txo:
     table: a
     item: txo
   status:
-  - unvalidated
+  - approximated
 fnd6_txpd:
   dataset: fundamental6
   kind: MATRIX
@@ -18296,7 +18296,7 @@ fnd6_txpd:
     table: a
     item: txpd
   status:
-  - unvalidated
+  - approximated
 fnd6_txr:
   dataset: fundamental6
   kind: MATRIX
@@ -18305,7 +18305,7 @@ fnd6_txr:
     table: a
     item: txr
   status:
-  - unvalidated
+  - approximated
 fnd6_txs:
   dataset: fundamental6
   kind: MATRIX
@@ -18314,7 +18314,7 @@ fnd6_txs:
     table: a
     item: txs
   status:
-  - unvalidated
+  - approximated
 fnd6_txts:
   dataset: fundamental6
   kind: VECTOR
@@ -18330,7 +18330,7 @@ fnd6_txtubadjust:
     table: a
     item: txtubadjust
   status:
-  - unvalidated
+  - approximated
 fnd6_txtubbegin:
   dataset: fundamental6
   kind: MATRIX
@@ -18339,7 +18339,7 @@ fnd6_txtubbegin:
     table: a
     item: txtubbegin
   status:
-  - unvalidated
+  - approximated
 fnd6_txtubend:
   dataset: fundamental6
   kind: MATRIX
@@ -18348,7 +18348,7 @@ fnd6_txtubend:
     table: a
     item: txtubend
   status:
-  - unvalidated
+  - approximated
 fnd6_txtubposdec:
   dataset: fundamental6
   kind: MATRIX
@@ -18357,7 +18357,7 @@ fnd6_txtubposdec:
     table: a
     item: txtubposdec
   status:
-  - unvalidated
+  - approximated
 fnd6_txtubposinc:
   dataset: fundamental6
   kind: MATRIX
@@ -18366,7 +18366,7 @@ fnd6_txtubposinc:
     table: a
     item: txtubposinc
   status:
-  - unvalidated
+  - approximated
 fnd6_txtubpospdec:
   dataset: fundamental6
   kind: MATRIX
@@ -18375,7 +18375,7 @@ fnd6_txtubpospdec:
     table: a
     item: txtubpospdec
   status:
-  - unvalidated
+  - approximated
 fnd6_txtubpospinc:
   dataset: fundamental6
   kind: MATRIX
@@ -18384,7 +18384,7 @@ fnd6_txtubpospinc:
     table: a
     item: txtubpospinc
   status:
-  - unvalidated
+  - approximated
 fnd6_txtubsettle:
   dataset: fundamental6
   kind: MATRIX
@@ -18393,7 +18393,7 @@ fnd6_txtubsettle:
     table: a
     item: txtubsettle
   status:
-  - unvalidated
+  - approximated
 fnd6_txtubsoflimit:
   dataset: fundamental6
   kind: MATRIX
@@ -18402,7 +18402,7 @@ fnd6_txtubsoflimit:
     table: a
     item: txtubsoflimit
   status:
-  - unvalidated
+  - approximated
 fnd6_txtubtxtr:
   dataset: fundamental6
   kind: MATRIX
@@ -18418,7 +18418,7 @@ fnd6_txtubxintbs:
     table: a
     item: txtubxintbs
   status:
-  - unvalidated
+  - approximated
 fnd6_txtubxintis:
   dataset: fundamental6
   kind: MATRIX
@@ -18427,7 +18427,7 @@ fnd6_txtubxintis:
     table: a
     item: txtubxintis
   status:
-  - unvalidated
+  - approximated
 fnd6_txw:
   dataset: fundamental6
   kind: MATRIX
@@ -18436,7 +18436,7 @@ fnd6_txw:
     table: a
     item: txw
   status:
-  - unvalidated
+  - approximated
 fnd6_txws:
   dataset: fundamental6
   kind: VECTOR
@@ -18459,7 +18459,7 @@ fnd6_xacc:
     table: a
     item: xacc
   status:
-  - unvalidated
+  - approximated
 fnd6_xaccq:
   dataset: fundamental6
   kind: MATRIX
@@ -18468,7 +18468,7 @@ fnd6_xaccq:
     table: q
     item: xaccq
   status:
-  - unvalidated
+  - approximated
 fnd6_xad:
   dataset: fundamental6
   kind: MATRIX
@@ -18477,7 +18477,7 @@ fnd6_xad:
     table: a
     item: xad
   status:
-  - unvalidated
+  - approximated
 fnd6_xidos:
   dataset: fundamental6
   kind: VECTOR
@@ -18493,7 +18493,7 @@ fnd6_xintopt:
     table: a
     item: xintopt
   status:
-  - unvalidated
+  - approximated
 fnd6_xints:
   dataset: fundamental6
   kind: VECTOR
@@ -18509,7 +18509,7 @@ fnd6_xopr:
     table: a
     item: xopr
   status:
-  - unvalidated
+  - approximated
 fnd6_xpp:
   dataset: fundamental6
   kind: MATRIX
@@ -18518,7 +18518,7 @@ fnd6_xpp:
     table: a
     item: xpp
   status:
-  - unvalidated
+  - approximated
 fnd6_xpr:
   dataset: fundamental6
   kind: MATRIX
@@ -18527,7 +18527,7 @@ fnd6_xpr:
     table: a
     item: xpr
   status:
-  - unvalidated
+  - approximated
 fnd6_xrent:
   dataset: fundamental6
   kind: MATRIX
@@ -18536,7 +18536,7 @@ fnd6_xrent:
     table: a
     item: xrent
   status:
-  - unvalidated
+  - approximated
 fnd6_xsgas:
   dataset: fundamental6
   kind: VECTOR
@@ -18751,7 +18751,7 @@ beta_last_30_days_spy:
     window: 30
     form: share
   status:
-  - approximated
+  - replicated
 beta_last_360_days_spy:
   dataset: model51
   kind: MATRIX
@@ -18761,7 +18761,7 @@ beta_last_360_days_spy:
     window: 360
     form: share
   status:
-  - approximated
+  - replicated
 beta_last_60_days_spy:
   dataset: model51
   kind: MATRIX
@@ -18771,7 +18771,7 @@ beta_last_60_days_spy:
     window: 60
     form: share
   status:
-  - approximated
+  - replicated
 beta_last_90_days_spy:
   dataset: model51
   kind: MATRIX
@@ -18781,7 +18781,7 @@ beta_last_90_days_spy:
     window: 90
     form: share
   status:
-  - approximated
+  - replicated
 correlation_last_30_days_spy:
   dataset: model51
   kind: MATRIX
@@ -18791,7 +18791,7 @@ correlation_last_30_days_spy:
     window: 30
     form: share
   status:
-  - unvalidated
+  - replicated
 correlation_last_360_days_spy:
   dataset: model51
   kind: MATRIX
@@ -18801,7 +18801,7 @@ correlation_last_360_days_spy:
     window: 360
     form: share
   status:
-  - unvalidated
+  - replicated
 correlation_last_60_days_spy:
   dataset: model51
   kind: MATRIX
@@ -18811,7 +18811,7 @@ correlation_last_60_days_spy:
     window: 60
     form: share
   status:
-  - unvalidated
+  - replicated
 correlation_last_90_days_spy:
   dataset: model51
   kind: MATRIX
@@ -18821,7 +18821,7 @@ correlation_last_90_days_spy:
     window: 90
     form: share
   status:
-  - unvalidated
+  - replicated
 systematic_risk_last_30_days:
   dataset: model51
   kind: MATRIX
@@ -18831,7 +18831,7 @@ systematic_risk_last_30_days:
     window: 30
     form: variance
   status:
-  - unvalidated
+  - approximated
 systematic_risk_last_360_days:
   dataset: model51
   kind: MATRIX
@@ -18841,7 +18841,7 @@ systematic_risk_last_360_days:
     window: 360
     form: variance
   status:
-  - unvalidated
+  - approximated
 systematic_risk_last_60_days:
   dataset: model51
   kind: MATRIX
@@ -18851,7 +18851,7 @@ systematic_risk_last_60_days:
     window: 60
     form: variance
   status:
-  - unvalidated
+  - approximated
 systematic_risk_last_90_days:
   dataset: model51
   kind: MATRIX
@@ -18861,7 +18861,7 @@ systematic_risk_last_90_days:
     window: 90
     form: variance
   status:
-  - unvalidated
+  - approximated
 unsystematic_risk_last_30_days:
   dataset: model51
   kind: MATRIX
@@ -18869,9 +18869,9 @@ unsystematic_risk_last_30_days:
   params:
     kind: unsystematic
     window: 30
-    form: share
+    form: variance
   status:
-  - unvalidated
+  - brain_only
 unsystematic_risk_last_360_days:
   dataset: model51
   kind: MATRIX
@@ -18879,9 +18879,9 @@ unsystematic_risk_last_360_days:
   params:
     kind: unsystematic
     window: 360
-    form: share
+    form: variance
   status:
-  - unvalidated
+  - brain_only
 unsystematic_risk_last_60_days:
   dataset: model51
   kind: MATRIX
@@ -18889,9 +18889,9 @@ unsystematic_risk_last_60_days:
   params:
     kind: unsystematic
     window: 60
-    form: share
+    form: variance
   status:
-  - unvalidated
+  - brain_only
 unsystematic_risk_last_90_days:
   dataset: model51
   kind: MATRIX
@@ -18899,6 +18899,6 @@ unsystematic_risk_last_90_days:
   params:
     kind: unsystematic
     window: 90
-    form: share
+    form: variance
   status:
-  - unvalidated
+  - brain_only
