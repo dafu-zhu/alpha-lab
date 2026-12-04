@@ -137,7 +137,10 @@ def combine_manifests(manifests: Sequence[pl.DataFrame]) -> pl.DataFrame:
     gone: set[str] = set()
     if "supersedes" in df.columns:
         for cell in df["supersedes"].drop_nulls():
-            gone |= {x.strip() for x in cell.split(",") if x.strip()}
+            gone |= {x.strip() for x in str(cell).split(",") if x.strip()}
+    unknown = sorted(gone - set(df["id"]))
+    if unknown:
+        raise ValueError(f"superseded probe ids in no batch: {', '.join(unknown)}")
     return df.filter(~pl.col("id").is_in(sorted(gone)))
 
 
@@ -173,21 +176,27 @@ def _status(c: float) -> str:
     return "fail" if c < APPROXIMATED_CORR else "replicated" if c >= REPLICATED_CORR else "approximated"
 
 
-def _decided(fits: Sequence, manifest: pl.DataFrame) -> dict[str, float]:
-    """field -> the worse of its probes' finite PnL correlations, for the fields a score decides: any finite
-    correlation below ``APPROXIMATED_CORR`` (fail), or every probe finite. A probe with no fit (not simulated) or a
-    nan correlation (BRAIN's PnL empty or flat, ours flat, or local inputs missing) otherwise leaves its field
-    undecided (absent)."""
+def _worst(fits: Sequence, manifest: pl.DataFrame) -> tuple[dict[str, float], set[str]]:
+    """(field -> the worse of its probes' finite PnL correlations, fields with a probe that has none). A probe with
+    no fit (not simulated) or a nan correlation (BRAIN's PnL empty or flat, ours flat, or local inputs missing) has
+    no finite correlation."""
     corr = {f.id: _corr(f) for f in fits}
     worst: dict[str, float] = {}
-    unscored: set[str] = set()
+    partial: set[str] = set()
     for pid, field in manifest.select("id", "field").iter_rows():
         c = corr.get(pid, math.nan)
         if not math.isfinite(c):
-            unscored.add(field)
+            partial.add(field)
             continue
         worst[field] = min(worst.get(field, math.inf), c)
-    return {f: c for f, c in worst.items() if c < APPROXIMATED_CORR or f not in unscored}
+    return worst, partial
+
+
+def _decided(fits: Sequence, manifest: pl.DataFrame) -> dict[str, float]:
+    """field -> worse finite correlation, for the fields a score decides on their own: any finite correlation below
+    ``APPROXIMATED_CORR`` (fail), or every probe finite. Otherwise undecided (absent)."""
+    worst, partial = _worst(fits, manifest)
+    return {f: c for f, c in worst.items() if c < APPROXIMATED_CORR or f not in partial}
 
 
 def score_probes(fits: Sequence, manifest: pl.DataFrame) -> dict[str, str]:
@@ -196,20 +205,23 @@ def score_probes(fits: Sequence, manifest: pl.DataFrame) -> dict[str, str]:
 
 
 def score_families(specs: dict[str, FieldSpec], fits: Sequence, manifest: pl.DataFrame) -> dict[str, str]:
-    """``score_probes`` judged per family: every decided field of a family (``family_key``) gets the status of the
-    MEDIAN of the family's decided fields' worse-probe correlations (user ruling 2026-12-04: a family is judged by its
-    typical field, not by its weakest one; a single-field family is its field). A field that is not a built field of
-    ``specs`` keeps its own status."""
+    """Statuses judged per family (user ruling 2026-12-04: a family is judged by its typical field, not by its
+    weakest one). The MEDIAN of the worse-probe correlations of a family's (``family_key``) completely scored fields
+    (every probe finite) sets the status of each of its fields that has a finite probe. A family without a completely
+    scored field, and a field that is not a built field of ``specs``, fall back to ``_decided`` field by field."""
+    worst, partial = _worst(fits, manifest)
     decided = _decided(fits, manifest)
+
+    def key(f: str) -> tuple | None:
+        return family_key(specs[f]) if f in specs and _buildable(specs[f]) else None
+
     fams: dict[tuple, list[float]] = {}
-    for f, c in decided.items():
-        if f in specs and _buildable(specs[f]):
-            fams.setdefault(family_key(specs[f]), []).append(c)
+    for f, c in worst.items():
+        if f not in partial and key(f) is not None:
+            fams.setdefault(key(f), []).append(c)
     median = {k: statistics.median(v) for k, v in fams.items()}
-    out = {}
-    for f, c in decided.items():
-        k = family_key(specs[f]) if f in specs and _buildable(specs[f]) else None
-        out[f] = _status(median[k] if k in median else c)
+    out = {f: _status(median[key(f)]) for f in worst if key(f) in median}
+    out |= {f: _status(c) for f, c in decided.items() if f not in out}
     return out
 
 
@@ -245,8 +257,8 @@ def probe_notes(fits: Sequence, manifest: pl.DataFrame, brain: Mapping,
 
 
 def apply_statuses(specs: dict[str, FieldSpec], scores: dict[str, str]) -> dict[str, FieldSpec]:
-    """Family-wide statuses: a family takes the worst status among its probed fields; any failure leaves the
-    whole family unchanged (a fix round follows). ``history_only`` is kept. A field whose family or status holds
+    """Family-wide statuses: a family takes the worst status among its probed fields; a failing family goes back
+    to ``unvalidated`` (a fix round follows; an earlier passing status no longer holds). ``history_only`` is kept. A field whose family or status holds
     ``brain_only`` is never given a validity status (and its score, if any, is ignored)."""
     fam: dict[tuple, str] = {}
     for fid, st in scores.items():
@@ -257,8 +269,9 @@ def apply_statuses(specs: dict[str, FieldSpec], scores: dict[str, str]) -> dict[
     out = {}
     for fid, s in specs.items():
         st = fam.get(family_key(s)) if _buildable(s) else None
-        if st in ("replicated", "approximated"):
-            s = replace(s, status=(st, *[x for x in s.status if x not in _VALIDITY]))
+        if st is not None:
+            head = st if st in ("replicated", "approximated") else "unvalidated"
+            s = replace(s, status=(head, *[x for x in s.status if x not in _VALIDITY]))
         out[fid] = s
     return out
 

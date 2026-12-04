@@ -316,6 +316,8 @@ def _configure_fields_probes(parser) -> None:
     parser.add_argument("--prefix", default="F", help="Probe id prefix (default F; use another for a follow-up)")
     parser.add_argument("--supersedes", default=None,
                         help="Comma-separated probe ids this batch replaces when scored together with theirs")
+    parser.add_argument("--force", action="store_true",
+                        help="Rewrite an existing batch (its BRAIN results would no longer match its expressions)")
 
 
 def _configure_fields_score(parser) -> None:
@@ -331,6 +333,14 @@ def _cmd_fields_probes(args) -> int:
     from alphalab.sim.calibrate import CALIB_DIR
 
     catalog = CALIB_DIR.parent / "brain_fields" / "usa_d1_top3000_fields.csv"
+    out = CALIB_DIR / f"{args.batch}.csv"
+    if (out.exists() or (CALIB_DIR / args.batch).exists()) and not args.force:
+        print(f"{out} (or its results folder) exists: BRAIN results are matched to a manifest's expressions, so it "
+              "is never rewritten; choose another --batch, or --force")
+        return 1
+    if args.fields and args.prefix == "F":
+        print("a follow-up batch (--fields) needs its own --prefix (F is batch 6's): ids must not collide")
+        return 1
     only = [f.strip() for f in args.fields.split(",") if f.strip()] if args.fields else None
     manifest = probe_manifest(load_field_map(), catalog, per_family=args.per_family, only=only, prefix=args.prefix,
                               supersedes=args.supersedes)

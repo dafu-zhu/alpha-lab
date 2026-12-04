@@ -184,3 +184,19 @@ def test_window_is_calendar_days_across_a_gap(tmp_path):
     row = last - min(i for i, d in enumerate(dates) if d.year == 2020)
     got = out["beta_30_share"][str(STOCK)][row]
     assert abs(got - np.cov(x, y)[0, 1] / np.var(x, ddof=1)) < 1e-9
+
+
+def test_window_reaching_before_the_history_is_null(tmp_path):
+    """Where (d - w days, d] starts before the first returns row, the window is incomplete: null, never a value from
+    the few rows present."""
+    spy, stock = synthetic(300)
+    df = make(spy.tolist(), stock.tolist())  # history starts 2019-01-01
+    _, out = run(df, [spec("beta", 360), spec("beta", 30)], tmp_path, year=2019)
+    first = dt.date(2019, 1, 1)
+    b360 = out["beta_360_share"].select("date", pl.col(str(STOCK)).alias("b"))
+    early = b360.filter(pl.col("date") < first + dt.timedelta(days=360))  # window opens before the history
+    assert early.height > 250 and early["b"].null_count() == early.height
+    assert b360.filter(pl.col("date") >= first + dt.timedelta(days=360))["b"].null_count() == 0  # 2019-12-27 on
+    b30 = out["beta_30_share"].select("date", pl.col(str(STOCK)).alias("b"))
+    assert b30.filter(pl.col("date") < first + dt.timedelta(days=30))["b"].null_count() ==         b30.filter(pl.col("date") < first + dt.timedelta(days=30)).height
+    assert b30.filter(pl.col("date") >= first + dt.timedelta(days=31))["b"].null_count() == 0

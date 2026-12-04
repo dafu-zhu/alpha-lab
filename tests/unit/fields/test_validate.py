@@ -378,10 +378,54 @@ def test_family_status_is_the_median_of_its_fields_worst_probes():
     corr = {"a1": 0.98, "a2": 0.85, "b1": 0.99, "b2": 0.85, "c1": 0.99, "c2": 0.73,  # median of worst = 0.85
             "d1": 0.99, "d2": 0.99, "e1": 0.50, "e2": 0.99,  # median (0.99 + 0.50) / 2 < 0.80
             "s1": 0.99, "s2": 0.79,  # a single field: its worst probe decides
-            "u1": math.nan, "u2": 0.99}  # a nan probe and nothing below 0.80: unscored, out of the median
+            "u1": math.nan, "u2": 0.99}  # a nan probe: out of the median, takes its family's status
     got = score_families(specs, _fits(man, corr), man)
-    assert {f: got[f] for f in ("a", "b", "c")} == dict.fromkeys(("a", "b", "c"), "approximated") and "u" not in got
+    assert {f: got[f] for f in ("a", "b", "c", "u")} == dict.fromkeys(("a", "b", "c", "u"), "approximated")
     assert got["d"] == got["e"] == "fail" and got["s"] == "fail"
-    corr["u2"] = 0.10  # a finite probe below 0.80 decides u (fail, worst 0.10): median (0.73 + 0.85) / 2 < 0.80
-    got = score_families(specs, _fits(man, corr), man)
-    assert {f: got[f] for f in ("a", "b", "c", "u")} == dict.fromkeys(("a", "b", "c", "u"), "fail")
+    corr["u2"] = 0.10  # still out of the median either way (a nan probe is not complete evidence)
+    assert score_families(specs, _fits(man, corr), man)["a"] == "approximated"
+    # a family whose every field has a nan probe: each field decides alone (fail below 0.80, else undecided)
+    specs |= {"v": _spec("v", dataset="model51"), "w": _spec("w", dataset="model51")}
+    man = _two([("v", 0), ("w", 0)])
+    got = score_families(specs, _fits(man, {"v1": math.nan, "v2": 0.5, "w1": math.nan, "w2": 0.99}), man)
+    assert got == {"v": "fail"}
+
+
+def test_a_failing_family_drops_a_stale_passing_status():
+    specs = {"a": _spec("a", status=("approximated",)), "a2": _spec("a2", status=("approximated", "history_only"))}
+    got = apply_statuses(specs, {"a": "fail"})
+    assert got["a"].status == ("unvalidated",) and got["a2"].status == ("unvalidated", "history_only")
+
+
+def test_combine_manifests_rejects_an_unknown_superseded_id():
+    import pytest
+
+    from alphalab.fields.validate import combine_manifests
+
+    six = pl.DataFrame({"id": ["F001"], "field": ["a"]})
+    seven = pl.DataFrame({"id": ["G001"], "field": ["c"], "supersedes": ["F57"]})
+    with pytest.raises(ValueError, match="F57"):
+        combine_manifests([six, seven])
+
+
+def test_cli_fields_probes_never_overwrites_a_batch(tmp_path, monkeypatch, capsys):
+    from alphalab import cli
+    from alphalab.fields import field_map, validate
+    from alphalab.sim import calibrate
+
+    monkeypatch.setattr(calibrate, "CALIB_DIR", tmp_path / "cal")
+    (tmp_path / "cal").mkdir()
+    monkeypatch.setattr(field_map, "load_field_map", lambda *a, **k: {})
+    made = pl.DataFrame({"id": ["G001"], "round": [1], "group": ["g"], "expression": ["rank(x)"], "field": ["x"]})
+    monkeypatch.setattr(validate, "probe_manifest", lambda *a, **k: made)
+    monkeypatch.setattr(validate, "probe_sheet", lambda *a, **k: "sheet")
+    six = tmp_path / "cal" / "batch6.csv"
+    six.write_text("id,field\nF001,a\n", encoding="utf-8")
+    assert cli._run_subcommand(["fields", "probes"]) == 1  # batch6 exists: refused
+    assert six.read_text(encoding="utf-8") == "id,field\nF001,a\n" and "exists" in capsys.readouterr().out
+    assert cli._run_subcommand(["fields", "probes", "--fields", "x", "--batch", "batch8"]) == 1  # F prefix clash
+    assert "--prefix" in capsys.readouterr().out and not (tmp_path / "cal" / "batch8.csv").exists()
+    assert cli._run_subcommand(["fields", "probes", "--fields", "x", "--batch", "batch8", "--prefix", "H"]) == 0
+    assert (tmp_path / "cal" / "batch8.csv").exists()
+    assert cli._run_subcommand(["fields", "probes", "--force"]) == 0  # an explicit rewrite
+    assert six.read_text(encoding="utf-8").startswith("id,round")
