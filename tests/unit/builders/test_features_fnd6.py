@@ -201,10 +201,11 @@ def test_security_batches_give_the_same_result(tmp_path, monkeypatch):
 
 
 def test_batches_with_mixed_items_equal_the_unbatched_run(tmp_path, monkeypatch):
+    # batch 1 = secs 1, 2 (atq only: no ltq at all in the batch); batch 2 = secs 3, 4 (atq and ltq)
     rows = [
         row("atq", D(2020, 3, 31), 5.0, D(2020, 5, 1), sec=1),
-        row("atq", D(2020, 3, 31), 6.0, D(2020, 5, 1), sec=2), row("ltq", D(2020, 3, 31), 2.0, D(2020, 5, 1), sec=2),
-        row("ltq", D(2020, 3, 31), 3.0, D(2020, 5, 1), sec=3),
+        row("atq", D(2020, 3, 31), 6.0, D(2020, 5, 1), sec=2),
+        row("atq", D(2020, 3, 31), 8.0, D(2020, 5, 1), sec=3), row("ltq", D(2020, 3, 31), 3.0, D(2020, 5, 1), sec=3),
         row("atq", D(2020, 3, 31), 9.0, D(2020, 5, 1), sec=4), row("ltq", D(2020, 3, 31), 4.0, D(2020, 5, 1), sec=4),
     ]
     sp = [spec("equity_x", "atq - ltq")]
@@ -214,11 +215,12 @@ def test_batches_with_mixed_items_equal_the_unbatched_run(tmp_path, monkeypatch)
     build(b, rows, sp)
     da, db = read(a, "equity_x"), read(b, "equity_x")
     assert da.equals(db)
-    assert [at(db, D(2020, 5, 4), sec=s) for s in (1, 2, 3, 4)] == [None, 4.0, None, 5.0]
+    assert [at(db, D(2020, 5, 4), sec=s) for s in (1, 2, 3, 4)] == [None, None, 5.0, 5.0]
 
 
 def test_state_of_no_rows_is_empty_with_the_batch_schema():
     empty = pit([]).collect()
     st = f._state(empty.select("sec_id", "item", "datadate", "fyear", "fqtr", "value", "valid_from", "valid_to"),
                   ["atq", "ltq"], "q", D(2020, 1, 1), D(2020, 12, 31))
+    assert st.schema["sec_id"] == empty.schema["sec_id"]
     assert st.is_empty() and st.columns == ["sec_id", "e", "datadate", "atq", "ltq"]
