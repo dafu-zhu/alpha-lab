@@ -235,6 +235,20 @@ def _cmd_build_fundamentals(args) -> int:
     return 0
 
 
+def _cmd_build_estimates(args) -> int:
+    import logging
+
+    logging.basicConfig(level=logging.INFO, format="%(message)s")
+    from alphalab.build.estimates import build_estimates_lake
+    from alphalab.lake.client import LakeClient
+
+    counts, paths = build_estimates_lake(LakeClient.from_env())
+    for name, n in counts.items():
+        print(f"{name}: {n:,} rows")
+    print(f"{len(paths)} files written")
+    return 0
+
+
 def _configure_sim_calibrate(parser) -> None:
     parser.add_argument("--grid-size", choices=["full", "smoke"], default="full",
                         help="full: vwap_source x price_adjustment x universe rule (12); smoke: price_adjustment (2)")
@@ -314,6 +328,7 @@ SUBCOMMANDS = {
         "universe": ("Build TOP3000/2000/1000/500/200 universes", _cmd_build_universe),
         "features": ("Build BRAIN pv1 wide features", _cmd_build_features, _configure_build_features),
         "fundamentals": ("Build fundamentals_pit (Compustat Snapshot PIT long table)", _cmd_build_fundamentals),
+        "estimates": ("Build normalized IBES estimates tables", _cmd_build_estimates),
     },
     "sim": {
         "calibrate": ("Grid-search simulator conventions against BRAIN", _cmd_sim_calibrate, _configure_sim_calibrate),
