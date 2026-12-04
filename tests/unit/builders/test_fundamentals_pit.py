@@ -263,3 +263,55 @@ def test_spill_and_publish_per_table_year(tmp_path):
     assert [p.name for p in paths] == ["year=2020.parquet", "year=2021.parquet"]
     assert sorted(client.put) == [f"alphalab/fundamentals_pit/table=q/year={y}.{x}" for y in (2020, 2021) for x in ("meta.json", "parquet")]
     assert pl.read_parquet(paths[1]).height == 1
+
+
+def test_unchanged_versions_coalesced_changed_value_starts_new_row():
+    out = build(snap_q([
+        {"pitdate1": D(2020, 5, 1), "pitdate2": D(2020, 8, 3), "atq": 100.0},
+        {"pitdate1": D(2020, 8, 4), "pitdate2": D(2020, 11, 2), "atq": 100.0},  # unchanged, contiguous
+        {"pitdate1": D(2020, 11, 3), "atq": 90.0},
+    ])).sort("valid_from")
+    assert out["value"].to_list() == [100.0, 90.0]
+    assert out["valid_from"].to_list() == [D(2020, 5, 1), D(2020, 11, 3)]
+    assert out["valid_to"].to_list() == [D(2020, 11, 2), None]
+    assert out["available_at"][0] == dt.datetime(2020, 5, 1, 4, 0, tzinfo=dt.timezone.utc)
+
+
+def test_coalesce_open_end_and_overlap():
+    out = build(snap_q([
+        {"pitdate1": D(2020, 5, 1), "pitdate2": D(2020, 8, 3), "atq": 100.0},
+        {"pitdate1": D(2020, 8, 4), "atq": 100.0},  # open
+    ]))
+    assert (out["valid_from"].to_list(), out["valid_to"].to_list()) == ([D(2020, 5, 1)], [None])
+    ov = build(snap_q([
+        {"pitdate1": D(2020, 5, 1), "pitdate2": D(2020, 9, 1), "atq": 100.0},
+        {"pitdate1": D(2020, 8, 1), "pitdate2": D(2020, 8, 10), "atq": 100.0},  # inside the first
+    ]))
+    assert (ov["valid_from"].to_list(), ov["valid_to"].to_list()) == ([D(2020, 5, 1)], [D(2020, 9, 1)])
+
+
+def test_gap_with_same_value_stays_two_rows():
+    out = build(snap_q([
+        {"pitdate1": D(2020, 5, 1), "pitdate2": D(2020, 8, 3), "atq": 100.0},
+        {"pitdate1": D(2020, 8, 5), "atq": 100.0},  # 08-04 not covered
+    ])).sort("valid_from")
+    assert out["valid_from"].to_list() == [D(2020, 5, 1), D(2020, 8, 5)]
+    assert out["valid_to"].to_list() == [D(2020, 8, 3), None]
+
+
+def test_item_batches_equal_unbatched_and_stats():
+    from alphalab.build.fundamentals_pit import iter_fundamentals_pit
+
+    items = {"q": ["atq", "ltq"], "a": ["at"]}
+    sq = snap_q([
+        {"pitdate1": D(2020, 5, 1), "pitdate2": D(2020, 8, 3), "atq": 100.0, "ltq": 5.0},
+        {"pitdate1": D(2020, 8, 4), "atq": 100.0, "ltq": 6.0},
+    ])
+    args = (sq, empty_snap_a(), fundq([]), empty_funda(), ID_MAP, items, CAL)
+    stats: dict = {}
+    batches = list(iter_fundamentals_pit(*args, batch_size=1, stats=stats))
+    whole = build_fundamentals_pit(*args)
+    assert len(batches) == 3  # q: two item batches, a: one (empty)
+    key = ["table", "item", "valid_from"]
+    assert pl.concat(batches).sort(key).equals(whole.sort(key))
+    assert stats == {"before": 4, "after": 3}

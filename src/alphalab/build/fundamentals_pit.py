@@ -14,6 +14,10 @@ Conventions
   with no Snapshot version at all: ``valid_from`` = first session strictly after ``rdq`` (quarterly), or
   ``datadate`` + ``FALLBACK_LAG_DAYS`` calendar days when ``rdq`` is null and for every annual row (funda has no
   ``rdq``); ``valid_to`` null. A row whose ``rdq`` lies after the last calendar session is dropped.
+* Consecutive versions of one (gvkey, table, item, datadate) with an unchanged value and contiguous or overlapping
+  validity (next ``valid_from`` <= previous ``valid_to`` + 1 day, null = open) are merged into one row
+  (``valid_from`` = first, ``valid_to`` = last, open if any is open): Snapshot repeats every item on each new
+  version. A changed value, or a gap, starts a new row. Done before the link join.
 * USD only (``curcdq`` / ``curcd``). Null values are dropped: they carry no information, and the previous version's
   ``pitdate2`` already ends its validity.
 * ``gvkey`` is normalized to a 6-character zero-padded string on both sides and joined to ``id_map`` rows with
@@ -29,7 +33,8 @@ import datetime as dt
 import json
 import logging
 import re
-import tempfile
+import shutil
+from collections.abc import Iterator
 from pathlib import Path
 
 import polars as pl
@@ -47,6 +52,9 @@ ID_MAP_KEY = "alphalab/master/id_map.parquet"
 CALENDAR_KEY = "alphalab/master/calendar.parquet"
 UPLOAD_PREFIX = "alphalab/fundamentals_pit/"
 FALLBACK_LAG_DAYS = 90
+ITEM_BATCH = 25  # items unpivoted and coalesced together: bounds peak memory
+TMP_KEY = "alphalab/_tmp/fundamentals_pit"
+OPEN_END = dt.date(9000, 1, 1)  # sentinel for an open valid_to while coalescing
 NON_ITEM_TOKENS = {"cap_mm"}
 OUT_COLS = ["sec_id", "table", "item", "datadate", "fyear", "fqtr", "value", "valid_from", "valid_to", "source",
             "available_at"]
@@ -107,15 +115,9 @@ def _long(lf: pl.LazyFrame, table: str, items: list[str], extra: list[str]) -> p
 
 def _build_table(
     snap: pl.LazyFrame, fund: pl.LazyFrame, table: str, items: list[str], calendar: pl.DataFrame,
-    datadate_range: tuple[dt.date, dt.date] | None = None, warn_missing: bool = True,
+    datadate_range: tuple[dt.date, dt.date] | None = None,
 ) -> pl.LazyFrame:
     meta = _TABLES[table]
-    if warn_missing:
-        have = set(snap.collect_schema().names()) | set(fund.collect_schema().names())
-        missing = [i for i in items if i not in have]
-        if missing:
-            log.warning("fundamentals_pit table=%s: items absent from snapshot and fund, dropped: %s",
-                        table, ", ".join(missing))
     if datadate_range is not None:
         lo, hi = datadate_range
         in_range = pl.col("datadate").cast(pl.Date).is_between(lo, hi)
@@ -159,7 +161,39 @@ def _build_table(
     )
 
 
-def build_fundamentals_pit(
+def _coalesce(rows: pl.LazyFrame) -> pl.LazyFrame:
+    """Merge unchanged, contiguous/overlapping versions per (gvkey, table, item, datadate, fyear, fqtr)."""
+    keys = ["gvkey", "table", "item", "datadate", "fyear", "fqtr"]
+    end = pl.coalesce("valid_to", pl.lit(OPEN_END))
+    ordered = rows.sort([*keys, "valid_from"], nulls_last=True).with_columns(end.alias("_end"))
+    prev_end = pl.col("_end").cum_max().shift(1).over(keys)
+    prev_val = pl.col("value").shift(1).over(keys)
+    flagged = ordered.with_columns(
+        (prev_val.is_null() | (pl.col("value") != prev_val) | (pl.col("valid_from") > prev_end + pl.duration(days=1)))
+        .cum_sum().over(keys).alias("_grp")
+    )
+    return (
+        flagged.group_by([*keys, "_grp"], maintain_order=True)
+        .agg(
+            pl.col("value").first(), pl.col("valid_from").min(), pl.col("_end").max().alias("_end"),
+            pl.col("source").first(),
+        )
+        .with_columns(
+            pl.when(pl.col("_end") == OPEN_END).then(None).otherwise(pl.col("_end")).cast(pl.Date).alias("valid_to")
+        )
+        .drop("_grp", "_end")
+    )
+
+
+def _warn_missing(snap: pl.LazyFrame, fund: pl.LazyFrame, table: str, items: list[str]) -> None:
+    have = set(snap.collect_schema().names()) | set(fund.collect_schema().names())
+    missing = [i for i in items if i not in have]
+    if missing:
+        log.warning("fundamentals_pit table=%s: items absent from snapshot and fund, dropped: %s",
+                    table, ", ".join(missing))
+
+
+def iter_fundamentals_pit(
     snap_q: pl.LazyFrame,
     snap_a: pl.LazyFrame,
     fundq: pl.LazyFrame,
@@ -169,11 +203,11 @@ def build_fundamentals_pit(
     calendar: list[dt.date],
     datadate_range: tuple[dt.date, dt.date] | None = None,
     warn_missing: bool = True,
-) -> pl.DataFrame:
-    """Long PIT table (``SCHEMA``) of ``items`` ({"q": [...], "a": [...]}) for every linked sec_id.
-
-    ``datadate_range`` (inclusive) restricts the inputs to one slice of datadates, bounding memory; fallback
-    eligibility is per (gvkey, datadate), so slices are independent."""
+    batch_size: int = ITEM_BATCH,
+    stats: dict | None = None,
+) -> Iterator[pl.DataFrame]:
+    """Yield the long PIT table (``SCHEMA``) one (table, item batch) at a time: unpivot, coalesce, link-join,
+    so peak memory is one batch. ``stats`` (optional) accumulates ``before``/``after`` coalescing row counts."""
     cal = pl.DataFrame({"date": sorted(calendar)}, schema={"date": pl.Date})
     links = (
         id_map.filter(pl.col("id_type") == "gvkey")
@@ -185,24 +219,54 @@ def build_fundamentals_pit(
         )
         .lazy()
     )
-    parts = []
     for table, snap, fund in (("q", snap_q, fundq), ("a", snap_a, funda)):
-        rows = _build_table(snap, fund, table, [i.lower() for i in items.get(table, [])], cal,
-                             datadate_range, warn_missing)
-        parts.append(
-            rows.join(links, on="gvkey")
-            .with_columns(
-                pl.max_horizontal("valid_from", "link_from").alias("valid_from"),
-                pl.min_horizontal("valid_to", "link_to").alias("valid_to"),
+        names = sorted({i.lower() for i in items.get(table, [])})
+        if warn_missing:
+            _warn_missing(snap, fund, table, names)
+        for lo in range(0, len(names), batch_size):
+            rows = _build_table(snap, fund, table, names[lo : lo + batch_size], cal, datadate_range).collect(
+                engine="streaming"
             )
-            .filter(pl.col("valid_to").is_null() | (pl.col("valid_from") <= pl.col("valid_to")))
-            .select(
-                "sec_id", "table", "item", "datadate", "fyear", "fqtr", "value", "valid_from", "valid_to", "source",
-                avail_at("valid_from"),
+            merged = _coalesce(rows.lazy()).collect()
+            if stats is not None:
+                stats["before"] = stats.get("before", 0) + rows.height
+                stats["after"] = stats.get("after", 0) + merged.height
+            del rows
+            out = (
+                merged.lazy().join(links, on="gvkey")
+                .with_columns(
+                    pl.max_horizontal("valid_from", "link_from").alias("valid_from"),
+                    pl.min_horizontal("valid_to", "link_to").alias("valid_to"),
+                )
+                .filter(pl.col("valid_to").is_null() | (pl.col("valid_from") <= pl.col("valid_to")))
+                .select(
+                    "sec_id", "table", "item", "datadate", "fyear", "fqtr", "value", "valid_from", "valid_to",
+                    "source", avail_at("valid_from"),
+                )
+                .collect(engine="streaming")
             )
-        )
-    out = pl.concat(parts).collect(engine="streaming")
-    return out.cast(SCHEMA).select(OUT_COLS).sort("table", "valid_from", "sec_id", "item", "datadate")
+            yield out.cast(SCHEMA).select(OUT_COLS)
+
+
+def build_fundamentals_pit(
+    snap_q: pl.LazyFrame,
+    snap_a: pl.LazyFrame,
+    fundq: pl.LazyFrame,
+    funda: pl.LazyFrame,
+    id_map: pl.DataFrame,
+    items: dict[str, list[str]],
+    calendar: list[dt.date],
+    datadate_range: tuple[dt.date, dt.date] | None = None,
+    warn_missing: bool = True,
+) -> pl.DataFrame:
+    """Long PIT table (``SCHEMA``) of ``items`` ({"q": [...], "a": [...]}) for every linked sec_id, in memory.
+
+    ``datadate_range`` (inclusive) restricts the inputs to one slice of datadates; fallback eligibility is per
+    (gvkey, datadate), so slices are independent. The wrapper uses ``iter_fundamentals_pit`` instead."""
+    parts = list(iter_fundamentals_pit(snap_q, snap_a, fundq, funda, id_map, items, calendar, datadate_range,
+                                       warn_missing))
+    out = pl.concat(parts) if parts else pl.DataFrame(schema=SCHEMA)
+    return out.sort("table", "valid_from", "sec_id", "item", "datadate")
 
 
 def _write_parts(df: pl.DataFrame, parts_dir: Path, tag: str) -> None:
@@ -265,15 +329,24 @@ def build_fundamentals(client: LakeClient, items: dict[str, list[str]] | None = 
     inputs = {"snapshot_q": SNAP_Q_PREFIX, "snapshot_a": SNAP_A_PREFIX, "fundq": FUNDQ_PREFIX, "funda": FUNDA_PREFIX,
               "id_map": ID_MAP_KEY, "calendar": CALENDAR_KEY}
     counts = {"q": 0, "a": 0}
-    with tempfile.TemporaryDirectory(prefix="fundamentals_pit_") as tmp:
+    tmp = client.local_path(TMP_KEY)
+    shutil.rmtree(tmp, ignore_errors=True)
+    tmp.mkdir(parents=True)
+    try:
         for n, year in enumerate(range(span[0].year, span[1].year + 1)):
-            df = build_fundamentals_pit(
+            stats: dict = {}
+            rows = 0
+            for k, df in enumerate(iter_fundamentals_pit(
                 snap_q, snap_a, fq, fa, id_map, items, calendar,
-                datadate_range=(dt.date(year, 1, 1), dt.date(year, 12, 31)), warn_missing=n == 0,
-            )
-            for t in counts:
-                counts[t] += df.filter(pl.col("table") == t).height
-            _write_parts(df, Path(tmp), f"dd{year}")
-            log.info("datadate %d: %d rows", year, df.height)
-        paths = _publish_parts(Path(tmp), client, inputs, items)
+                datadate_range=(dt.date(year, 1, 1), dt.date(year, 12, 31)), warn_missing=n == 0, stats=stats,
+            )):
+                for t in counts:
+                    counts[t] += df.filter(pl.col("table") == t).height
+                rows += df.height
+                _write_parts(df, tmp, f"dd{year}_{k}")
+            log.info("datadate %d: %d rows before coalescing, %d after, %d after link join",
+                     year, stats.get("before", 0), stats.get("after", 0), rows)
+        paths = _publish_parts(tmp, client, inputs, items)
+    finally:
+        shutil.rmtree(tmp, ignore_errors=True)
     return counts, paths
