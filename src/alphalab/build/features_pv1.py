@@ -8,10 +8,12 @@ at least one panel row in that year. Numeric fields are Float64; group/code fiel
 Conventions
 -----------
 * ``adv20`` on day t = mean of ``volume_s · cumfacshr_s / cumfacshr_t`` over the non-null ``volume`` values of
-  the 20 panel sessions s ending on (and including) t: shares in day t's own share basis, like t's ``volume``,
-  so a split inside the window does not mix bases (the FeatureStore's share adjustment of day t then applies
-  to both alike). Null if fewer than ``ADV_MIN_OBS`` (10) volumes are non-null. Sessions are the panel's
-  calendar, so a session where the security has no row is a missing value, not a shorter window.
+  the 20 panel sessions s before t (t itself excluded: BRAIN's adv20, calibration batch 4, where
+  ``adv20 / ts_mean(volume, 20)`` differs from 1 for nearly every name and the one-session-earlier window
+  reproduces BRAIN's PnL): shares in day t's own share basis, like t's ``volume``, so a split inside the
+  window does not mix bases (the FeatureStore's share adjustment of day t then applies to both alike). Null if
+  fewer than ``ADV_MIN_OBS`` (10) volumes are non-null. Sessions are the panel's calendar, so a session where
+  the security has no row is a missing value, not a shorter window.
   Prior-year sessions warm the window up. For the conversion only, a null or non-positive ``cumfacshr`` is
   carried within the security (see ``_adv20``).
 * ``sector`` / ``industry`` / ``subindustry`` are the integer GICS codes (2/6/8 digits) of the classification
@@ -41,7 +43,7 @@ UPLOAD_PREFIX = "alphalab/features/"
 DEFAULT_YEARS = range(2009, 2027)
 ADV_WINDOW = 20
 ADV_MIN_OBS = 10
-WARMUP_START = (12, 1)  # prior-year rows kept as warm-up: Dec 1 onward cover 20 sessions
+WARMUP_START = (11, 1)  # prior-year rows kept as warm-up: Nov 1 onward cover the 20 sessions before Jan 2
 
 # CRSP primaryexch letter -> code
 EXCHANGE_CODES = {"N": 1, "A": 2, "Q": 3, "R": 4, "B": 5}  # NYSE, NYSE American, NASDAQ, NYSE Arca, BATS
@@ -60,8 +62,8 @@ FIELDS = (
 )
 RULES = {
     **{k: f"panel.{v}" for k, v in PASSTHROUGH.items()},
-    "adv20": (f"mean of non-null volume_s * cumfacshr_s / cumfacshr_t over {ADV_WINDOW} sessions incl. current day, "
-              f"null if < {ADV_MIN_OBS} (shares, day-t basis)"),
+    "adv20": (f"mean of non-null volume_s * cumfacshr_s / cumfacshr_t over the {ADV_WINDOW} sessions before day t "
+              f"(day t excluded), null if < {ADV_MIN_OBS} (shares, day-t basis)"),
     **{g: f"GICS {g} code as of date from classification (Int64)" for g in GROUPS},
     "exchange": "panel.exchange via EXCHANGE_CODES; other letters -> EXCHANGE_OTHER",
     **{c: "1 where the security has a panel row" for c in CONSTANTS},
@@ -135,7 +137,8 @@ def _exchange_code(cur: pl.DataFrame) -> pl.Series:
 
 
 def _adv20(vol: pl.DataFrame, fac: pl.DataFrame) -> pl.DataFrame:
-    """Wide adv20 in each day's own share basis: mean over the window of volume_s · cumfacshr_s / cumfacshr_t.
+    """Wide adv20 in each day's own share basis: mean of volume_s · cumfacshr_s / cumfacshr_t over the window of
+    the ``ADV_WINDOW`` sessions before t (t excluded).
 
     ``vol`` and ``fac`` (cumfacshr) are aligned wide frames sorted by date. For the conversion only, a non-positive
     or null factor is carried within the security (forward, then backward for leading nulls); a security with no
@@ -152,7 +155,8 @@ def _adv20(vol: pl.DataFrame, fac: pl.DataFrame) -> pl.DataFrame:
     return both.select(
         "date",
         *[
-            ((pl.col(c) * pl.col(f"{c}_f")).rolling_mean(ADV_WINDOW, min_samples=ADV_MIN_OBS) / pl.col(f"{c}_f"))
+            ((pl.col(c) * pl.col(f"{c}_f")).rolling_mean(ADV_WINDOW, min_samples=ADV_MIN_OBS).shift(1)
+             / pl.col(f"{c}_f"))
             .alias(c)
             for c in names
         ],

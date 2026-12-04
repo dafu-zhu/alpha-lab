@@ -94,11 +94,11 @@ def test_adv20_window(tmp_path):
     panel = make_panel({1: {"volume": lambda i, d: float(i + 1)}})
     build(tmp_path, panel, years=range(2019, 2021))
     s = pl.concat([read(tmp_path, "adv20", 2019), read(tmp_path, "adv20", 2020)]).sort("date")["1"].to_list()
-    assert all(x is None for x in s[:9])  # fewer than 10 observations
-    assert s[9] == pytest.approx(5.5)  # min 10 obs: mean(1..10)
-    assert s[19] == pytest.approx(10.5)  # mean(1..20), includes the current day
-    assert s[20] == pytest.approx(11.5)  # mean(2..21)
-    assert s[59] == pytest.approx(sum(range(41, 61)) / 20)
+    assert all(x is None for x in s[:10])  # fewer than 10 earlier observations
+    assert s[10] == pytest.approx(5.5)  # min 10 obs: mean(1..10), the sessions before day 10
+    assert s[20] == pytest.approx(10.5)  # mean(1..20): excludes the current day's volume 21 (BRAIN batch 4)
+    assert s[21] == pytest.approx(11.5)  # mean(2..21)
+    assert s[59] == pytest.approx(sum(range(40, 60)) / 20)
 
 
 def _adv_at(tmp_path, missing: set[int], day: int = 40) -> float | None:
@@ -112,14 +112,21 @@ def _adv_at(tmp_path, missing: set[int], day: int = 40) -> float | None:
 
 
 def test_adv20_one_missing_session_uses_other_19(tmp_path):
-    got = _adv_at(tmp_path, {30})  # window of day 40 = indices 21..40
-    assert got == pytest.approx((sum(range(22, 42)) - 31) / 19)
+    got = _adv_at(tmp_path, {30})  # window of day 40 = indices 20..39 (values 21..40)
+    assert got == pytest.approx((sum(range(21, 41)) - 31) / 19)
+
+
+def test_adv20_excludes_current_day(tmp_path):
+    # day 40's window is the 20 sessions before it (values 21..40), whether or not day 40 itself has a volume
+    full = sum(range(21, 41)) / 20
+    assert _adv_at(tmp_path, set()) == pytest.approx(full)
+    assert _adv_at(tmp_path / "b", {40}) == pytest.approx(full)
 
 
 def test_adv20_min_obs_ten(tmp_path):
-    assert _adv_at(tmp_path, set(range(21, 30))) == pytest.approx((sum(range(31, 42))) / 11)  # 9 missing, 11 left
-    assert _adv_at(tmp_path / "b", set(range(21, 31))) == pytest.approx(sum(range(32, 42)) / 10)  # 10 left: ok
-    assert _adv_at(tmp_path / "c", set(range(21, 32))) is None  # 11 missing -> 9 left -> null
+    assert _adv_at(tmp_path, set(range(20, 29))) == pytest.approx(sum(range(30, 41)) / 11)  # 9 missing, 11 left
+    assert _adv_at(tmp_path / "b", set(range(20, 30))) == pytest.approx(sum(range(31, 41)) / 10)  # 10 left: ok
+    assert _adv_at(tmp_path / "c", set(range(20, 31))) is None  # 11 missing -> 9 left -> null
 
 
 def test_adv20_uses_prior_year_warmup(tmp_path):
@@ -127,7 +134,7 @@ def test_adv20_uses_prior_year_warmup(tmp_path):
     build(tmp_path, panel, years=range(2020, 2021))  # 2019 rows only as warm-up
     i = CAL.index(D(2020, 1, 2))
     first = read(tmp_path, "adv20").filter(pl.col("date") == D(2020, 1, 2))["1"].item()
-    assert first == pytest.approx(sum(range(i - 18, i + 2)) / 20)
+    assert first == pytest.approx(sum(range(i - 19, i + 1)) / 20)  # the 20 sessions before 2020-01-02
     assert not (tmp_path / "adv20" / "year=2019.parquet").exists()
 
 
@@ -151,10 +158,11 @@ def test_adv20_in_day_t_share_basis_across_split(tmp_path):
     build(tmp_path, _split_panel(), years=range(2019, 2021))
     adv = pl.concat([read(tmp_path, "adv20", 2019), read(tmp_path, "adv20", 2020)]).sort("date")["1"].to_list()
     vol = pl.concat([read(tmp_path, "volume", 2019), read(tmp_path, "volume", 2020)]).sort("date")["1"].to_list()
-    assert all(a is None for a in adv[:9])  # the min-10 rule is unchanged
+    assert all(a is None for a in adv[:10])  # the min-10 rule counts the sessions before the day
     ratios = [v / a for v, a in zip(vol, adv, strict=True) if a is not None]
-    assert len(ratios) == len(CAL) - 9 and ratios == pytest.approx([1.0] * len(ratios))
+    assert len(ratios) == len(CAL) - 10 and ratios == pytest.approx([1.0] * len(ratios))
     assert adv[SPLIT_AT - 1] == pytest.approx(100.0) and adv[SPLIT_AT + 5] == pytest.approx(400.0)
+    assert adv[SPLIT_AT] == pytest.approx(400.0)  # split day: the pre-split window in the new share basis
 
 
 def test_adv20_null_factor_is_filled(tmp_path):
@@ -178,7 +186,7 @@ def test_adv20_and_volume_consistent_in_store_both_modes(tmp_path):
         vol = store.load("volume", CAL[0], CAL[-1], adjust=mode)["1"].to_list()
         adv = store.load("adv20", CAL[0], CAL[-1], adjust=mode)["1"].to_list()
         ratios = [v / a for v, a in zip(vol, adv, strict=True) if a is not None]
-        assert len(ratios) == len(CAL) - 9 and ratios == pytest.approx([1.0] * len(ratios)), mode
+        assert len(ratios) == len(CAL) - 10 and ratios == pytest.approx([1.0] * len(ratios)), mode
 
 
 def test_group_codes_stable_across_years(tmp_path):
