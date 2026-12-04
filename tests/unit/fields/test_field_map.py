@@ -21,6 +21,8 @@ ROWS = [
     ("anl4_eps_quarterly_value", "analyst4", "MATRIX"),
     ("anl4_netprofit_minguidance", "analyst4", "MATRIX"),
     ("anl4_vec_thing", "analyst4", "VECTOR"),
+    ("country", "pv1", "GROUP"),
+    ("close", "pv1", "MATRIX"),
     ("beta_last_30_days_spy", "model51", "MATRIX"),
     ("unsystematic_risk_last_360_days", "model51", "MATRIX"),
 ]
@@ -113,3 +115,8 @@ def test_plan_statuses(tmp_path):
                                        "params": {"table": "q", "item": "atq"}, "status": ["validated"]}}))
     with pytest.raises(ValueError, match="x"):
         load_field_map(p)
+
+
+def test_seed_skips_non_m3_datasets(seeded):
+    assert "country" not in seeded and "close" not in seeded
+    assert {s.dataset for s in seeded.values()} == {"fundamental6", "analyst4", "model51"}

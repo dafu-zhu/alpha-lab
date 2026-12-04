@@ -13,6 +13,8 @@ from alphalab.fields.field_map import FIELD_MAP_PATH, FieldSpec, dump_field_map
 IBES_MEASURES = {"EPS", "BPS", "CPS", "CPX", "CSH", "DPS", "EBI", "EBS", "EBT", "ENT", "FFO", "GPS", "GRM",
                  "NAV", "NDT", "NET", "OPR", "PRE", "ROA", "ROE", "SAL"}
 
+M3_DATASETS = ("fundamental6", "analyst4", "model51")
+
 TOKEN_MAP = {"eps": "EPS", "epsr": "GPS", "ptp": "PRE", "netprofit": "NET", "ebit": "EBI", "ebitda": "EBT",
              "bvps": "BPS", "netdebt": "NDT", "capex": "CPX", "cfps": "CPS", "dps": "DPS", "sales": "SAL",
              "revenue": "SAL", "ent": "ENT", "ffo": "FFO", "grm": "GRM", "gric": "GRM", "nav": "NAV",
@@ -101,6 +103,8 @@ def seed_field_map(catalog_csv: Path, ibes_measures: set[str],
     with open(catalog_csv, newline="", encoding="utf-8") as f:
         for row in csv.DictReader(f):
             fid, ds, kind = row["id"], row["dataset.id"], row["type"]
+            if ds not in M3_DATASETS:
+                continue
             history: tuple[str, ...] = ("history_only",) if ds == "analyst4" else ()
             if ds == "fundamental6":
                 family, params = _fundamental(fid, kind, snapshot_items)
