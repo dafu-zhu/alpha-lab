@@ -280,3 +280,88 @@ def test_manifest_cap_takes_fewer_fields_per_family(tmp_path):
     # within the cap the requested per_family stands; below 1 it never goes
     assert probe_manifest(specs, cat, max_probes=150).height == 150
     assert probe_manifest(specs, cat, max_probes=10).height == 50
+
+
+def test_manifest_only_listed_fields_with_prefix_and_supersedes(tmp_path):
+    import pytest
+
+    from alphalab.fields.validate import probe_manifest as pm
+
+    m = pm(_specs(), _catalog(tmp_path), only=["f0", "rs"], prefix="G", supersedes="F001,F002")
+    assert m["id"].to_list() == ["G001", "G002", "G003", "G004"]
+    assert sorted(set(m["field"])) == ["f0", "rs"]  # every listed field, whatever per_family says
+    assert m["supersedes"].to_list() == ["F001,F002"] * 4
+    assert "supersedes" not in pm(_specs(), _catalog(tmp_path)).columns  # the batch-6 layout is unchanged
+    for bad in ("bo", "zz"):  # brain_only (no recipe) and unknown ids are refused
+        with pytest.raises(ValueError, match=bad):
+            pm(_specs(), _catalog(tmp_path), only=[bad])
+
+
+def test_combine_manifests_drops_superseded_probes():
+    import pytest
+
+    from alphalab.fields.validate import combine_manifests
+
+    six = pl.DataFrame({"id": ["F1", "F2", "F3"], "field": ["a", "a", "b"]})
+    seven = pl.DataFrame({"id": ["G1", "G2"], "field": ["c", "c"], "supersedes": ["F1, F2", "F1, F2"]})
+    got = combine_manifests([six, seven])
+    assert got["id"].to_list() == ["F3", "G1", "G2"]
+    assert combine_manifests([six])["id"].to_list() == ["F1", "F2", "F3"]
+    with pytest.raises(ValueError, match="F1"):
+        combine_manifests([six, six])
+
+
+def test_score_batch_final_turns_failing_families_brain_only(tmp_path, capsys):
+    specs = {"a": _spec("a"), "a2": _spec("a2"),
+             "c": _spec("c", dataset="analyst4", status=("unvalidated", "history_only")),
+             "c2": _spec("c2", dataset="analyst4", status=("unvalidated", "history_only"))}
+    fm = tmp_path / "field_map.yaml"
+    dump_field_map(specs, fm)
+    man = _two([("a", 0), ("c", 0)])
+    corr = {"a1": 0.99, "a2": 0.97, "c1": 0.99, "c2": 0.5}
+    brain = {i: _B([1.0, -1.0, 2.0], i) for i in man["id"]}
+    fit = lambda b: AlphaFit(b.id, corr[b.id], 0, 0, 0, 0)  # noqa: E731
+    report = tmp_path / "scores.csv"
+    assert score_batch(man, brain, fit, fm, report) == 0  # not final: a failing family keeps its status
+    assert load_field_map(fm)["c2"].status == ("unvalidated", "history_only")
+    assert "FAILING family" in capsys.readouterr().out
+    assert score_batch(man, brain, fit, fm, report, final=True) == 0
+    got = load_field_map(fm)
+    assert got["a"].status == got["a2"].status == ("replicated",)
+    assert got["c"].status == got["c2"].status == ("brain_only", "history_only")  # the whole family
+    assert (got["c"].family, got["c"].params) == (specs["c"].family, specs["c"].params)  # the recipe is kept
+    assert "BRAIN-ONLY family (failed its fix round)" in capsys.readouterr().out
+
+
+def test_cli_fields_score_reads_several_batches(tmp_path, monkeypatch):
+    from alphalab import cli
+    from alphalab.fields import validate
+    from alphalab.sim import calibrate, settings, store
+
+    pl.DataFrame({"id": ["F1", "F2"], "field": ["a", "a"]}).write_csv(tmp_path / "batch6.csv")
+    pl.DataFrame({"id": ["G1"], "field": ["b"], "supersedes": ["F2"]}).write_csv(tmp_path / "batch7.csv")
+
+    class _Store:
+        def sessions(self, lo, hi):
+            return []
+
+    seen = {}
+
+    def _load(calib_dir, sessions=None, batches=None, strict=True, dropped=None):
+        seen["batches"] = batches
+        return {}
+
+    def _score(manifest, brain, fit, fm, report, gap_dropped=(), final=False):
+        seen.update(ids=manifest["id"].to_list(), report=report.name, final=final)
+        return 0
+
+    monkeypatch.setattr(calibrate, "CALIB_DIR", tmp_path)
+    monkeypatch.setattr(calibrate, "load_brain", _load)
+    monkeypatch.setattr(store.FeatureStore, "from_env", classmethod(lambda cls: _Store()))
+    monkeypatch.setattr(settings.Conventions, "load", classmethod(lambda cls: None))
+    monkeypatch.setattr(validate, "score_batch", _score)
+    assert cli._run_subcommand(["fields", "score", "--batch", "batch6", "--batch", "batch7", "--final"]) == 0
+    assert seen == {"batches": ("batch6", "batch7"), "ids": ["F1", "G1"], "report": "fields_scores.csv",
+                    "final": True}
+    assert cli._run_subcommand(["fields", "score"]) == 0  # default: batch6 alone
+    assert seen["batches"] == ("batch6",) and seen["report"] == "batch6_scores.csv" and seen["final"] is False

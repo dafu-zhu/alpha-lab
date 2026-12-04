@@ -80,13 +80,24 @@ def _probes(spec: FieldSpec) -> list[str]:
 
 
 def probe_manifest(specs: dict[str, FieldSpec], catalog_csv: Path, per_family: int = 3,
-                   max_probes: int = MAX_PROBES) -> pl.DataFrame:
+                   max_probes: int = MAX_PROBES, only: Collection[str] | None = None, prefix: str = "F",
+                   supersedes: str | None = None) -> pl.DataFrame:
     """The probe batch: per family (``family_key``) its top ``per_family`` built fields by alphaCount, two probes
-    each. When that exceeds ``max_probes`` probes, ``per_family`` drops (3 -> 2 -> 1) until it fits or is 1."""
+    each. When that exceeds ``max_probes`` probes, ``per_family`` drops (3 -> 2 -> 1) until it fits or is 1.
+
+    A follow-up batch: ``only`` probes exactly these built fields (``per_family`` / ``max_probes`` do not apply; an
+    unknown or ``brain_only`` id raises ValueError); ``prefix`` starts the ids (``G001``...); ``supersedes`` (probe
+    ids, comma-separated) is written on every row: ``combine_manifests`` drops those probes when the batches are
+    scored together."""
     counts = dict(pl.read_csv(catalog_csv).select("id", "alphaCount").iter_rows())
+    if only is not None:
+        bad = sorted(f for f in only if f not in specs or not _buildable(specs[f]))
+        if bad:
+            raise ValueError(f"not built fields (unknown or brain_only): {', '.join(bad)}")
+        per_family, max_probes = len(specs), math.inf
     fams: dict[tuple, list[FieldSpec]] = {}
     for s in specs.values():
-        if _buildable(s):
+        if _buildable(s) and (only is None or s.id in only):
             fams.setdefault(family_key(s), []).append(s)
     ranked = {k: sorted(v, key=lambda s: (-(counts.get(s.id) or 0), s.id)) for k, v in fams.items()}
 
@@ -104,13 +115,29 @@ def probe_manifest(specs: dict[str, FieldSpec], catalog_csv: Path, per_family: i
                              "question": f"{s.id}: {note} probe"})
     out = []
     for i, r in enumerate(rows):
-        out.append({"id": f"F{i + 1:03d}", "round": i // ROUND_SIZE + 1, "group": r["group"],
+        out.append({"id": f"{prefix}{i + 1:03d}", "round": i // ROUND_SIZE + 1, "group": r["group"],
                     "expression": r["expression"], "universe": "TOP3000", "decay": 0,
                     "neutralization": "MARKET", "truncation": 0.08, "question": r["question"],
                     "field": r["field"]})
-    return pl.DataFrame(out, schema={"id": pl.Utf8, "round": pl.Int64, "group": pl.Utf8, "expression": pl.Utf8,
-                                     "universe": pl.Utf8, "decay": pl.Int64, "neutralization": pl.Utf8,
-                                     "truncation": pl.Float64, "question": pl.Utf8, "field": pl.Utf8})
+    df = pl.DataFrame(out, schema={"id": pl.Utf8, "round": pl.Int64, "group": pl.Utf8, "expression": pl.Utf8,
+                                   "universe": pl.Utf8, "decay": pl.Int64, "neutralization": pl.Utf8,
+                                   "truncation": pl.Float64, "question": pl.Utf8, "field": pl.Utf8})
+    return df if supersedes is None else df.with_columns(supersedes=pl.lit(supersedes, dtype=pl.Utf8))
+
+
+def combine_manifests(manifests: Sequence[pl.DataFrame]) -> pl.DataFrame:
+    """Probe batches scored together: rows concatenated (columns unioned), minus every probe id named in any row's
+    ``supersedes`` (comma-separated; e.g. a follow-up batch replacing probes that turned out uninformative).
+    A probe id in two batches raises ValueError."""
+    df = pl.concat(list(manifests), how="diagonal_relaxed")
+    dup = df["id"].filter(df["id"].is_duplicated()).unique().sort().to_list()
+    if dup:
+        raise ValueError(f"probe ids in more than one batch: {', '.join(dup)}")
+    gone: set[str] = set()
+    if "supersedes" in df.columns:
+        for cell in df["supersedes"].drop_nulls():
+            gone |= {x.strip() for x in cell.split(",") if x.strip()}
+    return df.filter(~pl.col("id").is_in(sorted(gone)))
 
 
 def probe_sheet(manifest: pl.DataFrame, name: str = "batch6") -> str:
@@ -221,11 +248,24 @@ def failing_families(specs: dict[str, FieldSpec], scores: dict[str, str]) -> lis
                    if st == "fail" and f in specs and _buildable(specs[f])})
 
 
+def final_statuses(specs: dict[str, FieldSpec], scores: dict[str, str]) -> dict[str, FieldSpec]:
+    """After a family's fix round: every built field of a still-failing family becomes ``brain_only`` (its recipe
+    and ``history_only`` are kept; ``_buildable`` is then False, so probes and scores skip it)."""
+    bad = {family_key(specs[f]) for f, st in scores.items() if st == "fail" and f in specs and _buildable(specs[f])}
+    out = {}
+    for fid, s in specs.items():
+        if _buildable(s) and family_key(s) in bad:
+            s = replace(s, status=("brain_only", *[x for x in s.status if x == "history_only"]))
+        out[fid] = s
+    return out
+
+
 def score_batch(manifest: pl.DataFrame, brain: Mapping, fit: Callable, field_map_path: Path,
-                report_path: Path, gap_dropped: Collection[str] = ()) -> int:
+                report_path: Path, gap_dropped: Collection[str] = (), final: bool = False) -> int:
     """``alab fields score``: fit every probe BRAIN returned (``fit(brain_alpha) -> AlphaFit``), write the per-probe
     report (``report_path``, git-ignored: it carries correlations) and, when at least one field was scored, the
-    statuses into ``field_map_path``. Returns the exit code: 1, with the YAML untouched, when no field was scored."""
+    statuses into ``field_map_path``. Returns the exit code: 1, with the YAML untouched, when no field was scored.
+    ``final``: the fix round is over, so a still-failing family becomes ``brain_only`` (``final_statuses``)."""
     fits = [fit(brain[pid]) for pid in manifest["id"] if pid in brain]
     scores = score_probes(fits, manifest)
     notes = probe_notes(fits, manifest, brain, gap_dropped)
@@ -250,9 +290,13 @@ def score_batch(manifest: pl.DataFrame, brain: Mapping, fit: Callable, field_map
               f"{field_map_path} left unchanged; see {report_path}")
         return 1
     specs = load_field_map(field_map_path)
-    dump_field_map(apply_statuses(specs, scores), field_map_path)
+    new = apply_statuses(specs, scores)
+    dump_field_map(final_statuses(new, scores) if final else new, field_map_path)
     for st in ("replicated", "approximated", "fail"):
         print(f"{st}: {sum(v == st for v in scores.values())} fields")
     for fam in failing_families(specs, scores):
-        print(f"FAILING family (status unchanged, needs fix round): {fam}")
+        if final:
+            print(f"BRAIN-ONLY family (failed its fix round): {fam}")
+        else:
+            print(f"FAILING family (status unchanged, needs fix round): {fam}")
     return 0

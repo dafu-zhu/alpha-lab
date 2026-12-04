@@ -310,6 +310,19 @@ def _configure_fields_probes(parser) -> None:
     parser.add_argument("--per-family", type=int, default=3,
                         help="Built fields probed per family (top by alphaCount); fewer (2, then 1) when the batch "
                              "would exceed 120 probes")
+    parser.add_argument("--batch", default="batch6", help="Batch name: writes <name>.csv/.md (default batch6)")
+    parser.add_argument("--fields", default=None,
+                        help="Follow-up batch: probe exactly these comma-separated built fields")
+    parser.add_argument("--prefix", default="F", help="Probe id prefix (default F; use another for a follow-up)")
+    parser.add_argument("--supersedes", default=None,
+                        help="Comma-separated probe ids this batch replaces when scored together with theirs")
+
+
+def _configure_fields_score(parser) -> None:
+    parser.add_argument("--batch", action="append", default=None,
+                        help="Manifest batch to score; repeat to score several together (default batch6)")
+    parser.add_argument("--final", action="store_true",
+                        help="Fix round over: a family that still fails becomes brain_only")
 
 
 def _cmd_fields_probes(args) -> int:
@@ -318,10 +331,12 @@ def _cmd_fields_probes(args) -> int:
     from alphalab.sim.calibrate import CALIB_DIR
 
     catalog = CALIB_DIR.parent / "brain_fields" / "usa_d1_top3000_fields.csv"
-    manifest = probe_manifest(load_field_map(), catalog, per_family=args.per_family)
-    manifest.write_csv(CALIB_DIR / "batch6.csv")
-    (CALIB_DIR / "batch6.md").write_text(probe_sheet(manifest, "batch6"), encoding="utf-8", newline="\n")
-    print(f"{manifest.height} probes over {manifest['field'].n_unique()} fields -> {CALIB_DIR / 'batch6.csv'}")
+    only = [f.strip() for f in args.fields.split(",") if f.strip()] if args.fields else None
+    manifest = probe_manifest(load_field_map(), catalog, per_family=args.per_family, only=only, prefix=args.prefix,
+                              supersedes=args.supersedes)
+    manifest.write_csv(CALIB_DIR / f"{args.batch}.csv")
+    (CALIB_DIR / f"{args.batch}.md").write_text(probe_sheet(manifest, args.batch), encoding="utf-8", newline="\n")
+    print(f"{manifest.height} probes over {manifest['field'].n_unique()} fields -> {CALIB_DIR / f'{args.batch}.csv'}")
     return 0
 
 
@@ -331,25 +346,30 @@ def _cmd_fields_score(args) -> int:
     import polars as pl
 
     from alphalab.fields.field_map import FIELD_MAP_PATH
-    from alphalab.fields.validate import score_batch
+    from alphalab.fields.validate import combine_manifests, score_batch
     from alphalab.sim.calibrate import CALIB_DIR, _fit, load_brain
     from alphalab.sim.settings import Conventions
     from alphalab.sim.store import FeatureStore
 
-    path = CALIB_DIR / "batch6.csv"
-    if not path.exists():
-        print(f"{path} not found: run `alab fields probes` and simulate the batch on BRAIN first")
-        return 1
-    manifest = pl.read_csv(path)
+    batches = tuple(getattr(args, "batch", None) or ["batch6"])
+    manifests = []
+    for name in batches:
+        path = CALIB_DIR / f"{name}.csv"
+        if not path.exists():
+            print(f"{path} not found: run `alab fields probes` and simulate the batch on BRAIN first")
+            return 1
+        manifests.append(pl.read_csv(path))
+    manifest = combine_manifests(manifests)
     conv, store = Conventions.load(), FeatureStore.from_env()
     dropped: list[str] = []
     # the trading calendar, so a market holiday is not a missing session for the post-gap check
-    loaded = load_brain(CALIB_DIR, store.sessions(date.min, date.max), batches=("batch6",), strict=False,
+    loaded = load_brain(CALIB_DIR, store.sessions(date.min, date.max), batches=batches, strict=False,
                         dropped=dropped)
     ids = set(manifest["id"])
     brain = {k: v for k, v in loaded.items() if k in ids}
-    return score_batch(manifest, brain, lambda b: _fit(b, conv, store), FIELD_MAP_PATH,
-                       CALIB_DIR / "batch6_scores.csv", gap_dropped={d for d in dropped if d in ids})
+    report = CALIB_DIR / (f"{batches[0]}_scores.csv" if len(batches) == 1 else "fields_scores.csv")
+    return score_batch(manifest, brain, lambda b: _fit(b, conv, store), FIELD_MAP_PATH, report,
+                       gap_dropped={d for d in dropped if d in ids}, final=bool(getattr(args, "final", False)))
 
 
 def _pool_cli():
@@ -409,7 +429,8 @@ SUBCOMMANDS = {
     "fields": {
         "probes": ("Write the BRAIN probe batch (batch6.csv/.md) for built fields", _cmd_fields_probes,
                    _configure_fields_probes),
-        "score": ("Score batch6 BRAIN results into field-map statuses", _cmd_fields_score),
+        "score": ("Score probe batches' BRAIN results into field-map statuses", _cmd_fields_score,
+                  _configure_fields_score),
     },
     "pool": {
         "add": ("Evaluate an expression BRAIN-style and admit it to the factor pool", _cmd_pool_add,
