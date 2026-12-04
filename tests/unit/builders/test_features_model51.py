@@ -137,3 +137,21 @@ def test_spy_sec_id_from_id_map():
         "valid_to": [dt.date(2009, 12, 31), None, None],
     })
     assert f._spy_sec_id(im, dt.date(2026, 12, 4)) == 84398
+
+
+def test_minus_one_return_is_missing_not_poison(tmp_path):
+    spy, stock = synthetic()
+    stock = stock.tolist()
+    dates = sessions(len(stock))
+    first = min(i for i, d in enumerate(dates) if d.year == 2020)
+    bad = first + 10
+    stock[bad] = -1.0
+    df = make(spy.tolist(), stock)
+    _, out = run(df, [spec("beta", 30)], tmp_path)
+    col = out["beta_30_share"][str(STOCK)]
+    i = bad + 40 - first  # window of 30 no longer contains the bad row
+    x, y = np.log1p(spy), np.log1p(np.array(stock))
+    xs, ys = x[bad + 11:bad + 41], y[bad + 11:bad + 41]
+    assert col[i] is not None
+    assert abs(col[i] - np.cov(xs, ys)[0, 1] / np.var(xs, ddof=1)) < 1e-9
+    assert col[bad - first] is not None  # 29 good pairs remain in the window containing it

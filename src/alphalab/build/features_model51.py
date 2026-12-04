@@ -78,10 +78,12 @@ def build_model51(
     spy_col = str(spy_sec_id)
     if spy_col not in returns.columns:
         raise ValueError(f"SPY sec_id {spy_sec_id} is not a column of returns")
-    returns = returns.sort("date")
+    if not returns["date"].is_sorted():
+        returns = returns.sort("date")
     dates = returns["date"].to_list()
     names = [c for c in returns.columns if c != "date"]
     x_all = np.log1p(returns[spy_col].cast(pl.Float64).fill_null(np.nan).to_numpy())
+    x_all = np.where(np.isfinite(x_all), x_all, np.nan)  # a -100% return (log1p = -inf) is missing
     windows = sorted({s.params["window"] for s in specs})
     max_w = windows[-1] if windows else 1
     commit, built_at = _git_commit(), dt.datetime.now(dt.timezone.utc).isoformat()
@@ -101,7 +103,7 @@ def build_model51(
         for c0 in range(0, len(year_cols), SEC_CHUNK):
             cols = year_cols[c0:c0 + SEC_CHUNK]
             y = np.log1p(returns.select(cols)[start:i1].to_numpy().astype(np.float64))  # nulls -> NaN
-            valid = ~(np.isnan(y) | np.isnan(x)[:, None])
+            valid = np.isfinite(y) & np.isfinite(x)[:, None]  # NaN and +-inf (return -1.0) are missing
             xv = np.where(valid, x[:, None], 0.0)
             yv = np.where(valid, y, 0.0)
             pad = np.zeros((1, y.shape[1]))
@@ -151,12 +153,15 @@ def build_features_model51(client: LakeClient, years: range = DEFAULT_YEARS, fie
     client.mirror(ID_MAP_KEY)
     id_map = pl.read_parquet(client.local_path(ID_MAP_KEY))
     spy = _spy_sec_id(id_map, dt.date.today())
-    files = sorted(ret_dir.glob("year=*.parquet"), key=lambda p: p.name)
-    wanted = [p for p in files if int(p.stem.split("=")[1]) <= max(years)]
-    returns = pl.concat([pl.read_parquet(p) for p in wanted], how="diagonal").sort("date")
+    files = {int(p.stem.split("=")[1]): p for p in ret_dir.glob("year=*.parquet")}
     out_root = client.local_path(UPLOAD_PREFIX.rstrip("/"))
     names: dict[str, None] = {}
     for year in years:
+        # 359 prior sessions warm up the 360 window: up to two prior year files (~252 sessions each)
+        ys = [y for y in (year - 2, year - 1, year) if y in files]
+        if year not in ys:
+            continue
+        returns = pl.concat([pl.read_parquet(files[y]) for y in ys], how="diagonal").sort("date")
         for field in build_model51(returns, spy, specs, out_root, range(year, year + 1)):
             names[field] = None
             for suffix in ("parquet", "meta.json"):
