@@ -107,3 +107,41 @@ def test_other_tables_and_year_slice():
     assert out["guidance"].is_empty() and out["surprise"].is_empty()
     assert set(out["recs"].columns) == {"sec_id", "source", "available_at", "statpers", "meanrec", "medrec", "stdev",
                                         "numrec", "numup", "numdown"}
+
+
+def test_guidance_surprise_detail_recs_targets_with_rows():
+    ann = D(2020, 4, 30)  # Thursday -> next session Friday 2020-05-01 (EDT, UTC-4)
+    avail = dt.datetime(2020, 5, 1, 4, 0, tzinfo=dt.timezone.utc)
+    guid = pl.DataFrame({"ticker": ["AAPL"], "anndats": [ann], "measure": ["EPS"], "pdicity": ["QTR"], "curr": ["USD"],
+                         "prd_yr": [2020], "prd_mon": [6], "val_1": [1.0], "val_2": [1.2]}).lazy()
+    surp = pl.DataFrame({"ticker": ["AAPL"], "anndats": [ann], "measure": ["EPS"], "fiscalp": ["QTR"],
+                         "pyear": [2020], "pmon": [3], "actual": [0.64], "surpmean": [0.1], "surpstdev": [0.02],
+                         "suescore": [2.5]}).lazy()
+    det = pl.DataFrame({"ticker": ["AAPL"], "anndats": [ann], "measure": ["EPS"], "curr": ["USD"], "fpi": ["6"],
+                        "analys": [7], "estimator": [3], "fpedats": [D(2020, 6, 30)], "value": [0.7]}).lazy()
+    rec = pl.DataFrame({"ticker": ["AAPL"], "statpers": [ann], "meanrec": [2.0], "medrec": [2.0], "stdev": [0.1],
+                        "numrec": [10], "numup": [1], "numdown": [0]}).lazy()
+    ptg = pl.DataFrame({"ticker": ["AAPL"], "statpers": [ann], "curr": ["USD"], "meanptg": [150.0], "medptg": [149.0],
+                        "stdev": [5.0], "ptghigh": [170.0], "ptglow": [120.0], "numest": [12]}).lazy()
+    out = build_estimates({"det_guidance": guid, "surpsum": surp, "det_epsus": det, "recdsum": rec, "ptgsum": ptg},
+                          ID_MAP, CAL)
+    expect = {
+        "guidance": {"measure": "EPS", "pdicity": "QTR", "prd_yr": 2020, "prd_mon": 6, "anndats": ann,
+                     "val_1": 1.0, "val_2": 1.2},
+        "surprise": {"measure": "EPS", "fiscalp": "QTR", "pyear": 2020, "pmon": 3, "anndats": ann, "actual": 0.64,
+                     "surpmean": 0.1, "surpstdev": 0.02, "suescore": 2.5},
+        "detail": {"measure": "EPS", "fpi": "6", "analys": "7", "estimator": "3", "anndats": ann,
+                   "fpedats": D(2020, 6, 30), "value": 0.7},
+        "recs": {"statpers": ann, "meanrec": 2.0, "medrec": 2.0, "stdev": 0.1, "numrec": 10, "numup": 1, "numdown": 0},
+        "targets": {"statpers": ann, "meanptg": 150.0, "medptg": 149.0, "stdev": 5.0, "ptghigh": 170.0,
+                    "ptglow": 120.0, "numest": 12},
+    }
+    for name, want in expect.items():
+        df = out[name]
+        assert df.height == 1, name
+        row = df.row(0, named=True)
+        assert row.pop("sec_id") == 1 and row.pop("source") == "ibes" and row.pop("available_at") == avail, name
+        assert row == want, name
+    assert out["guidance"].schema["prd_yr"] == pl.Int64 and out["surprise"].schema["pmon"] == pl.Int64
+    assert out["surprise"].schema["fiscalp"] == pl.String and out["guidance"].schema["pdicity"] == pl.String
+    assert out["guidance"].schema["val_1"] == pl.Float64 and out["recs"].schema["numrec"] == pl.Int64
