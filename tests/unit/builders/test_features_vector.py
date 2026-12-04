@@ -64,3 +64,36 @@ def test_compustat_events_lists_versions_oldest_first(tmp_path):
     meta = json.loads((tmp_path / "fnd6_x_atq" / "year=2020.meta.json").read_text())
     assert meta["kind"] == "VECTOR" and meta["dataset"] == "fundamental6"
     assert meta["rule"]["params"] == {"table": "q", "item": "atq"}
+
+
+def test_multi_sec_different_availability_and_missing_item(tmp_path):
+    rows = [
+        row("atq", D(2019, 12, 31), 1.0, D(2020, 2, 3), sec=1),
+        row("atq", D(2019, 12, 31), 2.0, D(2020, 4, 1), sec=2),
+        row("atq", D(2019, 12, 31), 2.5, D(2020, 4, 20), sec=2),
+        row("ltq", D(2019, 12, 31), 9.0, D(2020, 1, 2), sec=3),  # other item only
+    ]
+    f.build_vector(pit(rows), [SPEC], CAL, tmp_path, range(2020, 2021))
+    df = pl.read_parquet(tmp_path / "fnd6_x_atq" / "year=2020.parquet")
+    assert df.columns == ["date", "1", "2"]  # sec 3 has no atq: no column
+    assert df.filter(pl.col("date") == D(2020, 1, 2))["1"].item() is None
+    assert at(df, D(2020, 2, 3)) == [1.0]
+    assert df.filter(pl.col("date") == D(2020, 3, 31))["2"].item() is None
+    assert at(df, D(2020, 4, 1), 2) == [2.0] and at(df, D(2020, 4, 20), 2) == [2.0, 2.5]
+    assert at(df, D(2020, 12, 31), 1) == [1.0]
+
+
+def test_every_row_stale_writes_no_file_and_warns(tmp_path, caplog):
+    rows = [row("atq", D(2017, 12, 31), 1.0, D(2018, 2, 1))]  # stale from 2019-03-27 on
+    with caplog.at_level("WARNING"):
+        done = f.build_vector(pit(rows), [SPEC], CAL, tmp_path, range(2020, 2021))
+    assert done == [] and not (tmp_path / "fnd6_x_atq").exists()
+    assert "no fundamentals_pit list" in caplog.text
+
+
+def test_staleness_cuts_the_list_inside_the_year(tmp_path):
+    rows = [row("atq", D(2019, 1, 31), 1.0, D(2019, 3, 1))]  # shown through datadate + 450d = 2020-04-26
+    f.build_vector(pit(rows), [SPEC], CAL, tmp_path, range(2020, 2021))
+    df = pl.read_parquet(tmp_path / "fnd6_x_atq" / "year=2020.parquet")
+    assert at(df, D(2020, 4, 24)) == [1.0]
+    assert df.filter(pl.col("date") == D(2020, 4, 28))["1"].item() is None
