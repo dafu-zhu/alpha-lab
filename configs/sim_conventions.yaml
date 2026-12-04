@@ -5,6 +5,7 @@ price_adjustment: backadjusted
 vwap_source: rth
 execution: close
 pasteurize_inputs: true
+pasteurize_scope: inputs
 annualization: 250
 booksize: 20000000.0
 excluded_windows:

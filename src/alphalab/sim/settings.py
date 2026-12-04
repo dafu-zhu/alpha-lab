@@ -70,6 +70,10 @@ class Conventions:
     vwap_source: str = "rth"
     execution: str = "close"  # "vwap": a session's trades fill at its vwap and are marked to its close (engine)
     pasteurize_inputs: bool = True  # pasteurization ON also masks non-group inputs to the universe before the DSL
+    # where that mask applies (engine docstring step 3): "inputs" nulls each input row outside its row's members;
+    # "operators" (BRAIN, calibration batch 4 D02) leaves inputs unmasked, so time-series operators read the history
+    # from before a stock joined, and masks only what cross-sectional and group operators see, row by row
+    pasteurize_scope: str = "inputs"
     annualization: int = 250  # BRAIN (calibrated: sim/metrics.py)
     booksize: float = 20_000_000.0
     excluded_windows: tuple[tuple[str, str], ...] = (("2020-03-02", "2020-03-31"),)

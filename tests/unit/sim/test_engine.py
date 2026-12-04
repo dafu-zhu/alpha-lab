@@ -324,6 +324,41 @@ def test_pasteurize_inputs_never_masks_group_fields(make):
     assert W(simulate("ts_delay(sector, 1)", S(), store, CONV), 1) == approx([50 / 3, 50 / 3, 100 / 3, 100 / 3])
 
 
+OPS = replace(CONV, pasteurize_scope="operators")
+
+
+def test_pasteurize_operators_ts_ops_read_unmasked_history(make):
+    uni = {"top3000": [(d, s) for d in D for s in (1, 2, 3)] + [(d, 4) for d in D[1:]]}  # sec4 joins on day 1
+    store = make({"sig": [[1, 1, 1, 1]] * 6}, universe=uni)
+    # BRAIN (calibration batch 4, D02): a time-series operator reads the history from before the stock joined
+    assert W(simulate("ts_delay(sig, 1)", S(), store, OPS), 1) == approx([25] * 4)
+    assert W(simulate("ts_delay(sig, 1)", S(), store, CONV), 1) == approx([100 / 3] * 3 + [0])
+
+
+def test_pasteurize_operators_rank_masks_each_row_to_its_members(make):
+    uni = {"top3000": [(d, s) for d in D for s in (1, 3, 4)] + [(D[5], 2)]}  # sec2 joins on the last day
+    store = make({"sig": [[1, 2, 3, 4]] * 6}, universe=uni)
+    assert W(simulate("rank(sig)", S(), store, OPS), 0) == approx([0, 0, 100 / 3, 200 / 3])  # rank over (1, 3, 4)
+    d02 = "if_else(abs(ts_delay(rank(sig), 1) - rank(ts_delay(sig, 1))) > 0.0000001, 1, 0)"
+    # last day: yesterday's rank was among (1, 3, 4); today's rank of yesterday's values is among (1, 2, 3, 4)
+    assert W(simulate(d02, S(), store, OPS), 5) == approx([0, 0, 100, 0])  # sec3: 0.5 vs 2/3
+    assert W(simulate(d02, S(), store, CONV), 5) == approx([0, 0, 0, 0])  # masked inputs: one set both times
+
+
+def test_pasteurize_operators_group_ops_mask_each_row(make):
+    uni = {"top3000": [(d, s) for d in D for s in (1, 3, 4)] + [(D[5], 2)]}
+    store = make({"sig": [[1, 2, 3, 4]] * 6, "sector": [[10, 10, 10, 10]] * 6}, universe=uni,
+                 dtypes={"sector": pl.Int64})
+    for conv in (CONV, OPS):  # group_rank within the sector over the members (1, 3, 4) only
+        assert W(simulate("group_rank(sig, sector)", S(), store, conv), 0) == approx([0, 0, 100 / 3, 200 / 3])
+
+
+def test_pasteurize_scope_validated(make):
+    store = make({"sig": [[1, 2, 3, 4]] * 6})
+    with pytest.raises(ValueError, match="pasteurize_scope"):
+        simulate("sig", S(), store, replace(CONV, pasteurize_scope="everything"))
+
+
 def test_universe_override_applies_without_pasteurization(make):
     store = make({"sig": [[1, 2, 3, 4]] * 6}, universe={"top1000": [(d, s) for d in D for s in (1, 2)]})
     s_off = S(neutralization="MARKET", pasteurization="OFF")

@@ -7,10 +7,13 @@ Steps 4-12 run as numpy operations on the aligned sessions × sec_id matrix (the
     as in BRAIN); ``vwap`` is read from ``_vwap_all`` when ``conv.vwap_source == "all"``.
  2. Shift every input by ``settings.delay`` sessions (rows). The neutralization group field is an input too and is
     shifted; the universe mask is not (membership on a session is already point-in-time for that session).
- 3. Evaluate ``prepare(expr)`` with the DSL. With pasteurization ON and ``conv.pasteurize_inputs``, every
-    non-group input (not in ``GROUP_INPUTS``) is first nulled outside the universe mask of its (shifted) row, so
-    cross-sectional operators see only members; group fields are never masked. This input mask is the only thing
-    ``settings.pasteurization`` controls.
+ 3. Evaluate ``prepare(expr)`` with the DSL. With pasteurization ON and ``conv.pasteurize_inputs``, the universe
+    mask of each (shifted) row applies by ``conv.pasteurize_scope``: "inputs" nulls every non-group input (not in
+    ``GROUP_INPUTS``) outside its row's members before the DSL, so time-series operators see no history from before
+    a stock joined; "operators" (BRAIN, calibration batch 4) leaves the inputs whole and nulls, row by row, what the
+    cross-sectional and group operators (``MASKED_OPERATORS``) receive, so ``ts_delay(close, 20)`` reads pre-entry
+    history while ``rank`` still ranks only that row's members. Group fields are never masked. This mask is the only
+    thing ``settings.pasteurization`` controls.
  4. +-inf -> null.
  5. Universe mask, always applied: null outside ``universe_override`` or else ``settings.universe``, so positions
     exist only in universe members (also with pasteurization OFF and in sub-universe runs). A file-backed universe
@@ -53,11 +56,13 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from datetime import date, timedelta
+from types import SimpleNamespace
 
 import numpy as np
 import polars as pl
 
-from alphalab.dsl import compute
+from alphalab.dsl import compute, operators
+from alphalab.dsl.parser import _evaluate
 from alphalab.sim.expr import prepare, referenced_fields, variable_names
 from alphalab.sim.settings import Conventions, SimSettings
 from alphalab.sim.store import FeatureStore
@@ -73,6 +78,31 @@ DECAY_STAGES = ("before_neutralize", "after_neutralize", "after_scale")
 TRUNCATION_MODES = ("clip_rescale_iter", "clip_once", "clip_once_pre_neutralize")
 VWAP_SOURCES = ("rth", "all")
 EXECUTIONS = ("close", "vwap")
+PASTEURIZE_SCOPES = ("inputs", "operators")
+# operators whose first argument is masked to each row's universe members under pasteurize_scope "operators"
+MASKED_OPERATORS = frozenset({
+    "rank", "zscore", "scale", "normalize", "quantile", "winsorize", "bucket",
+    "group_neutralize", "group_zscore", "group_scale", "group_rank", "group_mean", "group_backfill",
+})
+
+
+def _member_ops(member: pl.DataFrame) -> SimpleNamespace:
+    """The DSL operator namespace with ``MASKED_OPERATORS`` seeing only each row's universe members.
+
+    Built once per evaluation with stable function objects: the DSL evaluator registers the namespace's callables
+    (``dir(ops)``) to know which calls take DataFrames.
+    """
+
+    def masked(f):
+        def g(x, *args, **kwargs):
+            if isinstance(x, pl.DataFrame) and x.height == member.height:
+                x = _mask(x, member)
+            return f(x, *args, **kwargs)
+
+        return g
+
+    ns = {n: getattr(operators, n) for n in dir(operators) if not n.startswith("_")}
+    return SimpleNamespace(**{n: masked(f) if n in MASKED_OPERATORS else f for n, f in ns.items()})
 
 
 @dataclass(frozen=True, eq=False)
@@ -98,6 +128,7 @@ def _validate(s: SimSettings, c: Conventions) -> None:
         ("truncation_mode", c.truncation_mode, TRUNCATION_MODES),
         ("vwap_source", c.vwap_source, VWAP_SOURCES),
         ("execution", c.execution, EXECUTIONS),
+        ("pasteurize_scope", c.pasteurize_scope, PASTEURIZE_SCOPES),
         ("region", s.region, ("USA",)),
     ]:
         if val not in ok:
@@ -198,7 +229,9 @@ def _weights(
     rows, delay, book = len(store.sessions(lo, hi)), settings.delay, conv.booksize
     cols = store.columns(lo, hi)
     member = store.universe(universe, lo, hi, rule=conv.universe_rule)
-    mask_inputs = settings.pasteurization == "ON" and conv.pasteurize_inputs
+    pasteurize = settings.pasteurization == "ON" and conv.pasteurize_inputs
+    mask_inputs = pasteurize and conv.pasteurize_scope == "inputs"
+    ops = _member_ops(member) if pasteurize and conv.pasteurize_scope == "operators" else operators
 
     def field(name: str) -> pl.DataFrame:
         src = "_vwap_all" if name == "vwap" and conv.vwap_source == "all" else name
@@ -211,7 +244,7 @@ def _weights(
         raise KeyError(f"unknown field(s) {', '.join(unknown)} in {expr!r}")
     used = sorted(referenced_fields(expr, known))
     if used:
-        out = compute(prepare(expr), **{f: field(f) for f in used})
+        out = _evaluate(prepare(expr), {f: field(f) for f in used}, ops=ops).data
     else:  # constant expression ("1"): the constant for every universe member, as BRAIN does
         if ";" in expr or "\n" in expr.strip():
             raise ValueError(f"constant multi-statement expressions are not supported: {expr!r}")
