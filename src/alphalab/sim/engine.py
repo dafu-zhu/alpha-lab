@@ -7,7 +7,8 @@ Steps 4-12 run as numpy operations on the aligned sessions × sec_id matrix (the
     as in BRAIN); ``vwap`` is read from ``_vwap_all`` when ``conv.vwap_source == "all"``.
  2. Shift every input by ``settings.delay`` sessions (rows). The neutralization group field is an input too and is
     shifted; the universe mask is not (membership on a session is already point-in-time for that session).
- 3. Evaluate ``prepare(expr)`` with the DSL. With pasteurization ON and ``conv.pasteurize_inputs``, the universe
+ 3. Evaluate ``prepare(expr)`` with the DSL. VECTOR fields (list per cell, ``store.load_vector``) are shifted and
+    masked like any input but may only appear as the whole first argument of ``vec_avg`` / ``vec_sum``. With pasteurization ON and ``conv.pasteurize_inputs``, the universe
     mask of each (shifted) row applies by ``conv.pasteurize_scope``: "inputs" nulls every non-group input (not in
     ``GROUP_INPUTS``) outside its row's members before the DSL, so time-series operators see no history from before
     a stock joined; "operators" (BRAIN, calibration batch 4) leaves the inputs whole and nulls, row by row, what the
@@ -63,7 +64,7 @@ import polars as pl
 
 from alphalab.dsl import compute, operators
 from alphalab.dsl.parser import _evaluate
-from alphalab.sim.expr import prepare, referenced_fields, variable_names
+from alphalab.sim.expr import prepare, referenced_fields, variable_names, vector_misuse
 from alphalab.sim.settings import Conventions, SimSettings
 from alphalab.sim.store import FeatureStore
 
@@ -235,7 +236,8 @@ def _weights(
 
     def field(name: str) -> pl.DataFrame:
         src = "_vwap_all" if name == "vwap" and conv.vwap_source == "all" else name
-        df = _shift(store.load(src, lo, hi, adjust=conv.price_adjustment), delay)
+        raw = store.load_vector(src, lo, hi) if src in vectors else store.load(src, lo, hi, adjust=conv.price_adjustment)
+        df = _shift(raw, delay)
         return _mask(df, member) if mask_inputs and name not in GROUP_INPUTS else df
 
     known = store.fields()
@@ -243,6 +245,9 @@ def _weights(
     if unknown:
         raise KeyError(f"unknown field(s) {', '.join(unknown)} in {expr!r}")
     used = sorted(referenced_fields(expr, known))
+    vectors = {f for f in used if store.kind(f) == "VECTOR"}
+    if (bad := vector_misuse(expr, vectors)) is not None:
+        raise ValueError(f"VECTOR field {bad} must be wrapped in vec_avg or vec_sum")
     if used:
         out = _evaluate(prepare(expr), {f: field(f) for f in used}, ops=ops).data
     else:  # constant expression ("1"): the constant for every universe member, as BRAIN does

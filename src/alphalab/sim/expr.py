@@ -60,3 +60,24 @@ def unsupported_operators(expr: str, allowed: set[str]) -> list[str]:
         if name not in allowed and BRAIN_TO_LOCAL.get(name) not in allowed and name not in out:
             out.append(name)
     return out
+
+
+VECTOR_OPERATORS = frozenset({"vec_avg", "vec_sum"})
+
+
+def vector_misuse(expr: str, vector_fields: set[str]) -> str | None:
+    """The first VECTOR field read anywhere but as the whole first positional argument of ``vec_avg`` / ``vec_sum``
+    (in source order), else None."""
+    tree = _tree(expr)
+    allowed = {
+        id(n.args[0]) for n in ast.walk(tree)
+        if isinstance(n, ast.Call) and isinstance(n.func, ast.Name) and n.func.id in VECTOR_OPERATORS and n.args
+    }
+    calls = {id(n.func) for n in ast.walk(tree) if isinstance(n, ast.Call)}
+    bad = [
+        n for n in ast.walk(tree)
+        if isinstance(n, ast.Name) and isinstance(n.ctx, ast.Load) and n.id in vector_fields
+        and id(n) not in calls and id(n) not in allowed
+    ]
+    bad.sort(key=lambda n: (n.lineno, n.col_offset))
+    return bad[0].id if bad else None

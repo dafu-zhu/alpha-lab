@@ -11,7 +11,7 @@ Commands:
     alab build master           Build alphalab master from lake + CRSP, upload to alphalab/master/
     alab build equity-daily     Build equity_daily panel (CRSP CIZ + TAQ vwap), upload to alphalab/panel/
     alab build universe         Build TOPN universes from equity_daily, upload to alphalab/universe/
-    alab build features         Build BRAIN pv1 wide features (--dataset pv1|fundamental6|analyst4|model51 [--years 2009-2026]), upload to alphalab/features/
+    alab build features         Build BRAIN pv1 wide features (--dataset pv1|fundamental6 (+ its VECTOR fields)|analyst4|model51 [--years 2009-2026]), upload to alphalab/features/
     alab pool add|today|show|record  Private factor pool: evaluate and admit, daily BRAIN-UI export, inspect, record feedback
     alab sim calibrate         Grid-search simulator conventions against BRAIN ([--grid-size smoke] [--dry-run] [--resume]); exit 1 on FAIL
     alab sim alpha101           Simulate the 101 Formulaic Alphas, write/upload alphalab/reports/alpha101_baseline_<date>.parquet ([--smoke]); exit 1 unless all run and trade
@@ -220,7 +220,13 @@ def _cmd_build_features(args) -> int:
     else:
         from alphalab.build.features_pv1 import build_features_pv1 as build
 
-    names = build(LakeClient.from_env(), _parse_years(args.years), set(args.fields.split(",")) if args.fields else None)
+    client, years = LakeClient.from_env(), _parse_years(args.years)
+    fields = set(args.fields.split(",")) if args.fields else None
+    names = build(client, years, fields)
+    if args.dataset == "fundamental6":  # the VECTOR (compustat_events) fields follow the MATRIX ones
+        from alphalab.build.features_vector import build_features_vector
+
+        names += build_features_vector(client, years, fields)
     print(f"{len(names)} fields written: {', '.join(names)}")
     return 0
 
