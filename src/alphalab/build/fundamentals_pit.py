@@ -17,7 +17,10 @@ Conventions
 * USD only (``curcdq`` / ``curcd``). Null values are dropped: they carry no information, and the previous version's
   ``pitdate2`` already ends its validity.
 * ``gvkey`` is normalized to a 6-character zero-padded string on both sides and joined to ``id_map`` rows with
-  ``id_type == "gvkey"``; a row maps to every ``sec_id`` whose link range contains the row's ``valid_from``.
+  ``id_type == "gvkey"``; a row maps to every ``sec_id`` whose link range overlaps its validity, and the row is clipped
+  to the link: ``valid_from = max(valid_from, link_from)``, ``valid_to = min(valid_to, link_to)`` (null = open), empty
+  ranges dropped, ``available_at`` follows the clipped ``valid_from``. Items missing from both input frames are
+  logged as a warning and absent from the output.
 """
 
 from __future__ import annotations
@@ -26,6 +29,7 @@ import datetime as dt
 import json
 import logging
 import re
+import tempfile
 from pathlib import Path
 
 import polars as pl
@@ -92,17 +96,30 @@ def _long(lf: pl.LazyFrame, table: str, items: list[str], extra: list[str]) -> p
         *[pl.col(c).cast(pl.Date) if c in ("pitdate1", "pitdate2", "rdq") else pl.col(c) for c in extra],
         *[pl.col(i).cast(pl.Float64) for i in present],
     )
-    if not present:
-        return pl.DataFrame(schema={**{k: pl.Null for k in keys}, "item": pl.String, "value": pl.Float64}).lazy()
+    if not present:  # nothing requested exists here: typed empty frame with the same columns
+        return lf.head(0).with_columns(
+            pl.lit(None, dtype=pl.String).alias("item"), pl.lit(None, dtype=pl.Float64).alias("value")
+        )
     return lf.unpivot(on=present, index=keys, variable_name="item", value_name="value").filter(
         pl.col("value").is_not_null()
     )
 
 
 def _build_table(
-    snap: pl.LazyFrame, fund: pl.LazyFrame, table: str, items: list[str], calendar: pl.DataFrame
+    snap: pl.LazyFrame, fund: pl.LazyFrame, table: str, items: list[str], calendar: pl.DataFrame,
+    datadate_range: tuple[dt.date, dt.date] | None = None, warn_missing: bool = True,
 ) -> pl.LazyFrame:
     meta = _TABLES[table]
+    if warn_missing:
+        have = set(snap.collect_schema().names()) | set(fund.collect_schema().names())
+        missing = [i for i in items if i not in have]
+        if missing:
+            log.warning("fundamentals_pit table=%s: items absent from snapshot and fund, dropped: %s",
+                        table, ", ".join(missing))
+    if datadate_range is not None:
+        lo, hi = datadate_range
+        in_range = pl.col("datadate").cast(pl.Date).is_between(lo, hi)
+        snap, fund = snap.filter(in_range), fund.filter(in_range)
     snap_rows = _long(snap, table, items, ["pitdate1", "pitdate2"]).select(
         "gvkey", "datadate", "fyear", "fqtr", "item", "value",
         pl.col("pitdate1").alias("valid_from"), pl.col("pitdate2").alias("valid_to"),
@@ -150,8 +167,13 @@ def build_fundamentals_pit(
     id_map: pl.DataFrame,
     items: dict[str, list[str]],
     calendar: list[dt.date],
+    datadate_range: tuple[dt.date, dt.date] | None = None,
+    warn_missing: bool = True,
 ) -> pl.DataFrame:
-    """Long PIT table (``SCHEMA``) of ``items`` ({"q": [...], "a": [...]}) for every linked sec_id."""
+    """Long PIT table (``SCHEMA``) of ``items`` ({"q": [...], "a": [...]}) for every linked sec_id.
+
+    ``datadate_range`` (inclusive) restricts the inputs to one slice of datadates, bounding memory; fallback
+    eligibility is per (gvkey, datadate), so slices are independent."""
     cal = pl.DataFrame({"date": sorted(calendar)}, schema={"date": pl.Date})
     links = (
         id_map.filter(pl.col("id_type") == "gvkey")
@@ -165,42 +187,51 @@ def build_fundamentals_pit(
     )
     parts = []
     for table, snap, fund in (("q", snap_q, fundq), ("a", snap_a, funda)):
-        rows = _build_table(snap, fund, table, [i.lower() for i in items.get(table, [])], cal)
+        rows = _build_table(snap, fund, table, [i.lower() for i in items.get(table, [])], cal,
+                             datadate_range, warn_missing)
         parts.append(
             rows.join(links, on="gvkey")
-            .filter(
-                (pl.col("valid_from") >= pl.col("link_from"))
-                & (pl.col("link_to").is_null() | (pl.col("valid_from") <= pl.col("link_to")))
+            .with_columns(
+                pl.max_horizontal("valid_from", "link_from").alias("valid_from"),
+                pl.min_horizontal("valid_to", "link_to").alias("valid_to"),
             )
+            .filter(pl.col("valid_to").is_null() | (pl.col("valid_from") <= pl.col("valid_to")))
             .select(
                 "sec_id", "table", "item", "datadate", "fyear", "fqtr", "value", "valid_from", "valid_to", "source",
                 avail_at("valid_from"),
             )
         )
-    out = pl.concat(parts).collect()
+    out = pl.concat(parts).collect(engine="streaming")
     return out.cast(SCHEMA).select(OUT_COLS).sort("table", "valid_from", "sec_id", "item", "datadate")
 
 
-def write_fundamentals_pit(
-    df: pl.DataFrame, client: LakeClient, inputs: dict, items: dict[str, list[str]]
-) -> list[Path]:
-    """Write per (table, valid_from year) files to the local mirror, then upload each to the same key."""
-    commit, built_at = _git_commit(), dt.datetime.now(dt.timezone.utc).isoformat()
-    paths: list[Path] = []
-    uploads: list[tuple[Path, str]] = []
+def _write_parts(df: pl.DataFrame, parts_dir: Path, tag: str) -> None:
+    """Spill one slice as ``<parts_dir>/table=<t>/year=<Y>/<tag>.parquet`` (Y = valid_from year)."""
     for (table, year), part in df.with_columns(_y=pl.col("valid_from").dt.year()).partition_by(
         "table", "_y", as_dict=True
     ).items():
-        part = part.drop("_y")
+        d = parts_dir / f"table={table}" / f"year={year}"
+        d.mkdir(parents=True, exist_ok=True)
+        part.drop("_y").write_parquet(d / f"{tag}.parquet")
+
+
+def _publish_parts(parts_dir: Path, client: LakeClient, inputs: dict, items: dict[str, list[str]]) -> list[Path]:
+    """Concatenate the spilled slices into ``table=<t>/year=<Y>.parquet`` (streamed), write meta, upload."""
+    commit, built_at = _git_commit(), dt.datetime.now(dt.timezone.utc).isoformat()
+    paths: list[Path] = []
+    uploads: list[tuple[Path, str]] = []
+    for ydir in sorted(parts_dir.glob("table=*/year=*")):
+        table, year = ydir.parent.name.split("=")[1], int(ydir.name.split("=")[1])
         prefix = f"{UPLOAD_PREFIX}table={table}/"
         out_dir = client.local_path(prefix.rstrip("/"))
         out_dir.mkdir(parents=True, exist_ok=True)
         path, meta = out_dir / f"year={year}.parquet", out_dir / f"year={year}.meta.json"
         clear_etag(path), clear_etag(meta)  # rewritten locally: the mirrored ETags no longer describe them
-        part.write_parquet(path)
+        pl.scan_parquet(str(ydir / "*.parquet")).sink_parquet(path)
+        rows = pl.scan_parquet(path).select(pl.len()).collect().item()
         meta.write_text(json.dumps({
             "table": table, "year": year, "rule": RULE, "inputs": inputs, "items": items[table],
-            "rows": part.height, "git_commit": commit, "built_at": built_at,
+            "rows": rows, "git_commit": commit, "built_at": built_at,
         }, indent=2))
         paths.append(path)
         uploads += [(path, prefix + path.name), (meta, prefix + meta.name)]
@@ -209,8 +240,13 @@ def write_fundamentals_pit(
     return paths
 
 
-def build_fundamentals(client: LakeClient, items: dict[str, list[str]] | None = None) -> tuple[pl.DataFrame, list[Path]]:
-    """Mirror the archives, build the table for the field map's items, write and upload it."""
+def build_fundamentals(client: LakeClient, items: dict[str, list[str]] | None = None) -> tuple[dict[str, int], list[Path]]:
+    """Mirror the archives, build for the field map's items, write and upload; returns (rows per table, paths).
+
+    Peak memory = one datadate-year slice (all four frames filtered to it, built with the streaming engine, spilled
+    to a temp dir), then one output file at a time when slices are concatenated with ``sink_parquet``. The whole
+    long table is never held.
+    """
     if items is None:
         from alphalab.fields.field_map import load_field_map
 
@@ -219,11 +255,25 @@ def build_fundamentals(client: LakeClient, items: dict[str, list[str]] | None = 
     def scan(prefix: str) -> pl.LazyFrame:
         return pl.scan_parquet(str(Path(client.mirror(prefix)) / "**" / "*.parquet"), hive_partitioning=False)
 
+    snap_q, snap_a, fq, fa = scan(SNAP_Q_PREFIX), scan(SNAP_A_PREFIX), scan(FUNDQ_PREFIX), scan(FUNDA_PREFIX)
     id_map = pl.read_parquet(client.local_path(ID_MAP_KEY))
     calendar = pl.read_parquet(client.local_path(CALENDAR_KEY))["date"].sort().to_list()
-    df = build_fundamentals_pit(
-        scan(SNAP_Q_PREFIX), scan(SNAP_A_PREFIX), scan(FUNDQ_PREFIX), scan(FUNDA_PREFIX), id_map, items, calendar
-    )
+    dd = pl.col("datadate").cast(pl.Date)
+    span = pl.concat(
+        [f.select(dd.min().alias("lo"), dd.max().alias("hi")) for f in (snap_q, snap_a, fq, fa)]
+    ).select(pl.col("lo").min(), pl.col("hi").max()).collect(engine="streaming").row(0)
     inputs = {"snapshot_q": SNAP_Q_PREFIX, "snapshot_a": SNAP_A_PREFIX, "fundq": FUNDQ_PREFIX, "funda": FUNDA_PREFIX,
               "id_map": ID_MAP_KEY, "calendar": CALENDAR_KEY}
-    return df, write_fundamentals_pit(df, client, inputs, items)
+    counts = {"q": 0, "a": 0}
+    with tempfile.TemporaryDirectory(prefix="fundamentals_pit_") as tmp:
+        for n, year in enumerate(range(span[0].year, span[1].year + 1)):
+            df = build_fundamentals_pit(
+                snap_q, snap_a, fq, fa, id_map, items, calendar,
+                datadate_range=(dt.date(year, 1, 1), dt.date(year, 12, 31)), warn_missing=n == 0,
+            )
+            for t in counts:
+                counts[t] += df.filter(pl.col("table") == t).height
+            _write_parts(df, Path(tmp), f"dd{year}")
+            log.info("datadate %d: %d rows", year, df.height)
+        paths = _publish_parts(Path(tmp), client, inputs, items)
+    return counts, paths

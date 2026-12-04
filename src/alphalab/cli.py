@@ -224,9 +224,9 @@ def _cmd_build_fundamentals(args) -> int:
     from alphalab.build.fundamentals_pit import build_fundamentals
     from alphalab.lake.client import LakeClient
 
-    df, paths = build_fundamentals(LakeClient.from_env())
-    for table in ("q", "a"):
-        print(f"table={table}: {df.filter(df['table'] == table).height:,} rows")
+    counts, paths = build_fundamentals(LakeClient.from_env())
+    for table, n in counts.items():
+        print(f"table={table}: {n:,} rows")
     print(f"{len(paths)} files written")
     return 0
 

@@ -1,4 +1,5 @@
 import datetime as dt
+import logging
 
 import polars as pl
 
@@ -36,8 +37,9 @@ ID_MAP = pl.DataFrame(
 def snap_q(rows: list[dict]) -> pl.LazyFrame:
     base = {"gvkey": "001690", "datadate": D(2020, 3, 31), "fyearq": 2020, "fqtr": 1, "curcdq": "USD",
             "pitdate2": None, "rdq": D(2020, 4, 30), "atq": 100.0}
-    schema = {"pitdate1": pl.Date, "pitdate2": pl.Date, "datadate": pl.Date, "rdq": pl.Date, "atq": pl.Float64}
-    return pl.DataFrame([{**base, **r} for r in rows], schema_overrides=schema).lazy()
+    schema = {"pitdate1": pl.Date, "pitdate2": pl.Date, "gvkey": pl.String, "datadate": pl.Date, "fyearq": pl.Int64,
+              "fqtr": pl.Int64, "curcdq": pl.String, "rdq": pl.Date, "atq": pl.Float64, "ltq": pl.Float64}
+    return pl.DataFrame([{**base, **r} for r in rows], schema=schema).lazy()
 
 
 def empty_snap_a() -> pl.LazyFrame:
@@ -103,24 +105,47 @@ def test_fallback_only_where_snapshot_missing():
     assert out["valid_to"].to_list() == [None, None, None]
 
 
-def test_gvkey_maps_to_all_linked_sec_ids_within_validity():
-    id_map = pl.DataFrame(
+def links(*rows) -> pl.DataFrame:
+    """rows: (sec_id, link_from, link_to)"""
+    return pl.DataFrame(
         {
-            "sec_id": [1, 2, 3],
-            "id_type": ["gvkey", "gvkey", "gvkey"],
-            "id_value": ["001690", "001690", "001690"],
-            "valid_from": [D(2000, 1, 1), D(2020, 6, 1), D(2021, 1, 1)],
-            "valid_to": [D(2020, 12, 31), None, None],
-            "source": ["t"] * 3,
-            "available_at": [None] * 3,
+            "sec_id": [r[0] for r in rows],
+            "id_type": ["gvkey"] * len(rows),
+            "id_value": ["001690"] * len(rows),
+            "valid_from": [r[1] for r in rows],
+            "valid_to": [r[2] for r in rows],
+            "source": ["t"] * len(rows),
+            "available_at": [None] * len(rows),
         },
-        schema_overrides={"available_at": pl.Datetime("us", "UTC")},
+        schema_overrides={"valid_from": pl.Date, "valid_to": pl.Date, "available_at": pl.Datetime("us", "UTC")},
     )
-    out = build(snap_q([{"pitdate1": D(2020, 8, 4)}]), id_map=id_map)
-    assert sorted(out["sec_id"].to_list()) == [1, 2]  # sec 3 starts after valid_from of the row
+
+
+def test_gvkey_maps_to_all_linked_sec_ids_clipped_to_link():
+    id_map = links((1, D(2000, 1, 1), D(2020, 12, 31)), (2, D(2020, 6, 1), None), (3, D(2021, 1, 1), None))
+    out = build(snap_q([{"pitdate1": D(2020, 8, 4)}]), id_map=id_map).sort("sec_id")
+    assert out["sec_id"].to_list() == [1, 2, 3]
+    assert out["valid_from"].to_list() == [D(2020, 8, 4), D(2020, 8, 4), D(2021, 1, 1)]  # sec 3: link starts later
+    assert out["valid_to"].to_list() == [D(2020, 12, 31), None, None]
+    assert out["available_at"][2] == dt.datetime(2021, 1, 1, 5, 0, tzinfo=dt.timezone.utc)  # follows clipped start
     # other id types ignored
     other = id_map.with_columns(id_type=pl.lit("cusip"))
     assert build(snap_q([{"pitdate1": D(2020, 8, 4)}]), id_map=other).is_empty()
+
+
+def test_link_boundaries_inclusive():
+    sq = snap_q([{"pitdate1": D(2020, 5, 1), "pitdate2": D(2020, 8, 3)}])
+    # link starts on the last visible day -> one-day row; the day after -> dropped
+    one = build(sq, id_map=links((1, D(2020, 8, 3), None)))
+    assert (one["valid_from"].to_list(), one["valid_to"].to_list()) == ([D(2020, 8, 3)], [D(2020, 8, 3)])
+    assert build(sq, id_map=links((1, D(2020, 8, 4), None))).is_empty()
+    # link ends on the first visible day -> one-day row; the day before -> dropped
+    end = build(sq, id_map=links((1, D(2000, 1, 1), D(2020, 5, 1))))
+    assert (end["valid_from"].to_list(), end["valid_to"].to_list()) == ([D(2020, 5, 1)], [D(2020, 5, 1)])
+    assert build(sq, id_map=links((1, D(2000, 1, 1), D(2020, 4, 30)))).is_empty()
+    # open link and open version stay open; closed version is not extended by an open link
+    assert build(sq, id_map=links((1, D(2000, 1, 1), None)))["valid_to"].to_list() == [D(2020, 8, 3)]
+    assert build(snap_q([{"pitdate1": D(2020, 5, 1)}]), id_map=links((1, D(2000, 1, 1), None)))["valid_to"].to_list() == [None]
 
 
 def test_gvkey_zero_padding_normalized():
@@ -135,8 +160,66 @@ def test_non_usd_dropped():
 
 
 def test_null_values_dropped_and_other_items_ignored():
-    sq = snap_q([{"pitdate1": D(2020, 5, 1), "atq": None}])
-    assert build(sq).is_empty()
+    sq = snap_q([{"pitdate1": D(2020, 5, 1), "atq": None, "ltq": 7.0}, {"pitdate1": D(2020, 5, 1), "datadate": D(2020, 6, 30), "ltq": 8.0}])
+    out = build(sq)
+    assert out["item"].to_list() == ["atq"]  # ltq not requested; the null atq row is dropped
+    assert out["datadate"].to_list() == [D(2020, 6, 30)]
+
+
+def snap_a(rows: list[dict]) -> pl.LazyFrame:
+    base = {"gvkey": "001690", "datadate": D(2019, 12, 31), "fyear": 2019, "curcd": "USD", "pitdate2": None, "at": 50.0}
+    schema = {"pitdate1": pl.Date, "pitdate2": pl.Date, "gvkey": pl.String, "datadate": pl.Date, "fyear": pl.Int64,
+              "curcd": pl.String, "at": pl.Float64}
+    return pl.DataFrame([{**base, **r} for r in rows], schema=schema).lazy()
+
+
+def funda(rows: list[dict]) -> pl.LazyFrame:
+    base = {"gvkey": "001690", "datadate": D(2019, 12, 31), "fyear": 2019, "curcd": "USD", "at": 50.0}
+    schema = {"gvkey": pl.String, "datadate": pl.Date, "fyear": pl.Int64, "curcd": pl.String, "at": pl.Float64}
+    return pl.DataFrame([{**base, **r} for r in rows], schema=schema).lazy()
+
+
+def test_annual_snapshot_and_funda_fallback():
+    sa = snap_a([{"pitdate1": D(2020, 3, 2), "pitdate2": D(2020, 9, 1)}, {"pitdate1": D(2020, 9, 2), "at": 55.0}])
+    fa = funda([
+        {"at": 999.0},  # snapshot present -> dropped
+        {"datadate": D(2020, 12, 31), "fyear": 2020, "at": 60.0},
+        {"datadate": D(2020, 6, 30), "fyear": 2020, "curcd": "CAD", "at": 1.0},
+    ])
+    out = build_fundamentals_pit(snap_q([]), sa, fundq([]), fa, ID_MAP, ITEMS, CAL).sort("datadate", "valid_from")
+    assert out["table"].unique().to_list() == ["a"]
+    assert out["item"].unique().to_list() == ["at"]
+    assert out["value"].to_list() == [50.0, 55.0, 60.0]
+    assert out["source"].to_list() == ["compustat_snapshot", "compustat_snapshot", "compustat_funda"]
+    assert out["valid_from"].to_list() == [D(2020, 3, 2), D(2020, 9, 2), D(2020, 12, 31) + dt.timedelta(days=90)]
+    assert out["valid_to"].to_list() == [D(2020, 9, 1), None, None]
+    assert out["fqtr"].null_count() == 3 and out["fyear"].to_list() == [2019, 2019, 2020]
+
+
+def test_fallback_rdq_past_calendar_end_dropped():
+    fq = fundq([{"datadate": D(2021, 12, 31), "rdq": D(2021, 12, 31)}, {"datadate": D(2021, 9, 30), "rdq": D(2021, 10, 29)}])
+    out = build(fq=fq)  # CAL ends Fri 2021-12-31: no session after that rdq
+    assert out["datadate"].to_list() == [D(2021, 9, 30)]
+
+
+def test_datadate_range_slices_are_independent():
+    sq = snap_q([{"pitdate1": D(2020, 5, 1)}, {"pitdate1": D(2021, 5, 3), "datadate": D(2021, 3, 31)}])
+    one = build_fundamentals_pit(sq, empty_snap_a(), fundq([]), empty_funda(), ID_MAP, ITEMS, CAL,
+                                 datadate_range=(D(2021, 1, 1), D(2021, 12, 31)))
+    assert one["datadate"].to_list() == [D(2021, 3, 31)]
+
+
+def test_missing_items_warned(caplog):
+    items = {"q": ["atq", "zzq"], "a": ["at", "yy"]}
+    with caplog.at_level(logging.WARNING, logger="alphalab.build.fundamentals_pit"):
+        build_fundamentals_pit(snap_q([]), empty_snap_a(), fundq([]), empty_funda(), ID_MAP, items, CAL)
+    msgs = [r.getMessage() for r in caplog.records]
+    assert any("table=q" in m and "zzq" in m and "atq" not in m for m in msgs)
+    assert any("table=a" in m and "yy" in m for m in msgs)
+    caplog.clear()
+    with caplog.at_level(logging.WARNING, logger="alphalab.build.fundamentals_pit"):
+        build()
+    assert not caplog.records
 
 
 def test_items_from_field_map():
@@ -155,3 +238,28 @@ def test_items_from_field_map():
         "q": ["actq", "atq", "cheq", "dlcq", "dlttq"],
         "a": ["dp", "ib"],
     }
+
+
+def test_spill_and_publish_per_table_year(tmp_path):
+    from alphalab.build.fundamentals_pit import _publish_parts, _write_parts
+
+    class FakeClient:
+        def __init__(self):
+            self.put = []
+
+        def local_path(self, key):
+            return tmp_path / "mirror" / key
+
+        def put_file(self, local, key):
+            self.put.append(key)
+
+    sq = snap_q([{"pitdate1": D(2020, 5, 1)}, {"pitdate1": D(2021, 5, 3), "datadate": D(2021, 3, 31)}])
+    parts = tmp_path / "parts"
+    for tag, rng in (("a", (D(2020, 1, 1), D(2020, 12, 31))), ("b", (D(2021, 1, 1), D(2021, 12, 31)))):
+        df = build_fundamentals_pit(sq, empty_snap_a(), fundq([]), empty_funda(), ID_MAP, ITEMS, CAL, datadate_range=rng)
+        _write_parts(df, parts, tag)
+    client = FakeClient()
+    paths = _publish_parts(parts, client, {}, ITEMS)
+    assert [p.name for p in paths] == ["year=2020.parquet", "year=2021.parquet"]
+    assert sorted(client.put) == [f"alphalab/fundamentals_pit/table=q/year={y}.{x}" for y in (2020, 2021) for x in ("meta.json", "parquet")]
+    assert pl.read_parquet(paths[1]).height == 1
