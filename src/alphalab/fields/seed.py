@@ -120,9 +120,10 @@ def seed_field_map(catalog_csv: Path, ibes_measures: set[str],
             elif ds == "model51" and (mt := _RISK.match(fid)):
                 family = "risk"
                 kind_ = _RISK_KIND[mt.group(1)]
-                # systematic_risk ranks as beta^2 var(SPY) on BRAIN (batch 6), whatever its description says
+                # BRAIN's systematic / unsystematic risk rank as beta^2 var(SPY) / residual variance (batch 6),
+                # not the R^2 shares their descriptions say
                 params = {"kind": kind_, "window": int(mt.group(2)),
-                          "form": "variance" if kind_ == "systematic" else "share"}
+                          "form": "variance" if kind_ in ("systematic", "unsystematic") else "share"}
             else:
                 family, params = "brain_only", {}
             head = "brain_only" if family == "brain_only" else "unvalidated"

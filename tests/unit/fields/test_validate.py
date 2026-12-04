@@ -365,3 +365,23 @@ def test_cli_fields_score_reads_several_batches(tmp_path, monkeypatch):
                     "final": True}
     assert cli._run_subcommand(["fields", "score"]) == 0  # default: batch6 alone
     assert seen["batches"] == ("batch6",) and seen["report"] == "batch6_scores.csv" and seen["final"] is False
+
+
+def test_family_status_is_the_median_of_its_fields_worst_probes():
+    from alphalab.fields.validate import score_families
+
+    specs = {f: _spec(f) for f in ("a", "b", "c")}  # one family (fundamental6 compustat_item q plain)
+    specs |= {"d": _spec("d", dataset="analyst4"), "e": _spec("e", dataset="analyst4")}  # another
+    specs["s"] = _spec("s", "risk", "model51", params={"kind": "beta", "window": 30, "form": "share"})  # alone
+    specs["u"] = _spec("u")  # same family as a-c, but one probe unscored
+    man = _two([(f, 0) for f in ("a", "b", "c", "d", "e", "s", "u")])
+    corr = {"a1": 0.98, "a2": 0.85, "b1": 0.99, "b2": 0.85, "c1": 0.99, "c2": 0.73,  # median of worst = 0.85
+            "d1": 0.99, "d2": 0.99, "e1": 0.50, "e2": 0.99,  # median (0.99 + 0.50) / 2 < 0.80
+            "s1": 0.99, "s2": 0.79,  # a single field: its worst probe decides
+            "u1": math.nan, "u2": 0.99}  # a nan probe and nothing below 0.80: unscored, out of the median
+    got = score_families(specs, _fits(man, corr), man)
+    assert {f: got[f] for f in ("a", "b", "c")} == dict.fromkeys(("a", "b", "c"), "approximated") and "u" not in got
+    assert got["d"] == got["e"] == "fail" and got["s"] == "fail"
+    corr["u2"] = 0.10  # a finite probe below 0.80 decides u (fail, worst 0.10): median (0.73 + 0.85) / 2 < 0.80
+    got = score_families(specs, _fits(man, corr), man)
+    assert {f: got[f] for f in ("a", "b", "c", "u")} == dict.fromkeys(("a", "b", "c", "u"), "fail")

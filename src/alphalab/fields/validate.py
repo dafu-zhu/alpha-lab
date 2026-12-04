@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import math
 import re
+import statistics
 from collections.abc import Callable, Collection, Mapping, Sequence
 from dataclasses import replace
 from pathlib import Path
@@ -168,13 +169,15 @@ def _corr(fit) -> float:
     return math.nan if c is None else float(c)
 
 
-def score_probes(fits: Sequence, manifest: pl.DataFrame) -> dict[str, str]:
-    """field -> replicated / approximated / fail, from the worse of its probes' PnL correlations.
+def _status(c: float) -> str:
+    return "fail" if c < APPROXIMATED_CORR else "replicated" if c >= REPLICATED_CORR else "approximated"
 
-    Only a finite correlation decides. A field fails when any of its probes has a finite correlation below
-    ``APPROXIMATED_CORR``. Otherwise a probe with no fit (not simulated) or a nan correlation (BRAIN's PnL empty or
-    flat, ours flat, or local inputs missing) leaves its field unscored (absent from the result).
-    """
+
+def _decided(fits: Sequence, manifest: pl.DataFrame) -> dict[str, float]:
+    """field -> the worse of its probes' finite PnL correlations, for the fields a score decides: any finite
+    correlation below ``APPROXIMATED_CORR`` (fail), or every probe finite. A probe with no fit (not simulated) or a
+    nan correlation (BRAIN's PnL empty or flat, ours flat, or local inputs missing) otherwise leaves its field
+    undecided (absent)."""
     corr = {f.id: _corr(f) for f in fits}
     worst: dict[str, float] = {}
     unscored: set[str] = set()
@@ -184,12 +187,29 @@ def score_probes(fits: Sequence, manifest: pl.DataFrame) -> dict[str, str]:
             unscored.add(field)
             continue
         worst[field] = min(worst.get(field, math.inf), c)
+    return {f: c for f, c in worst.items() if c < APPROXIMATED_CORR or f not in unscored}
+
+
+def score_probes(fits: Sequence, manifest: pl.DataFrame) -> dict[str, str]:
+    """field -> replicated / approximated / fail, from the worse of its probes' PnL correlations (``_decided``)."""
+    return {f: _status(c) for f, c in _decided(fits, manifest).items()}
+
+
+def score_families(specs: dict[str, FieldSpec], fits: Sequence, manifest: pl.DataFrame) -> dict[str, str]:
+    """``score_probes`` judged per family: every decided field of a family (``family_key``) gets the status of the
+    MEDIAN of the family's decided fields' worse-probe correlations (user ruling 2026-12-04: a family is judged by its
+    typical field, not by its weakest one; a single-field family is its field). A field that is not a built field of
+    ``specs`` keeps its own status."""
+    decided = _decided(fits, manifest)
+    fams: dict[tuple, list[float]] = {}
+    for f, c in decided.items():
+        if f in specs and _buildable(specs[f]):
+            fams.setdefault(family_key(specs[f]), []).append(c)
+    median = {k: statistics.median(v) for k, v in fams.items()}
     out = {}
-    for field, c in worst.items():
-        if c < APPROXIMATED_CORR:
-            out[field] = "fail"
-        elif field not in unscored:
-            out[field] = "replicated" if c >= REPLICATED_CORR else "approximated"
+    for f, c in decided.items():
+        k = family_key(specs[f]) if f in specs and _buildable(specs[f]) else None
+        out[f] = _status(median[k] if k in median else c)
     return out
 
 
@@ -267,7 +287,7 @@ def score_batch(manifest: pl.DataFrame, brain: Mapping, fit: Callable, field_map
     statuses into ``field_map_path``. Returns the exit code: 1, with the YAML untouched, when no field was scored.
     ``final``: the fix round is over, so a still-failing family becomes ``brain_only`` (``final_statuses``)."""
     fits = [fit(brain[pid]) for pid in manifest["id"] if pid in brain]
-    scores = score_probes(fits, manifest)
+    scores = score_families(load_field_map(field_map_path), fits, manifest)
     notes = probe_notes(fits, manifest, brain, gap_dropped)
     by_id = {f.id: f for f in fits}
     corr = [(_corr(by_id[i]) if i in by_id else None) for i in manifest["id"]]

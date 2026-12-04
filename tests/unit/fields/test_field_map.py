@@ -94,9 +94,9 @@ def test_seed_maps_ibes_tokens_and_horizons(seeded):
 def test_seed_risk(seeded):
     assert seeded["beta_last_30_days_spy"].params == {"kind": "beta", "window": 30, "form": "share"}
     assert seeded["unsystematic_risk_last_360_days"].params["kind"] == "unsystematic"
-    # batch 6: BRAIN's systematic_risk ranks as beta^2 var(SPY); unsystematic stays the described share
+    # batch 6: BRAIN's systematic / unsystematic risk rank as variances, not the described R^2 shares
     assert seeded["systematic_risk_last_90_days"].params == {"kind": "systematic", "window": 90, "form": "variance"}
-    assert seeded["unsystematic_risk_last_360_days"].params["form"] == "share"
+    assert seeded["unsystematic_risk_last_360_days"].params["form"] == "variance"
 
 
 def test_seed_cash_flow_fields_are_annual(seeded):
