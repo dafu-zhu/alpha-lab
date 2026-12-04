@@ -200,3 +200,64 @@ def test_no_rows_year_writes_nothing(tmp_path):
                 years=range(2020, 2021))
     assert out == []
     assert not (tmp_path / "est_eps").exists()
+
+
+def test_new_fy1_row_replaces_bridged_fy2_and_bridge_goes_stale(tmp_path):
+    fy1 = {"fpi": "1", "statpers": D(2020, 12, 17), "fpedats": D(2020, 12, 31), "meanest": 1.0}
+    fy2 = {"fpi": "2", "statpers": D(2020, 12, 17), "fpedats": D(2021, 12, 31), "meanest": 2.0}
+    actual = {"pends": D(2020, 12, 31), "anndats": D(2021, 2, 10), "value": 0.9}
+    e = est(
+        consensus=cons(
+            fy1, fy2,
+            # the next fiscal year's own FY1 row arrives later (security 1 only)
+            {"fpi": "1", "statpers": D(2021, 3, 18), "fpedats": D(2021, 12, 31), "meanest": 5.0},
+            {**fy1, "sec_id": 2}, {**fy2, "sec_id": 2},
+        ),
+        actuals=acts(actual, {**actual, "sec_id": 2}),
+    )
+    build(tmp_path, e, [spec("est_eps", "ibes_stat", measure="EPS", fpi="1", stat="mean")], years=range(2021, 2022))
+    df = read(tmp_path, "est_eps", 2021)
+    assert at(df, D(2021, 2, 11)) == 2.0  # bridged FY2 value after the roll
+    assert at(df, D(2021, 3, 18)) == 2.0
+    assert at(df, D(2021, 3, 19)) == 5.0  # the new FY1 row (usable from the session after statpers) takes over
+    assert at(df, D(2021, 6, 1)) == 5.0
+    # security 2 never gets a new FY1 row: the bridged value lasts until its statpers + 120 days (2021-04-16)
+    assert at(df, D(2021, 4, 16), sec=2) == 2.0
+    assert at(df, D(2021, 4, 19), sec=2) is None
+
+
+def test_guidance_without_actual_ends_400_days_after_period_end(tmp_path):
+    e = est(guidance=guid(
+        # period 2019-12 never gets an actual: ends 2019-12-31 + 400 days = 2021-02-03 (exclusive)
+        {"prd_yr": 2019, "prd_mon": 12, "anndats": D(2019, 6, 10), "val_1": 1.0},
+        # security 2: a live past period, then a future period announced later wins while both are live
+        {"sec_id": 2, "prd_yr": 2019, "prd_mon": 12, "anndats": D(2019, 6, 10), "val_1": 1.0},
+        {"sec_id": 2, "prd_yr": 2020, "prd_mon": 12, "anndats": D(2020, 3, 2), "val_1": 9.0},
+    ))
+    build(tmp_path, e, [spec("g_mid", "ibes_guidance", measure="EPS", pdicity="ANN", stat="mid")])
+    g20, g21 = read(tmp_path, "g_mid", 2020), read(tmp_path, "g_mid", 2021)
+    assert at(g20, D(2020, 6, 1)) == 1.0  # past period, still live
+    assert at(g21, D(2021, 2, 2)) == 1.0
+    assert at(g21, D(2021, 2, 3)) is None
+    assert at(g20, D(2020, 3, 3), sec=2) == 9.0  # future period beats the past one
+    assert at(g20, D(2020, 3, 2), sec=2) == 1.0  # before the future guidance is usable
+    assert at(g20, D(2020, 6, 1), sec=2) == 9.0
+    # in 2021 both are past periods: the most recent one wins, the 2019 one still being live on 2021-02-02
+    assert at(g21, D(2021, 2, 2), sec=2) == 9.0 and at(g21, D(2021, 2, 3), sec=2) == 9.0
+
+
+def test_quarterly_fpi_and_other_stat_columns(tmp_path):
+    e = est(consensus=cons(
+        {"fpi": "6", "statpers": D(2020, 3, 19), "fpedats": D(2020, 6, 30), "meanest": 0.4, "stdev": 0.3, "numest": 7},
+        {"fpi": "1", "statpers": D(2020, 3, 19), "fpedats": D(2020, 12, 31), "meanest": 1.5, "stdev": 0.9, "numest": 4},
+    ))
+    out = build(tmp_path, e, [spec("q_n", "ibes_stat", measure="EPS", fpi=6, stat="number"),
+                              spec("q_std", "ibes_stat", measure="EPS", fpi="6", stat="std"),
+                              spec("fy_std", "ibes_stat", measure="EPS", fpi=1, stat="std")], years=range(2020, 2021))
+    assert out == ["q_n", "q_std", "fy_std"]
+    assert at(read(tmp_path, "q_n", 2020), D(2020, 3, 20)) == 7.0
+    assert at(read(tmp_path, "q_std", 2020), D(2020, 3, 20)) == 0.3
+    assert at(read(tmp_path, "fy_std", 2020), D(2020, 3, 20)) == 0.9
+    # no roll for quarters: only the 120-day staleness (2020-03-19 + 120 = 2020-07-17)
+    assert at(read(tmp_path, "q_n", 2020), D(2020, 7, 17)) == 7.0
+    assert at(read(tmp_path, "q_n", 2020), D(2020, 7, 20)) is None

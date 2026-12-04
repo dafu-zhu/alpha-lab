@@ -15,7 +15,7 @@ Rules
   its ``anndats``.
 * ``ibes_guidance``: among the guidance rows usable on d whose period (``prd_yr``/``prd_mon``) has no usable actual yet
   (the ANN/QTR actual of the same measure and period month; without an actual the row ends 400 days after the
-  period end), the one for the nearest period (future periods before past ones), latest announcement first.
+  period end), the one for the nearest future period, else the most recent past one; latest announcement first.
   mid = mean(val_1, val_2) ignoring nulls, min / max likewise.
 * ``ibes_flag`` (hypothesis, see Task 8): the latest FY1 ``detail`` event of any analyst (ties: later ``anndats``, then
   higher code), coded 1 = the analyst's first estimate for the period (any fpi: an earlier FY2 estimate counts),
@@ -185,7 +185,11 @@ def _guidance_long(spec: FieldSpec, est, sessions: list[dt.date], y0: dt.date, y
             _grid(batch, sessions).join(rows.filter(pl.col("sec_id").is_in(batch)), on="sec_id")
             .filter((pl.col("avail") <= pl.col("date")) & (pl.col("date") < pl.col("expire")))
             .with_columns((pl.col("period_end") < pl.col("date")).alias("past"))
-            .sort(["sec_id", "date", "past", "period_end", "avail", "anndats"], descending=[False, False, False, False, True, True])
+            # future periods first, nearest first; then past periods without an actual, most recent first
+            .with_columns(
+                pl.when(pl.col("past")).then(-pl.col("period_end").cast(pl.Int32)).otherwise(pl.col("period_end").cast(pl.Int32)).alias("dist")
+            )
+            .sort(["sec_id", "date", "past", "dist", "avail", "anndats"], descending=[False, False, False, False, True, True])
             .unique(subset=["sec_id", "date"], keep="first", maintain_order=True)
         )
         parts.append(live.select("date", "sec_id", pl.col("v").alias(spec.id)))
