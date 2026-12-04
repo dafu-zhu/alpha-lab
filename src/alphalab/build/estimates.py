@@ -7,13 +7,21 @@ Conventions
 -----------
 * ``available_at`` = 00:00 America/New_York of the first session strictly after the key date (``statpers`` for the
   summary tables, ``anndats`` for the others), in UTC. The archive's own ``available_at`` / ``captured_at_utc``
-  columns are the pull time of the vendor snapshot, not point-in-time, and are ignored. A key date with no later
-  calendar session is dropped.
+  columns are the pull time of the vendor snapshot, not point-in-time, and are ignored. Only rows with a session
+  after the key date inside the calendar are kept: a key date on or after the calendar's last session is dropped. A
+  key date before the calendar's first session gets that first session (the first one after it that the calendar
+  knows): never earlier than its true availability, so no feature sees it early, and the history the features look
+  back on (up to ~500 days) is kept.
+* Built years: key-date years from max(the archive's first year, the calendar's first year - ``LOOKBACK_YEARS``) to
+  the archive's last year; older rows are not built.
 * ``ticker`` is the IBES ticker; it maps to every ``sec_id`` whose ``ibes_ticker`` link (``id_map``) is valid on the
-  row's key date (``valid_from``/``valid_to`` inclusive, null = open), so a re-used ticker maps by validity.
+  row's key date (``valid_from``/``valid_to`` inclusive, null = open), so a re-used ticker maps by validity. WRDS's
+  CRSP-IBES link table closes every current link on its own last date (no link is open): when no ``ibes_ticker``
+  link is open, a link ending on the latest ``valid_to`` of them all is treated as open.
 * USD only where the source has a currency column; ``*PAR`` measures (parent-level) dropped.
-* ``consensus`` / ``detail`` / ``actuals`` union the split-adjusted (``*_epsus``) and unadjusted (``*_xepsus``)
-  archives; rows that coincide on the table key are kept once, the ``*_epsus`` row winning.
+* ``consensus`` / ``detail`` / ``actuals`` union the EPS archive (``*_epsus``) and the extended, non-EPS measures
+  archive (``*_xepsus``: sales, net income, EBITDA, ...); rows that coincide on the table key are kept once, the
+  ``*_epsus`` row winning.
 """
 
 from __future__ import annotations
@@ -36,9 +44,10 @@ ID_MAP_KEY = "alphalab/master/id_map.parquet"
 CALENDAR_KEY = "alphalab/master/calendar.parquet"
 UPLOAD_PREFIX = "alphalab/estimates/"
 SOURCE = "ibes"
-RULE = ("IBES; available_at = 00:00 America/New_York of the first session after statpers/anndats; ticker mapped to "
-        "sec_id by ibes_ticker link validity on the key date; USD only; *PAR measures dropped; eps/xeps unioned "
-        "(eps wins ties)")
+LOOKBACK_YEARS = 2  # key-date years built before the calendar's first year (feature look-backs reach ~500 days)
+RULE = ("IBES; available_at = 00:00 America/New_York of the first calendar session after statpers/anndats; ticker "
+        "mapped to sec_id by ibes_ticker link validity on the key date (links ending on the link table's last date "
+        "are open); USD only; *PAR measures dropped; eps (EPS) / xeps (extended measures) unioned (eps wins ties)")
 
 # name -> spec. srcs: raw keys in priority order; date: key date column; cur: currency column or None; keys/vals:
 # output columns; dates/ints: which columns to cast to Date / Int64 (others numeric Float64 unless in strs).
@@ -105,15 +114,28 @@ def _cast(c: str, spec: dict) -> pl.Expr:
     return pl.col(c).cast(pl.Float64, strict=False)
 
 
+def _in_year(dtype: pl.DataType, col: str, year: int) -> pl.Expr:
+    """``col`` (raw, not cast) lies in ``year``: compared in its own type so the parquet scan can prune row groups."""
+    c = pl.col(col)
+    if dtype == pl.Date:
+        return c.is_between(dt.date(year, 1, 1), dt.date(year, 12, 31))
+    if isinstance(dtype, pl.Datetime) and dtype.time_zone is None:
+        return (c >= dt.datetime(year, 1, 1)) & (c < dt.datetime(year + 1, 1, 1))
+    if dtype == pl.String:  # ISO dates, with or without a time part
+        return (c >= f"{year}-01-01") & (c < f"{year + 1}-01-01")
+    return c.cast(pl.Date).dt.year() == year
+
+
 def _source_rows(lf: pl.LazyFrame, spec: dict, priority: int, year: int | None) -> pl.LazyFrame:
     """One raw source: USD / non-PAR rows of ``year`` (of the key date), typed columns + ticker + _prio."""
-    have = lf.collect_schema().names()
+    schema = lf.collect_schema()
+    have = schema.names()
+    if year is not None:
+        lf = lf.filter(_in_year(schema[spec["date"]], spec["date"], year))
     if spec["cur"] is not None:
         lf = lf.filter(pl.col(spec["cur"]) == "USD")
     if "measure" in have:
         lf = lf.filter(~pl.col("measure").cast(pl.String).str.ends_with("PAR").fill_null(False))
-    if year is not None:
-        lf = lf.filter(pl.col(spec["date"]).cast(pl.Date).dt.year() == year)
     cols = spec["keys"] + spec["vals"]
     return lf.select(
         pl.col("ticker").cast(pl.String).str.strip_chars(),
@@ -155,16 +177,20 @@ def _build_one(
 
 
 def _links(id_map: pl.DataFrame) -> pl.LazyFrame:
-    return (
-        id_map.filter(pl.col("id_type") == "ibes_ticker")
-        .select(
-            pl.col("sec_id").cast(pl.Int64),
-            pl.col("id_value").cast(pl.String).str.strip_chars().alias("ticker"),
-            pl.col("valid_from").cast(pl.Date).alias("link_from"),
-            pl.col("valid_to").cast(pl.Date).alias("link_to"),
-        )
-        .lazy()
-    )
+    """``ibes_ticker`` links (sec_id, ticker, link_from, link_to). When none is open (null ``valid_to``), the link
+    table was closed at its own last date (WRDS's CRSP-IBES table ends every current link there): a link ending on
+    the latest ``valid_to`` is open."""
+    ib = id_map.filter(pl.col("id_type") == "ibes_ticker")
+    link_to = pl.col("valid_to").cast(pl.Date)
+    end = ib["valid_to"].cast(pl.Date).max() if ib.height and ib["valid_to"].null_count() == 0 else None
+    if end is not None:
+        link_to = pl.when(link_to == end).then(None).otherwise(link_to)
+    return ib.select(
+        pl.col("sec_id").cast(pl.Int64),
+        pl.col("id_value").cast(pl.String).str.strip_chars().alias("ticker"),
+        pl.col("valid_from").cast(pl.Date).alias("link_from"),
+        link_to.alias("link_to"),
+    ).lazy()
 
 
 def build_estimates(
@@ -182,23 +208,37 @@ def build_estimates(
     return {n: _build_one(n, raw, links, cal, year) for n in (names or list(TABLES))}
 
 
-def _year_span(frames: list[pl.LazyFrame], date: str) -> tuple[int, int] | None:
+def _year_span(frames: list[pl.LazyFrame], date: str, calendar: list[dt.date] | None = None) -> tuple[int, int] | None:
+    """(first, last) key-date year to build: the archive's years, starting no earlier than the calendar's first
+    year - ``LOOKBACK_YEARS``; None when there are no rows (or none that late)."""
     d = pl.col(date).cast(pl.Date)
     lo_hi = pl.concat([f.select(d.min().alias("lo"), d.max().alias("hi")) for f in frames]).select(
         pl.col("lo").min(), pl.col("hi").max()
     ).collect(engine="streaming").row(0)
-    return None if lo_hi[0] is None else (lo_hi[0].year, lo_hi[1].year)
+    if lo_hi[0] is None:
+        return None
+    lo, hi = lo_hi[0].year, lo_hi[1].year
+    if calendar:
+        lo = max(lo, min(calendar).year - LOOKBACK_YEARS)
+    return (lo, hi) if lo <= hi else None
 
 
 def build_estimates_lake(client: LakeClient, names: list[str] | None = None) -> tuple[dict[str, int], list[Path]]:
     """Mirror the IBES archives, build each table per key-date year (one table-year slice in memory at a time),
-    write ``alphalab/estimates/<name>/year=YYYY.parquet`` + meta, upload; returns (rows per table, paths)."""
+    write ``alphalab/estimates/<name>/year=YYYY.parquet`` + meta, upload; returns (rows per table, paths).
+
+    ``names``: the tables to build (default all), e.g. to resume a failed run with the ones not yet written."""
     names = names or list(TABLES)
+    unknown = [n for n in names if n not in TABLES]
+    if unknown:
+        raise ValueError(f"unknown estimates table(s) {', '.join(unknown)}; valid: {', '.join(TABLES)}")
     wanted = {s for n in names for s in TABLES[n]["srcs"]}
     raw = {
         s: pl.scan_parquet(str(Path(client.mirror(RAW_PREFIXES[s])) / "**" / "*.parquet"), hive_partitioning=False)
         for s in sorted(wanted)
     }
+    client.mirror(ID_MAP_KEY)
+    client.mirror(CALENDAR_KEY)
     id_map = pl.read_parquet(client.local_path(ID_MAP_KEY))
     calendar = pl.read_parquet(client.local_path(CALENDAR_KEY))["date"].sort().to_list()
     commit, built_at = _git_commit(), dt.datetime.now(dt.timezone.utc).isoformat()
@@ -207,7 +247,7 @@ def build_estimates_lake(client: LakeClient, names: list[str] | None = None) -> 
     for name in names:
         spec = TABLES[name]
         counts[name] = 0
-        span = _year_span([raw[s] for s in spec["srcs"]], spec["date"])
+        span = _year_span([raw[s] for s in spec["srcs"]], spec["date"], calendar)
         if span is None:
             continue
         prefix = f"{UPLOAD_PREFIX}{name}/"

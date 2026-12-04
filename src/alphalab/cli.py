@@ -245,6 +245,22 @@ def _cmd_build_fundamentals(args) -> int:
     return 0
 
 
+def _estimates_tables(text: str) -> list[str]:
+    from alphalab.build.estimates import TABLES
+
+    names = [t.strip() for t in text.split(",") if t.strip()]
+    bad = [t for t in names if t not in TABLES]
+    if not names or bad:
+        raise argparse.ArgumentTypeError(f"unknown table(s) {', '.join(bad) or text!r}; valid: {', '.join(TABLES)}")
+    return names
+
+
+def _configure_build_estimates(parser) -> None:
+    parser.add_argument("--tables", type=_estimates_tables, default=None,
+                        help="Comma-separated tables to build (default: all), e.g. to resume a failed run: "
+                             "consensus,detail,actuals,guidance,recs,targets,surprise")
+
+
 def _cmd_build_estimates(args) -> int:
     import logging
 
@@ -252,7 +268,7 @@ def _cmd_build_estimates(args) -> int:
     from alphalab.build.estimates import build_estimates_lake
     from alphalab.lake.client import LakeClient
 
-    counts, paths = build_estimates_lake(LakeClient.from_env())
+    counts, paths = build_estimates_lake(LakeClient.from_env(), getattr(args, "tables", None))
     for name, n in counts.items():
         print(f"{name}: {n:,} rows")
     print(f"{len(paths)} files written")
@@ -375,7 +391,7 @@ SUBCOMMANDS = {
         "universe": ("Build TOP3000/2000/1000/500/200 universes", _cmd_build_universe),
         "features": ("Build BRAIN pv1 wide features", _cmd_build_features, _configure_build_features),
         "fundamentals": ("Build fundamentals_pit (Compustat Snapshot PIT long table)", _cmd_build_fundamentals),
-        "estimates": ("Build normalized IBES estimates tables", _cmd_build_estimates),
+        "estimates": ("Build normalized IBES estimates tables", _cmd_build_estimates, _configure_build_estimates),
     },
     "sim": {
         "calibrate": ("Grid-search simulator conventions against BRAIN", _cmd_sim_calibrate, _configure_sim_calibrate),

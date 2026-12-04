@@ -1,6 +1,7 @@
 import datetime as dt
 
 import polars as pl
+import pytest
 
 from alphalab.build.estimates import build_estimates
 
@@ -145,3 +146,110 @@ def test_guidance_surprise_detail_recs_targets_with_rows():
     assert out["guidance"].schema["prd_yr"] == pl.Int64 and out["surprise"].schema["pmon"] == pl.Int64
     assert out["surprise"].schema["fiscalp"] == pl.String and out["guidance"].schema["pdicity"] == pl.String
     assert out["guidance"].schema["val_1"] == pl.Float64 and out["recs"].schema["numrec"] == pl.Int64
+
+
+def test_links_ending_on_the_link_table_end_are_open():
+    # no link is open: the latest valid_to (2020-12-31) is the link table's last date, not a real end
+    idm = _id_map([(1, "AAA", D(2000, 1, 1), D(2020, 12, 31)), (2, "BBB", D(2000, 1, 1), D(2020, 6, 30)),
+                   (3, "CCC", D(2000, 1, 1), D(2020, 12, 31))])
+    raw = {"statsum_epsus": statsum([
+        {"ticker": "AAA", "statpers": D(2021, 3, 18)}, {"ticker": "BBB", "statpers": D(2020, 8, 20)},
+        {"ticker": "BBB", "statpers": D(2020, 6, 18)}, {"ticker": "CCC", "statpers": D(2021, 5, 20)},
+    ])}
+    out = build_estimates(raw, idm, CAL)["consensus"].sort("statpers")
+    assert list(zip(out["sec_id"], out["statpers"])) == [(2, D(2020, 6, 18)), (1, D(2021, 3, 18)), (3, D(2021, 5, 20))]
+    # with an open link present the table marks open links itself: a closed link stays closed
+    idm = _id_map([(1, "AAA", D(2000, 1, 1), D(2020, 12, 31)), (2, "BBB", D(2000, 1, 1), None)])
+    out = build_estimates({"statsum_epsus": statsum([{"ticker": "AAA", "statpers": D(2021, 3, 18)}])}, idm, CAL)
+    assert out["consensus"].is_empty()
+
+
+def test_year_slice_compares_the_raw_date_type():
+    from alphalab.build.estimates import _in_year
+
+    df = pl.DataFrame({"d": [D(2019, 12, 31), D(2020, 1, 1), D(2020, 12, 31), D(2021, 1, 1)]})
+    for frame in (df, df.with_columns(pl.col("d").cast(pl.Datetime)), df.with_columns(pl.col("d").cast(pl.String))):
+        got = frame.filter(_in_year(frame.schema["d"], "d", 2020))["d"].cast(pl.Date).to_list()
+        assert got == [D(2020, 1, 1), D(2020, 12, 31)], frame.schema
+    # a string key date slices the same as a Date one
+    raw = {"statsum_epsus": statsum([{"statpers": D(2020, 3, 19)}, {"statpers": D(2021, 3, 18)}]).with_columns(
+        pl.col("statpers").cast(pl.String))}
+    assert build_estimates(raw, ID_MAP, CAL, year=2021)["consensus"]["statpers"].to_list() == [D(2021, 3, 18)]
+
+
+class _FakeLake:
+    """LakeClient stand-in over a local directory: records mirrored prefixes and uploads."""
+
+    def __init__(self, root):
+        self.root, self.mirrored, self.put = root, [], []
+
+    def local_path(self, key):
+        return self.root / key
+
+    def mirror(self, prefix):
+        self.mirrored.append(prefix)
+        return self.local_path(prefix)
+
+    def put_file(self, local, key):
+        self.put.append(key)
+
+
+def _lake(tmp_path, rec_dates):
+    from alphalab.build.estimates import CALENDAR_KEY, ID_MAP_KEY, RAW_PREFIXES
+
+    lake = _FakeLake(tmp_path)
+    for key, df in ((ID_MAP_KEY, ID_MAP), (CALENDAR_KEY, pl.DataFrame({"date": _cal_from(D(2009, 1, 2))}))):
+        lake.local_path(key).parent.mkdir(parents=True, exist_ok=True)
+        df.write_parquet(lake.local_path(key))
+    rec = pl.DataFrame({"ticker": "AAPL", "statpers": rec_dates, "meanrec": 2.0, "medrec": 2.0, "stdev": 0.1,
+                        "numrec": 10, "numup": 1, "numdown": 0})
+    d = lake.local_path(RAW_PREFIXES["recdsum"]) / "part-0.parquet"
+    d.parent.mkdir(parents=True, exist_ok=True)
+    rec.write_parquet(d)
+    ptg = pl.DataFrame({"ticker": ["AAPL"], "statpers": [D(2010, 3, 18)], "curr": ["USD"], "meanptg": [150.0],
+                        "medptg": [149.0], "stdev": [5.0], "ptghigh": [170.0], "ptglow": [120.0], "numest": [12]})
+    d = lake.local_path(RAW_PREFIXES["ptgsum"]) / "part-0.parquet"
+    d.parent.mkdir(parents=True, exist_ok=True)
+    ptg.write_parquet(d)
+    return lake
+
+
+def _cal_from(start, end=D(2011, 12, 30)) -> list[dt.date]:
+    out, d = [], start
+    while d <= end:
+        if d.weekday() < 5:
+            out.append(d)
+        d += dt.timedelta(days=1)
+    return out
+
+
+def test_lake_build_years_start_two_years_before_the_calendar(tmp_path):
+    from alphalab.build.estimates import CALENDAR_KEY, ID_MAP_KEY, build_estimates_lake
+
+    # calendar starts 2009-01-02: 1990 and 2006 are not built, 2007/2008 are (available on the first session)
+    lake = _lake(tmp_path, [D(1990, 3, 15), D(2006, 3, 16), D(2007, 3, 15), D(2008, 12, 30), D(2010, 3, 18)])
+    counts, paths = build_estimates_lake(lake, ["recs"])
+    assert counts == {"recs": 3}
+    assert [p.name for p in paths] == ["year=2007.parquet", "year=2008.parquet", "year=2010.parquet"]
+    first = pl.read_parquet(paths[0])
+    assert first["available_at"].to_list() == [dt.datetime(2009, 1, 2, 5, 0, tzinfo=dt.timezone.utc)]
+    assert ID_MAP_KEY in lake.mirrored and CALENDAR_KEY in lake.mirrored  # read after mirroring, like the builders
+    assert not any("targets" in k for k in lake.put)  # only the tables asked for
+    with pytest.raises(ValueError, match="nope"):
+        build_estimates_lake(lake, ["nope"])
+
+
+def test_cli_build_estimates_tables(monkeypatch):
+    from unittest import mock
+
+    from alphalab import cli
+
+    args = cli._build_parser().parse_args(["build", "estimates", "--tables", "recs, targets"])
+    assert args.tables == ["recs", "targets"] and args.handler is cli._cmd_build_estimates
+    assert cli._build_parser().parse_args(["build", "estimates"]).tables is None
+    with pytest.raises(SystemExit):
+        cli._build_parser().parse_args(["build", "estimates", "--tables", "recs,bogus"])
+    with mock.patch("alphalab.build.estimates.build_estimates_lake", return_value=({}, [])) as b, \
+         mock.patch("alphalab.lake.client.LakeClient.from_env", return_value="client"):
+        assert cli._run_subcommand(["build", "estimates", "--tables", "recs"]) == 0
+    b.assert_called_once_with("client", ["recs"])
