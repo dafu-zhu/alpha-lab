@@ -179,6 +179,10 @@ def _state(rows: pl.DataFrame, items: list[str], table: str, y0: dt.date, y1: dt
     roughly 2-4M intermediate rows, independent of the universe size.
     """
     secs = rows["sec_id"].unique().sort()
+    if secs.is_empty():
+        schema = {"sec_id": pl.Int64, "e": pl.Date, "datadate": pl.Date, **{i: pl.Float64 for i in items}}
+        return pl.DataFrame(schema=schema)
+    # every batch ends with the same columns (sec_id, e, datadate, *items): items absent from a batch are null columns
     parts = [
         _state_batch(rows.filter(pl.col("sec_id").is_in(secs[i:i + SEC_BATCH])), items, table, y0, y1)
         for i in range(0, len(secs), SEC_BATCH)
