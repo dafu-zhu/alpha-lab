@@ -1,7 +1,7 @@
 """Point-in-time long table of Compustat items (input to the BRAIN fundamental6 features).
 
 Layout: ``alphalab/fundamentals_pit/table=<q|a>/year=<valid_from year>.parquet`` plus ``.meta.json``. Long rows:
-``sec_id, table, item, datadate, fyear, fqtr, value, valid_from, valid_to, source, available_at``.
+``sec_id, table, item, datadate, fyear, fqtr, fyr, value, valid_from, valid_to, source, available_at``.
 
 Conventions
 -----------
@@ -14,8 +14,14 @@ Conventions
   with no Snapshot version at all: ``valid_from`` = first session strictly after ``rdq`` (quarterly), or
   ``datadate`` + ``FALLBACK_LAG_DAYS`` calendar days when ``rdq`` is null and for every annual row (funda has no
   ``rdq``); ``valid_to`` null. A row whose ``rdq`` lies after the last calendar session is dropped.
-* Consecutive versions of one (gvkey, table, item, datadate) with an unchanged value and contiguous or overlapping
-  validity (next ``valid_from`` <= previous ``valid_to`` + 1 day, null = open) are merged into one row
+* ``fyr`` is the fiscal-year-end month (Int64) of the version, null where the input has no ``fyr`` column (the
+  annual Snapshot ``wrds_csa_pit``). It lets the YTD differencing in ``features_fnd6`` see a fiscal-year-end change.
+* One version per (gvkey, table, item, datadate, valid_from): Snapshot can carry the same version twice under two
+  fiscal-year ends (same ``pitdate1``, different ``fyr``, e.g. around a fiscal-year-end change). The row kept is the
+  one with the larger ``fyr``, then the larger ``fyear``, ``fqtr``, the later (open first) ``valid_to`` and the larger
+  value: a total order, so the build is deterministic whatever the input order.
+* Consecutive versions of one (gvkey, table, item, datadate, fyear, fqtr, fyr) with an unchanged value and contiguous
+  or overlapping validity (next ``valid_from`` <= previous ``valid_to`` + 1 day, null = open) are merged into one row
   (``valid_from`` = first, ``valid_to`` = last, open if any is open): Snapshot repeats every item on each new
   version. A changed value, or a gap, starts a new row. Done before the link join.
 * USD only (``curcdq`` / ``curcd``). Null values are dropped: they carry no information, and the previous version's
@@ -56,16 +62,18 @@ ITEM_BATCH = 25  # items unpivoted and coalesced together: bounds peak memory
 TMP_KEY = "alphalab/_tmp/fundamentals_pit"
 OPEN_END = dt.date(9000, 1, 1)  # sentinel for an open valid_to while coalescing
 NON_ITEM_TOKENS = {"cap_mm"}
-OUT_COLS = ["sec_id", "table", "item", "datadate", "fyear", "fqtr", "value", "valid_from", "valid_to", "source",
-            "available_at"]
+OUT_COLS = ["sec_id", "table", "item", "datadate", "fyear", "fqtr", "fyr", "value", "valid_from", "valid_to",
+            "source", "available_at"]
 SCHEMA = {
     "sec_id": pl.Int64, "table": pl.String, "item": pl.String, "datadate": pl.Date, "fyear": pl.Int64,
-    "fqtr": pl.Int64, "value": pl.Float64, "valid_from": pl.Date, "valid_to": pl.Date, "source": pl.String,
-    "available_at": UTC_US,
+    "fqtr": pl.Int64, "fyr": pl.Int64, "value": pl.Float64, "valid_from": pl.Date, "valid_to": pl.Date,
+    "source": pl.String, "available_at": UTC_US,
 }
+VERSION_KEY = ["gvkey", "table", "item", "datadate", "valid_from"]
 RULE = ("Compustat Snapshot PIT versions (valid_from = pitdate1, valid_to = pitdate2); fundq/funda only for "
         "(gvkey, datadate) with no Snapshot version (valid_from = session after rdq, or datadate + "
-        f"{FALLBACK_LAG_DAYS} days); USD only; null values dropped")
+        f"{FALLBACK_LAG_DAYS} days); USD only; null values dropped; fyr carried (null if absent); one version per "
+        "(gvkey, item, datadate, valid_from): larger fyr, then fyear, fqtr, valid_to, value")
 
 # per table: (snapshot/fund fiscal-year col, fiscal-quarter col or None, currency col, snapshot source, fallback source)
 _TABLES = {
@@ -95,12 +103,13 @@ def _long(lf: pl.LazyFrame, table: str, items: list[str], extra: list[str]) -> p
     meta = _TABLES[table]
     cols = lf.collect_schema().names()
     present = [i for i in items if i in cols]
-    keys = ["gvkey", "datadate", "fyear", "fqtr", *extra]
+    keys = ["gvkey", "datadate", "fyear", "fqtr", "fyr", *extra]
     lf = lf.filter(pl.col(meta["cur"]) == "USD").select(
         _gvkey(),
         pl.col("datadate").cast(pl.Date),
         pl.col(meta["fyear"]).cast(pl.Int64).alias("fyear"),
         (pl.col(meta["fqtr"]).cast(pl.Int64) if meta["fqtr"] else pl.lit(None, dtype=pl.Int64)).alias("fqtr"),
+        (pl.col("fyr").cast(pl.Int64) if "fyr" in cols else pl.lit(None, dtype=pl.Int64)).alias("fyr"),
         *[pl.col(c).cast(pl.Date) if c in ("pitdate1", "pitdate2", "rdq") else pl.col(c) for c in extra],
         *[pl.col(i).cast(pl.Float64) for i in present],
     )
@@ -123,7 +132,7 @@ def _build_table(
         in_range = pl.col("datadate").cast(pl.Date).is_between(lo, hi)
         snap, fund = snap.filter(in_range), fund.filter(in_range)
     snap_rows = _long(snap, table, items, ["pitdate1", "pitdate2"]).select(
-        "gvkey", "datadate", "fyear", "fqtr", "item", "value",
+        "gvkey", "datadate", "fyear", "fqtr", "fyr", "item", "value",
         pl.col("pitdate1").alias("valid_from"), pl.col("pitdate2").alias("valid_to"),
         pl.lit("compustat_snapshot").alias("source"),
     )
@@ -152,7 +161,7 @@ def _build_table(
         fb.join(snap_keys, on=["gvkey", "datadate"], how="anti")
         .filter(pl.col("valid_from").is_not_null())
         .select(
-            "gvkey", "datadate", "fyear", "fqtr", "item", "value", "valid_from",
+            "gvkey", "datadate", "fyear", "fqtr", "fyr", "item", "value", "valid_from",
             pl.lit(None, dtype=pl.Date).alias("valid_to"), pl.lit(meta["fallback"]).alias("source"),
         )
     )
@@ -161,9 +170,19 @@ def _build_table(
     )
 
 
+def _one_version(rows: pl.LazyFrame) -> pl.LazyFrame:
+    """One row per ``VERSION_KEY`` (see the module docstring): the larger ``fyr``, then the larger ``fyear``,
+    ``fqtr``, the later ``valid_to`` (open first) and the larger value; nulls lose. Deterministic in any input
+    order."""
+    order = [pl.col(c).fill_null(-1) for c in ("fyr", "fyear", "fqtr")]
+    order += [pl.coalesce("valid_to", pl.lit(OPEN_END)), pl.col("value")]
+    return rows.sort([*VERSION_KEY, *order], descending=[False] * len(VERSION_KEY) + [True] * len(order),
+                     nulls_last=True).unique(subset=VERSION_KEY, keep="first", maintain_order=True)
+
+
 def _coalesce(rows: pl.LazyFrame) -> pl.LazyFrame:
-    """Merge unchanged, contiguous/overlapping versions per (gvkey, table, item, datadate, fyear, fqtr)."""
-    keys = ["gvkey", "table", "item", "datadate", "fyear", "fqtr"]
+    """Merge unchanged, contiguous/overlapping versions per (gvkey, table, item, datadate, fyear, fqtr, fyr)."""
+    keys = ["gvkey", "table", "item", "datadate", "fyear", "fqtr", "fyr"]
     end = pl.coalesce("valid_to", pl.lit(OPEN_END))
     ordered = rows.sort([*keys, "valid_from"], nulls_last=True).with_columns(end.alias("_end"))
     prev_end = pl.col("_end").cum_max().shift(1).over(keys)
@@ -227,7 +246,7 @@ def iter_fundamentals_pit(
             rows = _build_table(snap, fund, table, names[lo : lo + batch_size], cal, datadate_range).collect(
                 engine="streaming"
             )
-            merged = _coalesce(rows.lazy()).collect()
+            merged = _coalesce(_one_version(rows.lazy())).collect()
             if stats is not None:
                 stats["before"] = stats.get("before", 0) + rows.height
                 stats["after"] = stats.get("after", 0) + merged.height
@@ -240,8 +259,8 @@ def iter_fundamentals_pit(
                 )
                 .filter(pl.col("valid_to").is_null() | (pl.col("valid_from") <= pl.col("valid_to")))
                 .select(
-                    "sec_id", "table", "item", "datadate", "fyear", "fqtr", "value", "valid_from", "valid_to",
-                    "source", avail_at("valid_from"),
+                    "sec_id", "table", "item", "datadate", "fyear", "fqtr", "fyr", "value", "valid_from",
+                    "valid_to", "source", avail_at("valid_from"),
                 )
                 .collect(engine="streaming")
             )
@@ -266,7 +285,7 @@ def build_fundamentals_pit(
     parts = list(iter_fundamentals_pit(snap_q, snap_a, fundq, funda, id_map, items, calendar, datadate_range,
                                        warn_missing))
     out = pl.concat(parts) if parts else pl.DataFrame(schema=SCHEMA)
-    return out.sort("table", "valid_from", "sec_id", "item", "datadate")
+    return out.sort("table", "valid_from", "sec_id", "item", "datadate", "fyr", nulls_last=True)
 
 
 def _write_parts(df: pl.DataFrame, parts_dir: Path, tag: str) -> None:
@@ -320,6 +339,8 @@ def build_fundamentals(client: LakeClient, items: dict[str, list[str]] | None = 
         return pl.scan_parquet(str(Path(client.mirror(prefix)) / "**" / "*.parquet"), hive_partitioning=False)
 
     snap_q, snap_a, fq, fa = scan(SNAP_Q_PREFIX), scan(SNAP_A_PREFIX), scan(FUNDQ_PREFIX), scan(FUNDA_PREFIX)
+    client.mirror(ID_MAP_KEY)
+    client.mirror(CALENDAR_KEY)
     id_map = pl.read_parquet(client.local_path(ID_MAP_KEY))
     calendar = pl.read_parquet(client.local_path(CALENDAR_KEY))["date"].sort().to_list()
     dd = pl.col("datadate").cast(pl.Date)

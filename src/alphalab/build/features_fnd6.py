@@ -14,11 +14,16 @@ Rules
   ``cap_mm`` is the pv1 ``cap`` value on the session itself (``enterprise_value``); without a cap frame such a
   field is skipped. Expressions are parsed into polars expressions (items, numbers, ``+ - * /``, parentheses): no
   ``eval``. A non-finite result (division by zero) is null.
+* Several versions of one (item, datadate) valid on d (a security fed by two gvkeys, or clipped links): the one with
+  the latest ``valid_from`` wins, ties broken by the larger ``fyr``, ``fyear``, ``fqtr``, then value (fundamentals_pit's
+  own rule), so the result does not depend on row order.
 * YTD items (quarterly table, name ends in ``y``: ``capxy``, ``oancfy``): quarterly value = YTD minus the previous
-  quarter's YTD of the same fiscal year, both taken from the versions valid on d. Fiscal Q1 = YTD. ``fyr`` is not kept
-  in fundamentals_pit, so a fiscal-year-end change is detected from the (fyear, fqtr) sequence: the previous quarter
-  must be (same fyear, fqtr - 1) with a ``datadate`` 1..``YTD_MAX_GAP_DAYS`` days earlier. A gap, a reset or a
-  missing previous quarter gives null (never the raw YTD, which would be a multi-quarter total).
+  quarter's YTD of the same fiscal year, both taken from the versions valid on d. Fiscal Q1 = YTD. The previous
+  quarter must be (same fyear, same ``fyr``, fqtr - 1) with a ``datadate`` 1..``YTD_MAX_GAP_DAYS`` days earlier: a
+  change of the fiscal-year-end month (``fyr``) starts a new sequence, so nothing is differenced across it (the new
+  calendar's fiscal Q1 = YTD; any other quarter without a same-``fyr`` predecessor is null). A gap, a reset or a
+  missing previous quarter gives null (never the raw YTD, which would be a multi-quarter total). A null ``fyr``
+  matches only a null ``fyr``.
 """
 
 from __future__ import annotations
@@ -200,15 +205,21 @@ def _state_batch(rows: pl.DataFrame, items: list[str], table: str, y0: dt.date, 
     valid = (
         events.join(rows, on="sec_id")
         .filter((pl.col("valid_from") <= pl.col("e")) & (pl.col("valid_to").is_null() | (pl.col("valid_to") >= pl.col("e"))))
-        .sort("valid_from")
+        # stable, fully ordered: the last row per key is the latest version, then the larger fyr/fyear/fqtr/value
+        .sort("valid_from", "fyr", "fyear", "fqtr", "value", nulls_last=False, maintain_order=True)
         .unique(subset=["sec_id", "e", "item", "datadate"], keep="last", maintain_order=True)
-        .select("sec_id", "e", "item", "datadate", "fyear", "fqtr", "value")
+        .select("sec_id", "e", "item", "datadate", "fyear", "fqtr", "fyr", "value")
     )
     ytd = [i for i in items if _is_ytd(table, i)]
     if ytd:
-        prev = valid.filter(pl.col("item").is_in(ytd)).select(
-            "sec_id", "e", "item", "fyear", (pl.col("fqtr") + 1).alias("fqtr"),
-            pl.col("datadate").alias("_pd"), pl.col("value").alias("_pv"),
+        seq = ["sec_id", "e", "item", "fyear", "fqtr", "_fyr"]  # same fiscal year AND same fiscal-year-end month
+        valid = valid.with_columns(pl.col("fyr").fill_null(-1).alias("_fyr"))
+        prev = (
+            valid.filter(pl.col("item").is_in(ytd))
+            .select("sec_id", "e", "item", "fyear", (pl.col("fqtr") + 1).alias("fqtr"), "_fyr",
+                    pl.col("datadate").alias("_pd"), pl.col("value").alias("_pv"))
+            .sort("_pd", maintain_order=True)
+            .unique(subset=seq, keep="last", maintain_order=True)  # one predecessor: the latest period
         )
         gap = (pl.col("datadate") - pl.col("_pd")).dt.total_days()
         quarterly = (
@@ -217,9 +228,9 @@ def _state_batch(rows: pl.DataFrame, items: list[str], table: str, y0: dt.date, 
             .otherwise(None)
         )
         valid = (
-            valid.join(prev, on=["sec_id", "e", "item", "fyear", "fqtr"], how="left")
+            valid.join(prev, on=seq, how="left")
             .with_columns(pl.when(pl.col("item").is_in(ytd)).then(quarterly).otherwise(pl.col("value")).alias("value"))
-            .drop("_pd", "_pv")
+            .drop("_pd", "_pv", "_fyr")
         )
     latest = valid.group_by("sec_id", "e").agg(pl.col("datadate").max().alias("_p"))
     at_p = valid.join(latest, on=["sec_id", "e"]).filter(pl.col("datadate") == pl.col("_p"))
@@ -263,6 +274,9 @@ def build_fnd6(
     only its items' rows whose validity overlaps the year and whose period is recent enough to matter.
     """
     out_root = Path(out_root)
+    if "fyr" not in pit.collect_schema().names():
+        raise ValueError("fundamentals_pit has no fyr column (built before fyr was carried): rebuild it with "
+                         "`alab build fundamentals` first")
     commit, built_at = _git_commit(), dt.datetime.now(dt.timezone.utc).isoformat()
     inputs = {"fundamentals_pit": PIT_PREFIX, "cap": CAP_PREFIX, "calendar": CALENDAR_KEY}
     by_table: dict[str, list[FieldSpec]] = {}
@@ -294,7 +308,7 @@ def build_fnd6(
                         & (pl.col("valid_from") <= y1) & (pl.col("valid_to").is_null() | (pl.col("valid_to") >= y0))
                         & (pl.col("datadate") >= cutoff)
                     )
-                    .select("sec_id", "item", "datadate", "fyear", "fqtr", "value", "valid_from", "valid_to")
+                    .select("sec_id", "item", "datadate", "fyear", "fqtr", "fyr", "value", "valid_from", "valid_to")
                     .collect()
                 )
                 for spec in chunk:

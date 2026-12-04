@@ -22,17 +22,18 @@ def _cal(start=D(2020, 1, 1), end=D(2021, 12, 31)) -> list[dt.date]:
 CAL = _cal()
 
 
-def row(item, datadate, value, valid_from, valid_to=None, sec=1, table="q", fyear=None, fqtr=None):
+def row(item, datadate, value, valid_from, valid_to=None, sec=1, table="q", fyear=None, fqtr=None, fyr=12):
     fyear = fyear if fyear is not None else datadate.year
     if fqtr is None and table == "q":
         fqtr = (datadate.month - 1) // 3 + 1
     return {"sec_id": sec, "table": table, "item": item, "datadate": datadate, "fyear": fyear, "fqtr": fqtr,
-            "value": value, "valid_from": valid_from, "valid_to": valid_to, "source": "t", "available_at": None}
+            "fyr": fyr, "value": value, "valid_from": valid_from, "valid_to": valid_to, "source": "t",
+            "available_at": None}
 
 
 def pit(rows) -> pl.LazyFrame:
     schema = {"sec_id": pl.Int64, "table": pl.String, "item": pl.String, "datadate": pl.Date, "fyear": pl.Int64,
-              "fqtr": pl.Int64, "value": pl.Float64, "valid_from": pl.Date, "valid_to": pl.Date,
+              "fqtr": pl.Int64, "fyr": pl.Int64, "value": pl.Float64, "valid_from": pl.Date, "valid_to": pl.Date,
               "source": pl.String, "available_at": pl.Datetime("us", "UTC")}
     return pl.DataFrame(rows, schema=schema).lazy()
 
@@ -102,6 +103,50 @@ def test_ytd_to_quarter_resets_at_fiscal_q1_and_fy_change(tmp_path):
     assert at(df, D(2020, 4, 21)) == 50.0
     assert at(df, D(2020, 7, 21)) == 80.0
     assert at(df, D(2020, 10, 21)) is None
+
+
+def test_ytd_not_differenced_across_a_fiscal_year_end_change(tmp_path):
+    """fyr 12 -> 6 mid-history (Review Focus 2): the (fyear, fqtr) labels of the new calendar line up with an
+    old-calendar quarter 91 days earlier, but YTD is differenced only within one (fyear, fyr) sequence."""
+    def y(dd, v, fyear, fqtr, fyr, vf):
+        return row("capxy", dd, v, vf, fyear=fyear, fqtr=fqtr, fyr=fyr)
+
+    rows = [
+        y(D(2019, 12, 31), 400.0, 2019, 4, 12, D(2020, 1, 15)),
+        y(D(2019, 9, 30), 300.0, 2019, 3, 12, D(2019, 11, 1)),   # Q4 (fyr 12) = 400 - 300
+        y(D(2020, 3, 31), 50.0, 2020, 1, 12, D(2020, 4, 20)),    # fiscal Q1 of the old calendar = YTD
+        y(D(2020, 6, 30), 130.0, 2020, 2, 6, D(2020, 7, 20)),    # new FYE June: (2020, 1) exists only under fyr 12
+        y(D(2020, 9, 30), 40.0, 2021, 1, 6, D(2020, 10, 20)),    # new calendar's fiscal Q1 = YTD
+        y(D(2020, 12, 31), 100.0, 2021, 2, 6, D(2021, 1, 20)),   # same fyr sequence: 100 - 40
+    ]
+    build(tmp_path, rows, [spec("capex", "capxy")], years=range(2020, 2022))
+    df20, df21 = read(tmp_path, "capex", 2020), read(tmp_path, "capex", 2021)
+    assert at(df20, D(2020, 1, 15)) == 100.0
+    assert at(df20, D(2020, 4, 20)) == 50.0
+    assert at(df20, D(2020, 7, 20)) is None  # 130 - 50 would difference across the fyr break
+    assert at(df20, D(2020, 10, 20)) == 40.0
+    assert at(df21, D(2021, 1, 20)) == 60.0
+    # without the fyr break the same rows difference as before
+    same = [{**r, "fyr": 12} for r in rows]
+    build(tmp_path / "same", same, [spec("capex", "capxy")])
+    assert at(read(tmp_path / "same", "capex"), D(2020, 7, 20)) == 80.0
+
+
+def test_tied_versions_resolve_the_same_in_any_row_order(tmp_path):
+    # two versions of one (item, datadate) with the same valid_from (e.g. two fiscal-year ends): larger fyr wins
+    rows = [row("atq", D(2019, 12, 31), 100.0, D(2020, 2, 3), fyr=6), row("atq", D(2019, 12, 31), 90.0, D(2020, 2, 3)),
+            row("atq", D(2020, 3, 31), 7.0, D(2020, 5, 1), fyr=None), row("atq", D(2020, 3, 31), 8.0, D(2020, 5, 1))]
+    build(tmp_path / "a", rows, [spec("assets", "atq")])
+    build(tmp_path / "b", rows[::-1], [spec("assets", "atq")])
+    da, db = read(tmp_path / "a", "assets"), read(tmp_path / "b", "assets")
+    assert da.equals(db)
+    assert at(da, D(2020, 2, 3)) == 90.0 and at(da, D(2020, 5, 1)) == 8.0  # fyr 12 > 6; a null fyr loses
+
+
+def test_pit_without_fyr_is_rejected(tmp_path):
+    old = pit([row("atq", D(2019, 12, 31), 1.0, D(2020, 1, 1))]).drop("fyr")
+    with pytest.raises(ValueError, match="fyr"):
+        f.build_fnd6(old, [spec("assets", "atq")], CAL, None, tmp_path, range(2020, 2021))
 
 
 def test_ytd_uses_the_previous_quarter_version_valid_on_the_session(tmp_path):
@@ -220,7 +265,7 @@ def test_batches_with_mixed_items_equal_the_unbatched_run(tmp_path, monkeypatch)
 
 def test_state_of_no_rows_is_empty_with_the_batch_schema():
     empty = pit([]).collect()
-    st = f._state(empty.select("sec_id", "item", "datadate", "fyear", "fqtr", "value", "valid_from", "valid_to"),
+    st = f._state(empty.select("sec_id", "item", "datadate", "fyear", "fqtr", "fyr", "value", "valid_from", "valid_to"),
                   ["atq", "ltq"], "q", D(2020, 1, 1), D(2020, 12, 31))
     assert st.schema["sec_id"] == empty.schema["sec_id"]
     assert st.is_empty() and st.columns == ["sec_id", "e", "datadate", "atq", "ltq"]

@@ -315,3 +315,67 @@ def test_item_batches_equal_unbatched_and_stats():
     key = ["table", "item", "valid_from"]
     assert pl.concat(batches).sort(key).equals(whole.sort(key))
     assert stats == {"before": 4, "after": 3}
+
+
+def _snap_q_fyr(rows: list[dict]) -> pl.LazyFrame:
+    """snap_q rows plus the Snapshot's ``fyr`` column (default 12)."""
+    return snap_q(rows).with_columns(pl.Series("fyr", [r.get("fyr", 12) for r in rows], dtype=pl.Int64))
+
+
+def test_fyr_carried_null_where_the_input_has_none():
+    out = build(_snap_q_fyr([{"pitdate1": D(2020, 5, 1), "fyr": 6}]))
+    assert out.schema["fyr"] == pl.Int64 and out["fyr"].to_list() == [6]
+    fq = fundq([{"datadate": D(2020, 6, 30), "fqtr": 2, "rdq": D(2020, 7, 31)}]).with_columns(
+        pl.lit(9, dtype=pl.Int16).alias("fyr"))
+    assert build(fq=fq)["fyr"].to_list() == [9]
+    # annual Snapshot has no fyr column: null
+    sa = snap_a([{"pitdate1": D(2020, 3, 2)}])
+    out = build_fundamentals_pit(snap_q([]), sa, fundq([]), empty_funda(), ID_MAP, ITEMS, CAL)
+    assert out["fyr"].to_list() == [None] and out.columns[:7] == ["sec_id", "table", "item", "datadate", "fyear",
+                                                                   "fqtr", "fyr"]
+
+
+def test_duplicate_versions_keep_the_larger_fyr_in_any_input_order():
+    # the same (gvkey, datadate, pitdate1) under two fiscal-year ends (Snapshot has such pairs): one row survives
+    rows = [
+        {"pitdate1": D(2020, 5, 1), "pitdate2": D(2020, 8, 3), "fyr": 6, "fyearq": 2020, "fqtr": 3, "atq": 101.0},
+        {"pitdate1": D(2020, 5, 1), "pitdate2": D(2020, 8, 3), "fyr": 12, "fyearq": 2020, "fqtr": 1, "atq": 100.0},
+        {"pitdate1": D(2020, 8, 4), "fyr": 12, "fyearq": 2020, "fqtr": 1, "atq": 100.0},
+    ]
+    a = build(_snap_q_fyr(rows)).sort("valid_from")
+    b = build(_snap_q_fyr(rows[::-1])).sort("valid_from")
+    assert a.equals(b)
+    assert a.height == 1  # the fyr-12 version, coalesced with its unchanged successor
+    r = a.row(0, named=True)
+    assert (r["fyr"], r["fqtr"], r["value"], r["valid_from"], r["valid_to"]) == (12, 1, 100.0, D(2020, 5, 1), None)
+
+
+def test_build_fundamentals_mirrors_id_map_and_calendar(tmp_path):
+    from alphalab.build import fundamentals_pit as fp
+
+    class Lake:
+        def __init__(self):
+            self.mirrored, self.put = [], []
+
+        def local_path(self, key):
+            return tmp_path / key
+
+        def mirror(self, prefix):
+            self.mirrored.append(prefix)
+            return self.local_path(prefix)
+
+        def put_file(self, local, key):
+            self.put.append(key)
+
+    lake = Lake()
+    frames = {fp.SNAP_Q_PREFIX: _snap_q_fyr([{"pitdate1": D(2020, 5, 1)}]), fp.SNAP_A_PREFIX: empty_snap_a(),
+              fp.FUNDQ_PREFIX: fundq([]), fp.FUNDA_PREFIX: empty_funda()}
+    for prefix, lf in frames.items():
+        (tmp_path / prefix).mkdir(parents=True, exist_ok=True)
+        lf.collect().write_parquet(tmp_path / prefix / "part-0.parquet")
+    for key, df in ((fp.ID_MAP_KEY, ID_MAP), (fp.CALENDAR_KEY, pl.DataFrame({"date": CAL}))):
+        (tmp_path / key).parent.mkdir(parents=True, exist_ok=True)
+        df.write_parquet(tmp_path / key)
+    counts, paths = fp.build_fundamentals(lake, ITEMS)
+    assert fp.ID_MAP_KEY in lake.mirrored and fp.CALENDAR_KEY in lake.mirrored
+    assert counts == {"q": 1, "a": 0} and pl.read_parquet(paths[0])["fyr"].to_list() == [12]
