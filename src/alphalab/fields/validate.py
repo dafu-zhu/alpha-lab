@@ -8,7 +8,7 @@ from __future__ import annotations
 
 import math
 import re
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Collection, Mapping, Sequence
 from dataclasses import replace
 from pathlib import Path
 
@@ -174,14 +174,17 @@ def _flat(pnl: pl.DataFrame | None) -> bool:
     return v.len() < 2 or v.std() == 0
 
 
-def probe_notes(fits: Sequence, manifest: pl.DataFrame, brain: Mapping) -> dict[str, str]:
+def probe_notes(fits: Sequence, manifest: pl.DataFrame, brain: Mapping,
+                gap_dropped: Collection[str] = ()) -> dict[str, str]:
     """probe id -> why it is unscored ("" when its correlation is finite): ``not simulated``, ``BRAIN PnL empty
-    or flat``, ``missing local data: <fields>``, ``nan correlation``."""
+    or flat``, ``missing local data: <fields>``, ``nan correlation``, ``unscored: gap check`` (``gap_dropped``: BRAIN series that tripped the post-gap check)."""
     by_id = {f.id: f for f in fits}
     out = {}
     for pid in manifest["id"]:
         f = by_id.get(pid)
-        if f is None:
+        if pid in gap_dropped:
+            out[pid] = "unscored: gap check"
+        elif f is None:
             out[pid] = "not simulated"
         elif math.isfinite(_corr(f)):
             out[pid] = ""
@@ -219,13 +222,13 @@ def failing_families(specs: dict[str, FieldSpec], scores: dict[str, str]) -> lis
 
 
 def score_batch(manifest: pl.DataFrame, brain: Mapping, fit: Callable, field_map_path: Path,
-                report_path: Path) -> int:
+                report_path: Path, gap_dropped: Collection[str] = ()) -> int:
     """``alab fields score``: fit every probe BRAIN returned (``fit(brain_alpha) -> AlphaFit``), write the per-probe
     report (``report_path``, git-ignored: it carries correlations) and, when at least one field was scored, the
     statuses into ``field_map_path``. Returns the exit code: 1, with the YAML untouched, when no field was scored."""
     fits = [fit(brain[pid]) for pid in manifest["id"] if pid in brain]
     scores = score_probes(fits, manifest)
-    notes = probe_notes(fits, manifest, brain)
+    notes = probe_notes(fits, manifest, brain, gap_dropped)
     by_id = {f.id: f for f in fits}
     corr = [(_corr(by_id[i]) if i in by_id else None) for i in manifest["id"]]
     report = manifest.with_columns(

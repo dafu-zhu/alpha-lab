@@ -176,6 +176,20 @@ def test_score_batch_writes_statuses_and_notes(tmp_path):
     assert set(notes.values()) == {"not simulated"}
 
 
+def test_score_batch_marks_gap_dropped_probe_unscored(tmp_path, capsys):
+    fm, man = _batch(tmp_path)
+    brain = {"a1": _B([1.0, -1.0, 2.0], "a1"), "c1": _B([1.0, 2.0, 0.5], "c1"), "c2": _B([1.0, 2.0, 0.7], "c2")}
+    corr = {"a1": 0.99, "c1": 0.97, "c2": 0.98}
+    report = tmp_path / "batch6_scores.csv"
+    rc = score_batch(man, brain, lambda b: AlphaFit(b.id, corr[b.id], 0, 0, 0, 0), fm, report, gap_dropped={"a2"})
+    assert rc == 0
+    got = load_field_map(fm)
+    assert got["a"].status == ("unvalidated",) and got["c"].status == ("replicated",)  # a keeps its status
+    rep = pl.read_csv(report)
+    assert rep["note"].fill_null("").to_list()[1] == "unscored: gap check"
+    assert "unscored: gap check: 1" in capsys.readouterr().out
+
+
 def test_cli_fields_score_without_a_manifest_exits_1(tmp_path, monkeypatch, capsys):
     from alphalab import cli
     from alphalab.sim import calibrate

@@ -385,6 +385,31 @@ def test_gap_step_guard_raises_on_accumulated_step(tmp_path):
         load_brain(tmp_path, sessions=WEEKDAYS)
 
 
+def test_gap_step_guard_non_strict_drops_with_warning_and_keeps_others(tmp_path, caplog):
+    _write_gap_calib(tmp_path, accumulate=True)
+    b6 = tmp_path / "batch6"
+    (b6 / "pnl").mkdir(parents=True)
+    (b6 / "yearly-stats").mkdir()
+    pl.DataFrame({"id": ["P1", "P2"], "expression": ["close", "close"]}).write_csv(tmp_path / "batch6.csv")
+    row = {f"settings.{k}": v for k, v in SETTINGS.to_brain().items()}
+    pl.DataFrame([{"id": i, "is.sharpe": 1.0, "is.turnover": 0.5, "is.fitness": 1.0, **row} for i in ("P1", "P2")]
+                 ).write_csv(b6 / "matched.csv")
+    g = pl.read_csv(tmp_path / "pnl" / "G1.csv")  # accumulated: trips the check
+    ok = pl.DataFrame({"date": WEEKDAYS, "pnl": np.cumsum([100.0 * (-1) ** k for k in range(60)])})
+    g.write_csv(b6 / "pnl" / "P1.csv")
+    ok.write_csv(b6 / "pnl" / "P2.csv")
+    for i in ("P1", "P2"):
+        pl.DataFrame({"year": [2021], "sharpe": [1.0]}).write_csv(b6 / "yearly-stats" / f"{i}.csv")
+    with pytest.raises(ValueError, match="G1"):
+        load_brain(tmp_path, sessions=WEEKDAYS, batches=("batch6",))
+    dropped: list[str] = []
+    with caplog.at_level("WARNING"):
+        got = load_brain(tmp_path, sessions=WEEKDAYS, batches=("batch6",), strict=False, dropped=dropped)
+    assert "G1" not in got and "P1" not in got and "P2" in got
+    assert sorted(dropped) == ["G1", "P1"]
+    assert sum("dropping P1" in r.message for r in caplog.records) == 1
+
+
 def test_default_workers_without_psutil_is_1(monkeypatch):
     monkeypatch.setitem(sys.modules, "psutil", None)  # import psutil -> ImportError
     assert calibrate.default_workers() == 1

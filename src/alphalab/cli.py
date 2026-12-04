@@ -339,10 +339,13 @@ def _cmd_fields_score(args) -> int:
         print(f"{path} not found: run `alab fields probes` and simulate the batch on BRAIN first")
         return 1
     manifest = pl.read_csv(path)
-    brain = {k: v for k, v in load_brain(CALIB_DIR, batches=("batch6",)).items() if k in set(manifest["id"])}
+    dropped: list[str] = []
+    loaded = load_brain(CALIB_DIR, batches=("batch6",), strict=False, dropped=dropped)
+    ids = set(manifest["id"])
+    brain = {k: v for k, v in loaded.items() if k in ids}
     conv, store = Conventions.load(), FeatureStore.from_env()
     return score_batch(manifest, brain, lambda b: _fit(b, conv, store), FIELD_MAP_PATH,
-                       CALIB_DIR / "batch6_scores.csv")
+                       CALIB_DIR / "batch6_scores.csv", gap_dropped={d for d in dropped if d in ids})
 
 
 def _pool_cli():
