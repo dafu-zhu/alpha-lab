@@ -290,6 +290,52 @@ def _cmd_sim_alpha101(args) -> int:
     return run(smoke=args.smoke)
 
 
+def _configure_fields_probes(parser) -> None:
+    parser.add_argument("--per-family", type=int, default=3, help="Built fields probed per family (top by alphaCount)")
+
+
+def _cmd_fields_probes(args) -> int:
+    from alphalab.fields.field_map import load_field_map
+    from alphalab.fields.validate import probe_manifest, probe_sheet
+    from alphalab.sim.calibrate import CALIB_DIR
+
+    catalog = CALIB_DIR.parent / "brain_fields" / "usa_d1_top3000_fields.csv"
+    manifest = probe_manifest(load_field_map(), catalog, per_family=args.per_family)
+    manifest.write_csv(CALIB_DIR / "batch6.csv")
+    (CALIB_DIR / "batch6.md").write_text(probe_sheet(manifest, "batch6"), encoding="utf-8", newline="\n")
+    print(f"{manifest.height} probes over {manifest['field'].n_unique()} fields -> {CALIB_DIR / 'batch6.csv'}")
+    return 0
+
+
+def _cmd_fields_score(args) -> int:
+    import polars as pl
+
+    from alphalab.fields.field_map import FIELD_MAP_PATH, dump_field_map, load_field_map
+    from alphalab.fields.validate import apply_statuses, failing_families, score_probes
+    from alphalab.sim.calibrate import CALIB_DIR, _fit, load_brain
+    from alphalab.sim.settings import Conventions
+    from alphalab.sim.store import FeatureStore
+
+    manifest = pl.read_csv(CALIB_DIR / "batch6.csv")
+    brain = {k: v for k, v in load_brain(CALIB_DIR, batches=("batch6",)).items() if k in set(manifest["id"])}
+    conv, store = Conventions.load(), FeatureStore.from_env()
+    fits = [_fit(b, conv, store) for b in brain.values()]
+    scores = score_probes(fits, manifest)
+    specs = load_field_map()
+    dump_field_map(apply_statuses(specs, scores), FIELD_MAP_PATH)
+    by_id = {f.id: f for f in fits}
+    report = manifest.with_columns(
+        pnl_corr=pl.col("id").map_elements(lambda i: by_id[i].pnl_corr if i in by_id else None, return_dtype=pl.Float64),
+        missing=pl.col("id").map_elements(lambda i: ",".join(by_id[i].missing) if i in by_id else "",
+                                          return_dtype=pl.Utf8))
+    report.write_csv(CALIB_DIR / "batch6_scores.csv")
+    for st in ("replicated", "approximated", "fail"):
+        print(f"{st}: {sum(v == st for v in scores.values())} fields")
+    for fam in failing_families(specs, scores):
+        print(f"FAILING family (status unchanged, needs fix round): {fam}")
+    return 0
+
+
 def _pool_cli():
     from alphalab.brain.pool import cli as pool_cli
 
@@ -343,6 +389,11 @@ SUBCOMMANDS = {
     "sim": {
         "calibrate": ("Grid-search simulator conventions against BRAIN", _cmd_sim_calibrate, _configure_sim_calibrate),
         "alpha101": ("Baseline simulation of the 101 Formulaic Alphas", _cmd_sim_alpha101, _configure_sim_alpha101),
+    },
+    "fields": {
+        "probes": ("Write the BRAIN probe batch (batch6.csv/.md) for built fields", _cmd_fields_probes,
+                   _configure_fields_probes),
+        "score": ("Score batch6 BRAIN results into field-map statuses", _cmd_fields_score),
     },
     "pool": {
         "add": ("Evaluate an expression BRAIN-style and admit it to the factor pool", _cmd_pool_add,
