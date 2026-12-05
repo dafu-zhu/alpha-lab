@@ -74,8 +74,10 @@ def family_key(spec: FieldSpec) -> tuple:
         sub = ()
     elif fam == "option_hv":
         sub = (p.get("kind"),)
-    elif fam == "option_pcr":
-        sub = (p.get("measure"),)
+    elif fam == "option_pcr":  # the all-expiry ratios (opvold) and the per-tenor ones (opprcd) differ in source
+        sub = (p.get("measure"), "all" if p.get("tenor") == "all" else "tenor")
+    elif fam == "option_breakeven":
+        sub = (p.get("side"),)
     elif fam == "ravenpack":
         sub = (p.get("score"),)
     else:

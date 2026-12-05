@@ -297,7 +297,7 @@ def test_seed_maps_built_option_and_news_fields(seeded):
     assert family_key(iv) == ("option8", "option_iv")  # call, put, mean: one family
     assert seeded["parkinson_volatility_30"].params == {"kind": "parkinson", "window": 30}
     assert seeded["pcr_oi_all"].params == {"measure": "oi", "tenor": "all"}
-    assert seeded["call_breakeven_10"].family == "brain_only"  # not built yet
+    assert seeded["call_breakeven_10"].params == {"side": "call", "tenor": 10}  # option9 per-tenor (opprcd)
     rp = seeded["rp_ess_earnings"]
     assert (rp.family, rp.params, rp.status) == ("ravenpack", {"score": "ess", "group": "earnings"},
                                                 ("unvalidated", "history_only"))

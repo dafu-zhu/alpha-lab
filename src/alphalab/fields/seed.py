@@ -191,6 +191,8 @@ _IV = re.compile(r"^implied_volatility_(call|put|mean)_(\d+)$")
 _HV = re.compile(r"^(historical|parkinson)_volatility_(\d+)$")
 _PCR = re.compile(r"^pcr_(oi|vol)_(all|\d+)$")
 _RP = re.compile(r"^rp_(css|ess|nip)_([a-z0-9_]+)$")
+_BE = re.compile(r"^(call|put|option)_breakeven_(\d+)$")
+_FWD = re.compile(r"^forward_price_(\d+)$")
 
 
 def _built_recipe(fid: str) -> tuple[str, dict] | None:
@@ -198,6 +200,7 @@ def _built_recipe(fid: str) -> tuple[str, dict] | None:
     from alphalab.build.features_news18 import FIELDS as RP_FIELDS
     from alphalab.build.features_news18 import MEAN_FIELDS
     from alphalab.build.features_option8 import FIELDS as OPT_FIELDS
+    from alphalab.build.features_option9 import FIELDS as OPT9_FIELDS
 
     if fid in OPT_FIELDS:
         if m := _IV.match(fid):
@@ -206,6 +209,13 @@ def _built_recipe(fid: str) -> tuple[str, dict] | None:
             return "option_hv", {"kind": m.group(1), "window": int(m.group(2))}
         if m := _PCR.match(fid):
             return "option_pcr", {"measure": m.group(1), "tenor": m.group(2)}
+    if fid in OPT9_FIELDS:
+        if m := _PCR.match(fid):
+            return "option_pcr", {"measure": m.group(1), "tenor": m.group(2)}
+        if m := _BE.match(fid):
+            return "option_breakeven", {"side": m.group(1), "tenor": int(m.group(2))}
+        if m := _FWD.match(fid):
+            return "option_forward", {"tenor": int(m.group(1))}
     if fid in RP_FIELDS:
         if m := _RP.match(fid):
             return "ravenpack", {"score": m.group(1), "group": m.group(2)}

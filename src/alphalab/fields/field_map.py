@@ -29,6 +29,8 @@ FAMILIES: dict[str, dict[str, set | None]] = {
     "option_iv": {"side": {"call", "put", "mean"}, "tenor": None},  # OptionMetrics stdopd (build/features_option8)
     "option_hv": {"kind": {"historical", "parkinson"}, "window": None},
     "option_pcr": {"measure": {"oi", "vol"}, "tenor": None},
+    "option_breakeven": {"side": {"call", "put", "option"}, "tenor": None},  # OptionMetrics per-expiry aggregates
+    "option_forward": {"tenor": None},  # stdopd forward (build/features_option9)
     "ravenpack": {"score": None, "group": None},  # RavenPack DJ+PR daily means (build/features_news18)
     "brain_only": {},
 }
