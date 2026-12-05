@@ -269,3 +269,18 @@ def test_state_of_no_rows_is_empty_with_the_batch_schema():
                   ["atq", "ltq"], "q", D(2020, 1, 1), D(2020, 12, 31))
     assert st.schema["sec_id"] == empty.schema["sec_id"]
     assert st.is_empty() and st.columns == ["sec_id", "e", "datadate", "atq", "ltq"]
+
+
+def test_compustat_recipes_of_any_dataset_are_built_here():
+    from alphalab.build.features_fnd6 import compustat_specs
+    from alphalab.fields.field_map import FieldSpec
+
+    specs = {
+        "a": FieldSpec("a", "fundamental6", "MATRIX", "compustat_item", {"table": "q", "item": "atq"}, ("replicated",)),
+        "e": FieldSpec("e", "analyst4", "MATRIX", "compustat_expr", {"table": "q", "expr": "oiadpq"}, ("unvalidated",)),
+        "s": FieldSpec("s", "analyst4", "MATRIX", "ibes_stat", {"measure": "EPS", "fpi": 1, "stat": "mean"},
+                       ("approximated",)),
+        "v": FieldSpec("v", "fundamental6", "VECTOR", "compustat_events", {"table": "q", "item": "atq"}, ("brain_only",)),
+    }
+    assert [x.id for x in compustat_specs(specs)] == ["a", "e"]
+    assert [x.id for x in compustat_specs(specs, {"e"})] == ["e"]

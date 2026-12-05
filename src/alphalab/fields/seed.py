@@ -46,6 +46,35 @@ NAMED_EXPR = {
     "enterprise_value": ("q", "cap_mm + dlttq + dlcq - cheq"),
 }
 
+# analyst4 "announced financial value" (actual) fields: measure token -> (quarterly expr, annual expr). BRAIN's actuals
+# track the latest REPORTED quarter (batch 6: anl4_ebit_value follows Compustat quarterly EBIT, not the IBES annual
+# actual), so they come from Compustat: quarterly unless the id is annual (``_af_``); YTD cash-flow items (``...y``)
+# are differenced within the fiscal year by the fundamental6 builder.
+_ACTUAL = {
+    "ebit": ("oiadpq", "oiadp"), "ebitda": ("oibdpq", "oibdp"),
+    "cfo": ("oancfy", "oancf"), "operating_cashflow": ("oancfy", "oancf"),
+    "capex": ("capxy", "capx"), "capital_expenditure": ("capxy", "capx"),
+    "ptp": ("piq", "pi"), "ptpr": ("piq", "pi"), "pretax_income": ("piq", "pi"),
+    "fcf": ("oancfy - capxy", "oancf - capx"), "free_cash_flow": ("oancfy - capxy", "oancf - capx"),
+    "netprofit": ("niq", "ni"), "net_profit": ("niq", "ni"), "netprofita": ("ibq", "ib"),
+    "gric": ("saleq - cogsq", "gp"), "grossincome": ("saleq - cogsq", "gp"), "gross_income": ("saleq - cogsq", "gp"),
+    "eps": ("epspxq", "epspx"), "epsr": ("epspxq", "epspx"), "earnings_per_share": ("epspxq", "epspx"),
+    "cfi": ("ivncfy", "ivncf"), "investing_cashflow": ("ivncfy", "ivncf"),
+    "cff": ("fincfy", "fincf"), "financing_cashflow": ("fincfy", "fincf"),
+    "totassets": ("atq", "at"), "total_assets": ("atq", "at"),
+    "bvps": ("ceqq / cshoq", "ceq / csho"), "book_value_per_share": ("ceqq / cshoq", "ceq / csho"),
+    "cfps": ("oancfy / cshoq", "oancf / csho"),
+    "fcfps": ("(oancfy - capxy) / cshoq", "(oancf - capx) / csho"),
+    "free_cash_flow_per_share": ("(oancfy - capxy) / cshoq", "(oancf - capx) / csho"),
+    "netdebt": ("dlttq + dlcq - cheq", "dltt + dlc - che"), "net_debt": ("dlttq + dlcq - cheq", "dltt + dlc - che"),
+    "sga": ("xsgaq", "xsga"), "selling_general_admin_expense": ("xsgaq", "xsga"),
+    "rd_exp": ("xrdq", "xrd"), "research_development_expense": ("xrdq", "xrd"),
+    "sh_equity": ("seqq", "seq"), "equity": ("seqq", "seq"), "shareholders_equity": ("seqq", "seq"),
+    "totgw": ("gdwlq", "gdwl"), "total_goodwill": ("gdwlq", "gdwl"), "sales": ("saleq", "sale"),
+}
+_ACTUAL_PREFIXES = ("anl4_fs_actuals_advanced_af_nd_", "anl4_fs_actuals_advanced_qf_nd_", "anl4_fs_actuals_basic_af_nd_",
+                    "anl4_fs_actuals_basic_qf_nd_", "anl4_fs_actual_1qf_v4_nd_", "anl4_af_", "anl4_")
+
 _STATS = {"mean", "median", "high", "low", "std", "number", "up", "down"}
 _GUIDE = {"guidance": "mid", "minguidance": "min", "maxguidance": "max"}
 _RISK = re.compile(r"^(beta|correlation|systematic_risk|unsystematic_risk)_last_(30|60|90|360)_days(_spy)?$")
@@ -65,6 +94,29 @@ def _measure(tokens: list[str], ibes_measures: set[str]) -> str | None:
             if m is not None and m in ibes_measures:
                 return m
     return None
+
+
+def _compustat_actual(fid: str, snap: dict[str, set[str]]) -> tuple[str, dict] | None:
+    """Compustat recipe of an analyst4 actual-value id (``..._value``, not guidance), or None: the measure token after
+    the vendor prefix (``_reported`` / ``_actual`` suffixes dropped), every item present in the table."""
+    if not fid.endswith("_value") or "guidance" in fid:
+        return None
+    core = fid[: -len("_value")]
+    for pre in _ACTUAL_PREFIXES:
+        if core.startswith(pre):
+            core = core[len(pre):]
+            break
+    for suf in ("_reported", "_actual"):
+        if core.endswith(suf):
+            core = core[: -len(suf)]
+    exprs = _ACTUAL.get(core)
+    if exprs is None:
+        return None
+    table = "a" if "_af_" in fid else "q"
+    expr = exprs[0] if table == "q" else exprs[1]
+    if not set(re.findall(r"[a-z_][a-z0-9_]*", expr)) <= snap.get(table, set()):
+        return None
+    return "compustat_expr", {"table": table, "expr": expr}
 
 
 def _analyst(fid: str, desc: str, ibes_measures: set[str]) -> tuple[str, dict]:
@@ -133,6 +185,9 @@ def seed_field_map(catalog_csv: Path, ibes_measures: set[str],
             history: tuple[str, ...] = ("history_only",) if ds == "analyst4" else ()
             if ds == "fundamental6":
                 family, params = _fundamental(fid, kind, snapshot_items)
+            elif ds == "analyst4" and kind == "MATRIX" and (act := _compustat_actual(fid, snapshot_items)):
+                family, params = act
+                history = ()  # Compustat-backed, like fundamental6
             elif ds == "analyst4" and kind == "MATRIX":
                 family, params = _analyst(fid, row.get("description") or "", ibes_measures)
             elif ds == "model51" and (mt := _RISK.match(fid)):

@@ -265,13 +265,12 @@ anl4_ady_pu:
 anl4_af_cfps_value:
   dataset: analyst4
   kind: MATRIX
-  family: ibes_actual
+  family: compustat_expr
   params:
-    measure: CPS
-    pdicity: ANN
+    table: a
+    expr: oancf / csho
   status:
-  - brain_only
-  - history_only
+  - unvalidated
 anl4_af_div_value:
   dataset: analyst4
   kind: MATRIX
@@ -283,13 +282,12 @@ anl4_af_div_value:
 anl4_af_eps_value:
   dataset: analyst4
   kind: MATRIX
-  family: ibes_actual
+  family: compustat_expr
   params:
-    measure: EPS
-    pdicity: ANN
+    table: a
+    expr: epspx
   status:
-  - brain_only
-  - history_only
+  - unvalidated
 anl4_afv4_actual:
   dataset: analyst4
   kind: VECTOR
@@ -953,13 +951,12 @@ anl4_bvps_number:
 anl4_bvps_value:
   dataset: analyst4
   kind: MATRIX
-  family: ibes_actual
+  family: compustat_expr
   params:
-    measure: BPS
-    pdicity: ANN
+    table: q
+    expr: ceqq / cshoq
   status:
-  - brain_only
-  - history_only
+  - unvalidated
 anl4_capex_flag:
   dataset: analyst4
   kind: MATRIX
@@ -1028,13 +1025,12 @@ anl4_capex_std:
 anl4_capex_value:
   dataset: analyst4
   kind: MATRIX
-  family: ibes_actual
+  family: compustat_expr
   params:
-    measure: CPX
-    pdicity: ANN
+    table: q
+    expr: capxy
   status:
-  - brain_only
-  - history_only
+  - unvalidated
 anl4_cff_flag:
   dataset: analyst4
   kind: MATRIX
@@ -1086,11 +1082,12 @@ anl4_cff_number:
 anl4_cff_value:
   dataset: analyst4
   kind: MATRIX
-  family: brain_only
-  params: {}
+  family: compustat_expr
+  params:
+    table: q
+    expr: fincfy
   status:
-  - brain_only
-  - history_only
+  - unvalidated
 anl4_cfi_flag:
   dataset: analyst4
   kind: MATRIX
@@ -1142,11 +1139,12 @@ anl4_cfi_number:
 anl4_cfi_value:
   dataset: analyst4
   kind: MATRIX
-  family: brain_only
-  params: {}
+  family: compustat_expr
+  params:
+    table: q
+    expr: ivncfy
   status:
-  - brain_only
-  - history_only
+  - unvalidated
 anl4_cfo_flag:
   dataset: analyst4
   kind: MATRIX
@@ -1198,11 +1196,12 @@ anl4_cfo_number:
 anl4_cfo_value:
   dataset: analyst4
   kind: MATRIX
-  family: brain_only
-  params: {}
+  family: compustat_expr
+  params:
+    table: q
+    expr: oancfy
   status:
-  - brain_only
-  - history_only
+  - unvalidated
 anl4_cuo1actualqfv110_actual:
   dataset: analyst4
   kind: VECTOR
@@ -1752,13 +1751,12 @@ anl4_ebit_std:
 anl4_ebit_value:
   dataset: analyst4
   kind: MATRIX
-  family: ibes_actual
+  family: compustat_expr
   params:
-    measure: EBI
-    pdicity: ANN
+    table: q
+    expr: oiadpq
   status:
-  - brain_only
-  - history_only
+  - unvalidated
 anl4_ebitda_flag:
   dataset: analyst4
   kind: MATRIX
@@ -1827,13 +1825,12 @@ anl4_ebitda_std:
 anl4_ebitda_value:
   dataset: analyst4
   kind: MATRIX
-  family: ibes_actual
+  family: compustat_expr
   params:
-    measure: EBT
-    pdicity: ANN
+    table: q
+    expr: oibdpq
   status:
-  - brain_only
-  - history_only
+  - unvalidated
 anl4_epsa_flag:
   dataset: analyst4
   kind: MATRIX
@@ -1899,13 +1896,12 @@ anl4_epsr_number:
 anl4_epsr_value:
   dataset: analyst4
   kind: MATRIX
-  family: ibes_actual
+  family: compustat_expr
   params:
-    measure: GPS
-    pdicity: ANN
+    table: q
+    expr: epspxq
   status:
-  - brain_only
-  - history_only
+  - unvalidated
 anl4_fcf_flag:
   dataset: analyst4
   kind: MATRIX
@@ -1957,11 +1953,12 @@ anl4_fcf_number:
 anl4_fcf_value:
   dataset: analyst4
   kind: MATRIX
-  family: brain_only
-  params: {}
+  family: compustat_expr
+  params:
+    table: q
+    expr: oancfy - capxy
   status:
-  - brain_only
-  - history_only
+  - unvalidated
 anl4_fcfps_flag:
   dataset: analyst4
   kind: MATRIX
@@ -2031,187 +2028,192 @@ anl4_flag_erbfintax:
 anl4_fs_actual_1qf_v4_nd_bvps_value:
   dataset: analyst4
   kind: MATRIX
-  family: ibes_actual
+  family: compustat_expr
   params:
-    measure: BPS
-    pdicity: QTR
+    table: q
+    expr: ceqq / cshoq
   status:
-  - approximated
-  - history_only
+  - unvalidated
 anl4_fs_actual_1qf_v4_nd_capex_value:
   dataset: analyst4
   kind: MATRIX
-  family: ibes_actual
+  family: compustat_expr
   params:
-    measure: CPX
-    pdicity: QTR
+    table: q
+    expr: capxy
   status:
-  - approximated
-  - history_only
+  - unvalidated
 anl4_fs_actual_1qf_v4_nd_cff_value:
   dataset: analyst4
   kind: MATRIX
-  family: brain_only
-  params: {}
+  family: compustat_expr
+  params:
+    table: q
+    expr: fincfy
   status:
-  - brain_only
-  - history_only
+  - unvalidated
 anl4_fs_actual_1qf_v4_nd_cfi_value:
   dataset: analyst4
   kind: MATRIX
-  family: brain_only
-  params: {}
+  family: compustat_expr
+  params:
+    table: q
+    expr: ivncfy
   status:
-  - brain_only
-  - history_only
+  - unvalidated
 anl4_fs_actual_1qf_v4_nd_cfo_value:
   dataset: analyst4
   kind: MATRIX
-  family: brain_only
-  params: {}
+  family: compustat_expr
+  params:
+    table: q
+    expr: oancfy
   status:
-  - brain_only
-  - history_only
+  - unvalidated
 anl4_fs_actual_1qf_v4_nd_ebit_value:
   dataset: analyst4
   kind: MATRIX
-  family: ibes_actual
+  family: compustat_expr
   params:
-    measure: EBI
-    pdicity: QTR
+    table: q
+    expr: oiadpq
   status:
-  - approximated
-  - history_only
+  - unvalidated
 anl4_fs_actual_1qf_v4_nd_ebitda_value:
   dataset: analyst4
   kind: MATRIX
-  family: ibes_actual
+  family: compustat_expr
   params:
-    measure: EBT
-    pdicity: QTR
+    table: q
+    expr: oibdpq
   status:
-  - approximated
-  - history_only
+  - unvalidated
 anl4_fs_actual_1qf_v4_nd_epsr_value:
   dataset: analyst4
   kind: MATRIX
-  family: ibes_actual
+  family: compustat_expr
   params:
-    measure: GPS
-    pdicity: QTR
+    table: q
+    expr: epspxq
   status:
-  - approximated
-  - history_only
+  - unvalidated
 anl4_fs_actual_1qf_v4_nd_fcf_value:
   dataset: analyst4
   kind: MATRIX
-  family: brain_only
-  params: {}
+  family: compustat_expr
+  params:
+    table: q
+    expr: oancfy - capxy
   status:
-  - brain_only
-  - history_only
+  - unvalidated
 anl4_fs_actual_1qf_v4_nd_fcfps_value:
   dataset: analyst4
   kind: MATRIX
-  family: brain_only
-  params: {}
+  family: compustat_expr
+  params:
+    table: q
+    expr: (oancfy - capxy) / cshoq
   status:
-  - brain_only
-  - history_only
+  - unvalidated
 anl4_fs_actual_1qf_v4_nd_grossincome_value:
   dataset: analyst4
   kind: MATRIX
-  family: brain_only
-  params: {}
+  family: compustat_expr
+  params:
+    table: q
+    expr: saleq - cogsq
   status:
-  - brain_only
-  - history_only
+  - unvalidated
 anl4_fs_actual_1qf_v4_nd_netdebt_value:
   dataset: analyst4
   kind: MATRIX
-  family: ibes_actual
+  family: compustat_expr
   params:
-    measure: NDT
-    pdicity: QTR
+    table: q
+    expr: dlttq + dlcq - cheq
   status:
-  - approximated
-  - history_only
+  - unvalidated
 anl4_fs_actual_1qf_v4_nd_netprofit_value:
   dataset: analyst4
   kind: MATRIX
-  family: ibes_actual
+  family: compustat_expr
   params:
-    measure: NET
-    pdicity: QTR
+    table: q
+    expr: niq
   status:
-  - approximated
-  - history_only
+  - unvalidated
 anl4_fs_actual_1qf_v4_nd_netprofita_value:
   dataset: analyst4
   kind: MATRIX
-  family: brain_only
-  params: {}
+  family: compustat_expr
+  params:
+    table: q
+    expr: ibq
   status:
-  - brain_only
-  - history_only
+  - unvalidated
 anl4_fs_actual_1qf_v4_nd_ptp_value:
   dataset: analyst4
   kind: MATRIX
-  family: ibes_actual
+  family: compustat_expr
   params:
-    measure: PRE
-    pdicity: QTR
+    table: q
+    expr: piq
   status:
-  - approximated
-  - history_only
+  - unvalidated
 anl4_fs_actual_1qf_v4_nd_ptpr_value:
   dataset: analyst4
   kind: MATRIX
-  family: brain_only
-  params: {}
+  family: compustat_expr
+  params:
+    table: q
+    expr: piq
   status:
-  - brain_only
-  - history_only
+  - unvalidated
 anl4_fs_actual_1qf_v4_nd_rd_exp_value:
   dataset: analyst4
   kind: MATRIX
-  family: brain_only
-  params: {}
+  family: compustat_expr
+  params:
+    table: q
+    expr: xrdq
   status:
-  - brain_only
-  - history_only
+  - unvalidated
 anl4_fs_actual_1qf_v4_nd_sga_value:
   dataset: analyst4
   kind: MATRIX
-  family: brain_only
-  params: {}
+  family: compustat_expr
+  params:
+    table: q
+    expr: xsgaq
   status:
-  - brain_only
-  - history_only
+  - unvalidated
 anl4_fs_actual_1qf_v4_nd_sh_equity_value:
   dataset: analyst4
   kind: MATRIX
-  family: brain_only
-  params: {}
+  family: compustat_expr
+  params:
+    table: q
+    expr: seqq
   status:
-  - brain_only
-  - history_only
+  - unvalidated
 anl4_fs_actual_1qf_v4_nd_totassets_value:
   dataset: analyst4
   kind: MATRIX
-  family: brain_only
-  params: {}
+  family: compustat_expr
+  params:
+    table: q
+    expr: atq
   status:
-  - brain_only
-  - history_only
+  - unvalidated
 anl4_fs_actual_1qf_v4_nd_totgw_value:
   dataset: analyst4
   kind: MATRIX
-  family: brain_only
-  params: {}
+  family: compustat_expr
+  params:
+    table: q
+    expr: gdwlq
   status:
-  - brain_only
-  - history_only
+  - unvalidated
 anl4_fs_actual_af_v4_nd_actual:
   dataset: analyst4
   kind: VECTOR
@@ -2255,47 +2257,48 @@ anl4_fs_actual_qf_v4_nd_actual:
 anl4_fs_actuals_advanced_af_nd_bvps_value:
   dataset: analyst4
   kind: MATRIX
-  family: ibes_actual
+  family: compustat_expr
   params:
-    measure: BPS
-    pdicity: ANN
+    table: a
+    expr: ceq / csho
   status:
-  - brain_only
-  - history_only
+  - unvalidated
 anl4_fs_actuals_advanced_af_nd_capex_value:
   dataset: analyst4
   kind: MATRIX
-  family: ibes_actual
+  family: compustat_expr
   params:
-    measure: CPX
-    pdicity: ANN
+    table: a
+    expr: capx
   status:
-  - brain_only
-  - history_only
+  - unvalidated
 anl4_fs_actuals_advanced_af_nd_cff_value:
   dataset: analyst4
   kind: MATRIX
-  family: brain_only
-  params: {}
+  family: compustat_expr
+  params:
+    table: a
+    expr: fincf
   status:
-  - brain_only
-  - history_only
+  - unvalidated
 anl4_fs_actuals_advanced_af_nd_cfi_value:
   dataset: analyst4
   kind: MATRIX
-  family: brain_only
-  params: {}
+  family: compustat_expr
+  params:
+    table: a
+    expr: ivncf
   status:
-  - brain_only
-  - history_only
+  - unvalidated
 anl4_fs_actuals_advanced_af_nd_cfo_value:
   dataset: analyst4
   kind: MATRIX
-  family: brain_only
-  params: {}
+  family: compustat_expr
+  params:
+    table: a
+    expr: oancf
   status:
-  - brain_only
-  - history_only
+  - unvalidated
 anl4_fs_actuals_advanced_af_nd_currency:
   dataset: analyst4
   kind: MATRIX
@@ -2307,207 +2310,210 @@ anl4_fs_actuals_advanced_af_nd_currency:
 anl4_fs_actuals_advanced_af_nd_ebit_value:
   dataset: analyst4
   kind: MATRIX
-  family: ibes_actual
+  family: compustat_expr
   params:
-    measure: EBI
-    pdicity: ANN
+    table: a
+    expr: oiadp
   status:
-  - brain_only
-  - history_only
+  - unvalidated
 anl4_fs_actuals_advanced_af_nd_ebitda_value:
   dataset: analyst4
   kind: MATRIX
-  family: ibes_actual
+  family: compustat_expr
   params:
-    measure: EBT
-    pdicity: ANN
+    table: a
+    expr: oibdp
   status:
-  - brain_only
-  - history_only
+  - unvalidated
 anl4_fs_actuals_advanced_af_nd_epsr_value:
   dataset: analyst4
   kind: MATRIX
-  family: ibes_actual
+  family: compustat_expr
   params:
-    measure: GPS
-    pdicity: ANN
+    table: a
+    expr: epspx
   status:
-  - brain_only
-  - history_only
+  - unvalidated
 anl4_fs_actuals_advanced_af_nd_fcf_value:
   dataset: analyst4
   kind: MATRIX
-  family: brain_only
-  params: {}
+  family: compustat_expr
+  params:
+    table: a
+    expr: oancf - capx
   status:
-  - brain_only
-  - history_only
+  - unvalidated
 anl4_fs_actuals_advanced_af_nd_fcfps_value:
   dataset: analyst4
   kind: MATRIX
-  family: brain_only
-  params: {}
+  family: compustat_expr
+  params:
+    table: a
+    expr: (oancf - capx) / csho
   status:
-  - brain_only
-  - history_only
+  - unvalidated
 anl4_fs_actuals_advanced_af_nd_grossincome_value:
   dataset: analyst4
   kind: MATRIX
-  family: brain_only
-  params: {}
+  family: compustat_expr
+  params:
+    table: a
+    expr: gp
   status:
-  - brain_only
-  - history_only
+  - unvalidated
 anl4_fs_actuals_advanced_af_nd_netdebt_value:
   dataset: analyst4
   kind: MATRIX
-  family: ibes_actual
+  family: compustat_expr
   params:
-    measure: NDT
-    pdicity: ANN
+    table: a
+    expr: dltt + dlc - che
   status:
-  - brain_only
-  - history_only
+  - unvalidated
 anl4_fs_actuals_advanced_af_nd_netprofit_value:
   dataset: analyst4
   kind: MATRIX
-  family: ibes_actual
+  family: compustat_expr
   params:
-    measure: NET
-    pdicity: ANN
+    table: a
+    expr: ni
   status:
-  - brain_only
-  - history_only
+  - unvalidated
 anl4_fs_actuals_advanced_af_nd_netprofita_value:
   dataset: analyst4
   kind: MATRIX
-  family: brain_only
-  params: {}
+  family: compustat_expr
+  params:
+    table: a
+    expr: ib
   status:
-  - brain_only
-  - history_only
+  - unvalidated
 anl4_fs_actuals_advanced_af_nd_ptp_value:
   dataset: analyst4
   kind: MATRIX
-  family: ibes_actual
+  family: compustat_expr
   params:
-    measure: PRE
-    pdicity: ANN
+    table: a
+    expr: pi
   status:
-  - brain_only
-  - history_only
+  - unvalidated
 anl4_fs_actuals_advanced_af_nd_ptpr_value:
   dataset: analyst4
   kind: MATRIX
-  family: brain_only
-  params: {}
+  family: compustat_expr
+  params:
+    table: a
+    expr: pi
   status:
-  - brain_only
-  - history_only
+  - unvalidated
 anl4_fs_actuals_advanced_af_nd_rd_exp_value:
   dataset: analyst4
   kind: MATRIX
-  family: brain_only
-  params: {}
+  family: compustat_expr
+  params:
+    table: a
+    expr: xrd
   status:
-  - brain_only
-  - history_only
+  - unvalidated
 anl4_fs_actuals_advanced_af_nd_sga_value:
   dataset: analyst4
   kind: MATRIX
-  family: brain_only
-  params: {}
+  family: compustat_expr
+  params:
+    table: a
+    expr: xsga
   status:
-  - brain_only
-  - history_only
+  - unvalidated
 anl4_fs_actuals_advanced_af_nd_sh_equity_value:
   dataset: analyst4
   kind: MATRIX
-  family: brain_only
-  params: {}
+  family: compustat_expr
+  params:
+    table: a
+    expr: seq
   status:
-  - brain_only
-  - history_only
+  - unvalidated
 anl4_fs_actuals_advanced_af_nd_totassets_value:
   dataset: analyst4
   kind: MATRIX
-  family: brain_only
-  params: {}
+  family: compustat_expr
+  params:
+    table: a
+    expr: at
   status:
-  - brain_only
-  - history_only
+  - unvalidated
 anl4_fs_actuals_advanced_af_nd_totgw_value:
   dataset: analyst4
   kind: MATRIX
-  family: brain_only
-  params: {}
+  family: compustat_expr
+  params:
+    table: a
+    expr: gdwl
   status:
-  - brain_only
-  - history_only
+  - unvalidated
 anl4_fs_actuals_advanced_qf_nd_bvps_value:
   dataset: analyst4
   kind: MATRIX
-  family: ibes_actual
+  family: compustat_expr
   params:
-    measure: BPS
-    pdicity: QTR
+    table: q
+    expr: ceqq / cshoq
   status:
-  - approximated
-  - history_only
+  - unvalidated
 anl4_fs_actuals_advanced_qf_nd_capex_value:
   dataset: analyst4
   kind: MATRIX
-  family: ibes_actual
+  family: compustat_expr
   params:
-    measure: CPX
-    pdicity: QTR
+    table: q
+    expr: capxy
   status:
-  - approximated
-  - history_only
+  - unvalidated
 anl4_fs_actuals_advanced_qf_nd_cff_value:
   dataset: analyst4
   kind: MATRIX
-  family: brain_only
-  params: {}
+  family: compustat_expr
+  params:
+    table: q
+    expr: fincfy
   status:
-  - brain_only
-  - history_only
+  - unvalidated
 anl4_fs_actuals_advanced_qf_nd_cfi_value:
   dataset: analyst4
   kind: MATRIX
-  family: brain_only
-  params: {}
+  family: compustat_expr
+  params:
+    table: q
+    expr: ivncfy
   status:
-  - brain_only
-  - history_only
+  - unvalidated
 anl4_fs_actuals_advanced_qf_nd_cfo_value:
   dataset: analyst4
   kind: MATRIX
-  family: brain_only
-  params: {}
+  family: compustat_expr
+  params:
+    table: q
+    expr: oancfy
   status:
-  - brain_only
-  - history_only
+  - unvalidated
 anl4_fs_actuals_advanced_qf_nd_ebit_value:
   dataset: analyst4
   kind: MATRIX
-  family: ibes_actual
+  family: compustat_expr
   params:
-    measure: EBI
-    pdicity: QTR
+    table: q
+    expr: oiadpq
   status:
-  - approximated
-  - history_only
+  - unvalidated
 anl4_fs_actuals_advanced_qf_nd_ebitda_value:
   dataset: analyst4
   kind: MATRIX
-  family: ibes_actual
+  family: compustat_expr
   params:
-    measure: EBT
-    pdicity: QTR
+    table: q
+    expr: oibdpq
   status:
-  - approximated
-  - history_only
+  - unvalidated
 anl4_fs_actuals_advanced_qf_nd_eps_nongaap_value:
   dataset: analyst4
   kind: MATRIX
@@ -2521,133 +2527,138 @@ anl4_fs_actuals_advanced_qf_nd_eps_nongaap_value:
 anl4_fs_actuals_advanced_qf_nd_epsr_value:
   dataset: analyst4
   kind: MATRIX
-  family: ibes_actual
+  family: compustat_expr
   params:
-    measure: GPS
-    pdicity: QTR
+    table: q
+    expr: epspxq
   status:
-  - approximated
-  - history_only
+  - unvalidated
 anl4_fs_actuals_advanced_qf_nd_fcf_value:
   dataset: analyst4
   kind: MATRIX
-  family: brain_only
-  params: {}
+  family: compustat_expr
+  params:
+    table: q
+    expr: oancfy - capxy
   status:
-  - brain_only
-  - history_only
+  - unvalidated
 anl4_fs_actuals_advanced_qf_nd_fcfps_value:
   dataset: analyst4
   kind: MATRIX
-  family: brain_only
-  params: {}
+  family: compustat_expr
+  params:
+    table: q
+    expr: (oancfy - capxy) / cshoq
   status:
-  - brain_only
-  - history_only
+  - unvalidated
 anl4_fs_actuals_advanced_qf_nd_grossincome_value:
   dataset: analyst4
   kind: MATRIX
-  family: brain_only
-  params: {}
+  family: compustat_expr
+  params:
+    table: q
+    expr: saleq - cogsq
   status:
-  - brain_only
-  - history_only
+  - unvalidated
 anl4_fs_actuals_advanced_qf_nd_netdebt_value:
   dataset: analyst4
   kind: MATRIX
-  family: ibes_actual
+  family: compustat_expr
   params:
-    measure: NDT
-    pdicity: QTR
+    table: q
+    expr: dlttq + dlcq - cheq
   status:
-  - approximated
-  - history_only
+  - unvalidated
 anl4_fs_actuals_advanced_qf_nd_netprofit_value:
   dataset: analyst4
   kind: MATRIX
-  family: ibes_actual
+  family: compustat_expr
   params:
-    measure: NET
-    pdicity: QTR
+    table: q
+    expr: niq
   status:
-  - approximated
-  - history_only
+  - unvalidated
 anl4_fs_actuals_advanced_qf_nd_netprofita_value:
   dataset: analyst4
   kind: MATRIX
-  family: brain_only
-  params: {}
+  family: compustat_expr
+  params:
+    table: q
+    expr: ibq
   status:
-  - brain_only
-  - history_only
+  - unvalidated
 anl4_fs_actuals_advanced_qf_nd_ptp_value:
   dataset: analyst4
   kind: MATRIX
-  family: ibes_actual
+  family: compustat_expr
   params:
-    measure: PRE
-    pdicity: QTR
+    table: q
+    expr: piq
   status:
-  - approximated
-  - history_only
+  - unvalidated
 anl4_fs_actuals_advanced_qf_nd_ptpr_value:
   dataset: analyst4
   kind: MATRIX
-  family: brain_only
-  params: {}
+  family: compustat_expr
+  params:
+    table: q
+    expr: piq
   status:
-  - brain_only
-  - history_only
+  - unvalidated
 anl4_fs_actuals_advanced_qf_nd_rd_exp_value:
   dataset: analyst4
   kind: MATRIX
-  family: brain_only
-  params: {}
+  family: compustat_expr
+  params:
+    table: q
+    expr: xrdq
   status:
-  - brain_only
-  - history_only
+  - unvalidated
 anl4_fs_actuals_advanced_qf_nd_sga_value:
   dataset: analyst4
   kind: MATRIX
-  family: brain_only
-  params: {}
+  family: compustat_expr
+  params:
+    table: q
+    expr: xsgaq
   status:
-  - brain_only
-  - history_only
+  - unvalidated
 anl4_fs_actuals_advanced_qf_nd_sh_equity_value:
   dataset: analyst4
   kind: MATRIX
-  family: brain_only
-  params: {}
+  family: compustat_expr
+  params:
+    table: q
+    expr: seqq
   status:
-  - brain_only
-  - history_only
+  - unvalidated
 anl4_fs_actuals_advanced_qf_nd_totassets_value:
   dataset: analyst4
   kind: MATRIX
-  family: brain_only
-  params: {}
+  family: compustat_expr
+  params:
+    table: q
+    expr: atq
   status:
-  - brain_only
-  - history_only
+  - unvalidated
 anl4_fs_actuals_advanced_qf_nd_totgw_value:
   dataset: analyst4
   kind: MATRIX
-  family: brain_only
-  params: {}
+  family: compustat_expr
+  params:
+    table: q
+    expr: gdwlq
   status:
-  - brain_only
-  - history_only
+  - unvalidated
 anl4_fs_actuals_basic_af_nd_cfps_value:
   dataset: analyst4
   kind: MATRIX
-  family: ibes_actual
+  family: compustat_expr
   params:
-    measure: CPS
-    pdicity: ANN
+    table: a
+    expr: oancf / csho
   status:
-  - brain_only
-  - history_only
+  - unvalidated
 anl4_fs_actuals_basic_af_nd_div_value:
   dataset: analyst4
   kind: MATRIX
@@ -2659,33 +2670,30 @@ anl4_fs_actuals_basic_af_nd_div_value:
 anl4_fs_actuals_basic_af_nd_eps_value:
   dataset: analyst4
   kind: MATRIX
-  family: ibes_actual
+  family: compustat_expr
   params:
-    measure: EPS
-    pdicity: ANN
+    table: a
+    expr: epspx
   status:
-  - brain_only
-  - history_only
+  - unvalidated
 anl4_fs_actuals_basic_af_nd_sales_value:
   dataset: analyst4
   kind: MATRIX
-  family: ibes_actual
+  family: compustat_expr
   params:
-    measure: SAL
-    pdicity: ANN
+    table: a
+    expr: sale
   status:
-  - brain_only
-  - history_only
+  - unvalidated
 anl4_fs_actuals_basic_qf_nd_cfps_value:
   dataset: analyst4
   kind: MATRIX
-  family: ibes_actual
+  family: compustat_expr
   params:
-    measure: CPS
-    pdicity: QTR
+    table: q
+    expr: oancfy / cshoq
   status:
-  - approximated
-  - history_only
+  - unvalidated
 anl4_fs_actuals_basic_qf_nd_div_value:
   dataset: analyst4
   kind: MATRIX
@@ -2697,23 +2705,21 @@ anl4_fs_actuals_basic_qf_nd_div_value:
 anl4_fs_actuals_basic_qf_nd_eps_value:
   dataset: analyst4
   kind: MATRIX
-  family: ibes_actual
+  family: compustat_expr
   params:
-    measure: EPS
-    pdicity: QTR
+    table: q
+    expr: epspxq
   status:
-  - approximated
-  - history_only
+  - unvalidated
 anl4_fs_actuals_basic_qf_nd_sales_value:
   dataset: analyst4
   kind: MATRIX
-  family: ibes_actual
+  family: compustat_expr
   params:
-    measure: SAL
-    pdicity: QTR
+    table: q
+    expr: saleq
   status:
-  - approximated
-  - history_only
+  - unvalidated
 anl4_fs_basic_splt_v4_nd_div_estimate:
   dataset: analyst4
   kind: VECTOR
@@ -7350,13 +7356,12 @@ anl4_gric_std:
 anl4_gric_value:
   dataset: analyst4
   kind: MATRIX
-  family: ibes_actual
+  family: compustat_expr
   params:
-    measure: GRM
-    pdicity: ANN
+    table: q
+    expr: saleq - cogsq
   status:
-  - brain_only
-  - history_only
+  - unvalidated
 anl4_guiafv4_est:
   dataset: analyst4
   kind: VECTOR
@@ -7565,13 +7570,12 @@ anl4_netprofit_std:
 anl4_netprofit_value:
   dataset: analyst4
   kind: MATRIX
-  family: ibes_actual
+  family: compustat_expr
   params:
-    measure: NET
-    pdicity: ANN
+    table: q
+    expr: niq
   status:
-  - brain_only
-  - history_only
+  - unvalidated
 anl4_netprofita_high:
   dataset: analyst4
   kind: MATRIX
@@ -7623,11 +7627,12 @@ anl4_netprofita_std:
 anl4_netprofita_value:
   dataset: analyst4
   kind: MATRIX
-  family: brain_only
-  params: {}
+  family: compustat_expr
+  params:
+    table: q
+    expr: ibq
   status:
-  - brain_only
-  - history_only
+  - unvalidated
 anl4_norec:
   dataset: analyst4
   kind: VECTOR
@@ -7704,13 +7709,12 @@ anl4_ptp_number:
 anl4_ptp_value:
   dataset: analyst4
   kind: MATRIX
-  family: ibes_actual
+  family: compustat_expr
   params:
-    measure: PRE
-    pdicity: ANN
+    table: q
+    expr: piq
   status:
-  - brain_only
-  - history_only
+  - unvalidated
 anl4_ptpr_flag:
   dataset: analyst4
   kind: MATRIX
@@ -8365,11 +8369,12 @@ anl4_totassets_std:
 anl4_totassets_value:
   dataset: analyst4
   kind: MATRIX
-  family: brain_only
-  params: {}
+  family: compustat_expr
+  params:
+    table: q
+    expr: atq
   status:
-  - brain_only
-  - history_only
+  - unvalidated
 anl4_totgw_high:
   dataset: analyst4
   kind: MATRIX
@@ -8509,11 +8514,12 @@ book_value_per_share_min_guidance_qtr:
 book_value_per_share_reported_value:
   dataset: analyst4
   kind: MATRIX
-  family: brain_only
-  params: {}
+  family: compustat_expr
+  params:
+    table: q
+    expr: ceqq / cshoq
   status:
-  - brain_only
-  - history_only
+  - unvalidated
 capital_expenditure_amount:
   dataset: analyst4
   kind: MATRIX
@@ -8565,11 +8571,12 @@ capital_expenditure_min:
 capital_expenditure_reported_value:
   dataset: analyst4
   kind: MATRIX
-  family: brain_only
-  params: {}
+  family: compustat_expr
+  params:
+    table: q
+    expr: capxy
   status:
-  - brain_only
-  - history_only
+  - unvalidated
 capital_expenditure_stddev:
   dataset: analyst4
   kind: MATRIX
@@ -8941,11 +8948,12 @@ earnings_per_share_reported:
 earnings_per_share_reported_value:
   dataset: analyst4
   kind: MATRIX
-  family: brain_only
-  params: {}
+  family: compustat_expr
+  params:
+    table: q
+    expr: epspxq
   status:
-  - brain_only
-  - history_only
+  - unvalidated
 earnings_per_share_standard_deviation:
   dataset: analyst4
   kind: MATRIX
@@ -8989,11 +8997,12 @@ ebit_min:
 ebit_reported_value:
   dataset: analyst4
   kind: MATRIX
-  family: brain_only
-  params: {}
+  family: compustat_expr
+  params:
+    table: q
+    expr: oiadpq
   status:
-  - brain_only
-  - history_only
+  - unvalidated
 ebit_stddev:
   dataset: analyst4
   kind: MATRIX
@@ -9029,11 +9038,12 @@ ebitda_min:
 ebitda_reported_value:
   dataset: analyst4
   kind: MATRIX
-  family: brain_only
-  params: {}
+  family: compustat_expr
+  params:
+    table: q
+    expr: oibdpq
   status:
-  - brain_only
-  - history_only
+  - unvalidated
 ebitda_stddev:
   dataset: analyst4
   kind: MATRIX
@@ -9411,11 +9421,12 @@ estimate_value_currency_code_qtr:
 financing_cashflow_reported_value:
   dataset: analyst4
   kind: MATRIX
-  family: brain_only
-  params: {}
+  family: compustat_expr
+  params:
+    table: q
+    expr: fincfy
   status:
-  - brain_only
-  - history_only
+  - unvalidated
 free_cash_flow_per_share:
   dataset: analyst4
   kind: MATRIX
@@ -9427,11 +9438,12 @@ free_cash_flow_per_share:
 free_cash_flow_per_share_actual_value:
   dataset: analyst4
   kind: MATRIX
-  family: brain_only
-  params: {}
+  family: compustat_expr
+  params:
+    table: q
+    expr: (oancfy - capxy) / cshoq
   status:
-  - brain_only
-  - history_only
+  - unvalidated
 free_cash_flow_per_share_max_guidance:
   dataset: analyst4
   kind: MATRIX
@@ -9443,19 +9455,21 @@ free_cash_flow_per_share_max_guidance:
 free_cash_flow_per_share_reported_value:
   dataset: analyst4
   kind: MATRIX
-  family: brain_only
-  params: {}
+  family: compustat_expr
+  params:
+    table: q
+    expr: (oancfy - capxy) / cshoq
   status:
-  - brain_only
-  - history_only
+  - unvalidated
 free_cash_flow_reported_value:
   dataset: analyst4
   kind: MATRIX
-  family: brain_only
-  params: {}
+  family: compustat_expr
+  params:
+    table: q
+    expr: oancfy - capxy
   status:
-  - brain_only
-  - history_only
+  - unvalidated
 free_cash_flow_total:
   dataset: analyst4
   kind: MATRIX
@@ -9555,11 +9569,12 @@ gross_income_median:
 gross_income_reported_value:
   dataset: analyst4
   kind: MATRIX
-  family: brain_only
-  params: {}
+  family: compustat_expr
+  params:
+    table: q
+    expr: saleq - cogsq
   status:
-  - brain_only
-  - history_only
+  - unvalidated
 gross_income_total:
   dataset: analyst4
   kind: MATRIX
@@ -9611,11 +9626,12 @@ highest_sales_estimate:
 investing_cashflow_reported_value:
   dataset: analyst4
   kind: MATRIX
-  family: brain_only
-  params: {}
+  family: compustat_expr
+  params:
+    table: q
+    expr: ivncfy
   status:
-  - brain_only
-  - history_only
+  - unvalidated
 lowest_sales_estimate:
   dataset: analyst4
   kind: MATRIX
@@ -10427,11 +10443,12 @@ minimum_guidance_value:
 net_debt_actual_value:
   dataset: analyst4
   kind: MATRIX
-  family: brain_only
-  params: {}
+  family: compustat_expr
+  params:
+    table: q
+    expr: dlttq + dlcq - cheq
   status:
-  - brain_only
-  - history_only
+  - unvalidated
 net_debt_amount:
   dataset: analyst4
   kind: MATRIX
@@ -10491,11 +10508,12 @@ net_debt_min_guidance_qtr:
 net_debt_reported_value:
   dataset: analyst4
   kind: MATRIX
-  family: brain_only
-  params: {}
+  family: compustat_expr
+  params:
+    table: q
+    expr: dlttq + dlcq - cheq
   status:
-  - brain_only
-  - history_only
+  - unvalidated
 net_income_adjusted:
   dataset: analyst4
   kind: MATRIX
@@ -10563,11 +10581,12 @@ net_profit_adjusted_value:
 net_profit_reported_value:
   dataset: analyst4
   kind: MATRIX
-  family: brain_only
-  params: {}
+  family: compustat_expr
+  params:
+    table: q
+    expr: niq
   status:
-  - brain_only
-  - history_only
+  - unvalidated
 num_adj_net_income_est:
   dataset: analyst4
   kind: MATRIX
@@ -10779,11 +10798,12 @@ op_cash_flow_stddev:
 operating_cashflow_reported_value:
   dataset: analyst4
   kind: MATRIX
-  family: brain_only
-  params: {}
+  family: compustat_expr
+  params:
+    table: q
+    expr: oancfy
   status:
-  - brain_only
-  - history_only
+  - unvalidated
 operating_profit_before_depr_amort:
   dataset: analyst4
   kind: MATRIX
@@ -10827,11 +10847,12 @@ operating_profit_max_guidance_qtr:
 pretax_income_actual_reported_value:
   dataset: analyst4
   kind: MATRIX
-  family: brain_only
-  params: {}
+  family: compustat_expr
+  params:
+    table: q
+    expr: piq
   status:
-  - brain_only
-  - history_only
+  - unvalidated
 pretax_income_max:
   dataset: analyst4
   kind: MATRIX
@@ -10915,11 +10936,12 @@ pretax_income_reported_min_guidance_qtr:
 pretax_income_reported_value:
   dataset: analyst4
   kind: MATRIX
-  family: brain_only
-  params: {}
+  family: compustat_expr
+  params:
+    table: q
+    expr: piq
   status:
-  - brain_only
-  - history_only
+  - unvalidated
 pretax_income_standalone_value:
   dataset: analyst4
   kind: MATRIX
@@ -10995,19 +11017,21 @@ research_development_expense:
 research_development_expense_actual_value:
   dataset: analyst4
   kind: MATRIX
-  family: brain_only
-  params: {}
+  family: compustat_expr
+  params:
+    table: q
+    expr: xrdq
   status:
-  - brain_only
-  - history_only
+  - unvalidated
 research_development_expense_reported_value:
   dataset: analyst4
   kind: MATRIX
-  family: brain_only
-  params: {}
+  family: compustat_expr
+  params:
+    table: q
+    expr: xrdq
   status:
-  - brain_only
-  - history_only
+  - unvalidated
 research_development_max_guidance:
   dataset: analyst4
   kind: MATRIX
@@ -11243,11 +11267,12 @@ selling_general_admin_expense:
 selling_general_admin_expense_actual_value:
   dataset: analyst4
   kind: MATRIX
-  family: brain_only
-  params: {}
+  family: compustat_expr
+  params:
+    table: q
+    expr: xsgaq
   status:
-  - brain_only
-  - history_only
+  - unvalidated
 selling_general_admin_expense_max_guidance_qtr:
   dataset: analyst4
   kind: MATRIX
@@ -11259,11 +11284,12 @@ selling_general_admin_expense_max_guidance_qtr:
 selling_general_admin_expense_reported_value:
   dataset: analyst4
   kind: MATRIX
-  family: brain_only
-  params: {}
+  family: compustat_expr
+  params:
+    table: q
+    expr: xsgaq
   status:
-  - brain_only
-  - history_only
+  - unvalidated
 sg_and_a_expense_avg:
   dataset: analyst4
   kind: MATRIX
@@ -11307,11 +11333,12 @@ sg_and_admin_min_guidance_value:
 shareholders_equity_actual_value:
   dataset: analyst4
   kind: MATRIX
-  family: brain_only
-  params: {}
+  family: compustat_expr
+  params:
+    table: q
+    expr: seqq
   status:
-  - brain_only
-  - history_only
+  - unvalidated
 shareholders_equity_avg:
   dataset: analyst4
   kind: MATRIX
@@ -11363,11 +11390,12 @@ shareholders_equity_min_guidance:
 shareholders_equity_reported_value:
   dataset: analyst4
   kind: MATRIX
-  family: brain_only
-  params: {}
+  family: compustat_expr
+  params:
+    table: q
+    expr: seqq
   status:
-  - brain_only
-  - history_only
+  - unvalidated
 shareholders_equity_stddev:
   dataset: analyst4
   kind: MATRIX
@@ -11467,11 +11495,12 @@ total_assets_min:
 total_assets_reported_value:
   dataset: analyst4
   kind: MATRIX
-  family: brain_only
-  params: {}
+  family: compustat_expr
+  params:
+    table: q
+    expr: atq
   status:
-  - brain_only
-  - history_only
+  - unvalidated
 total_assets_stddev:
   dataset: analyst4
   kind: MATRIX
@@ -11483,11 +11512,12 @@ total_assets_stddev:
 total_goodwill_actual_value:
   dataset: analyst4
   kind: MATRIX
-  family: brain_only
-  params: {}
+  family: compustat_expr
+  params:
+    table: q
+    expr: gdwlq
   status:
-  - brain_only
-  - history_only
+  - unvalidated
 total_goodwill_amount:
   dataset: analyst4
   kind: MATRIX
@@ -11531,11 +11561,12 @@ total_goodwill_min:
 total_goodwill_reported_value:
   dataset: analyst4
   kind: MATRIX
-  family: brain_only
-  params: {}
+  family: compustat_expr
+  params:
+    table: q
+    expr: gdwlq
   status:
-  - brain_only
-  - history_only
+  - unvalidated
 assets:
   dataset: fundamental6
   kind: MATRIX

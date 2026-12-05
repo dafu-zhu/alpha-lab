@@ -38,6 +38,11 @@ ROWS = [
     ("ppent", "fundamental6", "MATRIX"),
     ("current_ratio", "fundamental6", "MATRIX"),
     ("sales_growth", "fundamental6", "MATRIX"),
+    ("anl4_ebit_value", "analyst4", "MATRIX"),
+    ("anl4_cfo_value", "analyst4", "MATRIX"),
+    ("anl4_fs_actuals_advanced_af_nd_ebit_value", "analyst4", "MATRIX"),
+    ("ebit_reported_value", "analyst4", "MATRIX"),
+    ("anl4_af_div_value", "analyst4", "MATRIX"),
 ]
 
 
@@ -47,7 +52,7 @@ def seeded(tmp_path):
     lines = ["id,description,dataset.id,type,alphaCount"]
     lines += [f"{i},{DESC},{d},{t},7" for i, d, t in ROWS]
     csv.write_text("\n".join(lines), encoding="utf-8")
-    items = {"q": {"ibq", "atq"}, "a": {"acdo", "ib"}}
+    items = {"q": {"ibq", "atq", "oiadpq", "oancfy"}, "a": {"acdo", "ib", "oiadp"}}
     return seed_field_map(csv, IBES_MEASURES, items)
 
 
@@ -228,3 +233,16 @@ def test_seed_keeps_statuses_of_unchanged_recipes():
     assert got["a"].status == ("replicated",) and got["x"].status == ("brain_only", "history_only")
     assert got["c"].status == ("unvalidated",)  # the recipe changed: its old status no longer holds
     assert got["n"].status == ("unvalidated",)
+
+
+def test_seed_analyst4_actuals_come_from_compustat(seeded):
+    """BRAIN's "announced financial value" fields track the latest reported quarter (batch 6: Compustat quarterly
+    EBIT, not the IBES annual actual): Compustat recipes, quarterly unless the id is annual (af)."""
+    e = seeded["anl4_ebit_value"]
+    assert (e.family, e.params, e.status) == ("compustat_expr", {"table": "q", "expr": "oiadpq"}, ("unvalidated",))
+    assert seeded["anl4_cfo_value"].params == {"table": "q", "expr": "oancfy"}  # differenced within the year
+    assert seeded["anl4_fs_actuals_advanced_af_nd_ebit_value"].params == {"table": "a", "expr": "oiadp"}
+    assert seeded["ebit_reported_value"].params == {"table": "q", "expr": "oiadpq"}
+    # no Compustat item for the measure here: back to the IBES actual (or brain_only), history_only kept
+    assert seeded["anl4_af_div_value"].status[-1] == "history_only"
+    assert seeded["anl4_eps_quarterly_value"].family == "ibes_actual"  # epspxq not among this fixture's items
