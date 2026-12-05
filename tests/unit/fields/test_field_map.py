@@ -37,6 +37,7 @@ ROWS = [
     ("fn_liab_fair_val_l1_a", "fundamental2", "MATRIX"),
     ("fn_comp_opt_q", "fundamental2", "MATRIX"),
     ("fn_unmapped_a", "fundamental2", "MATRIX"),
+    ("fn_comprehensive_income_net_of_tax_q", "fundamental2", "MATRIX"),
     ("implied_volatility_call_120", "option8", "MATRIX"),
     ("parkinson_volatility_30", "option8", "MATRIX"),
     ("pcr_oi_all", "option9", "MATRIX"),
@@ -68,8 +69,9 @@ def seeded(tmp_path):
     csv.write_text("\n".join(lines), encoding="utf-8")
     items = {"q": {"ibq", "atq", "oiadpq", "oancfy"}, "a": {"acdo", "ib", "oiadp", "lqpl1"}}
     fnd2 = {"fn_liab_fair_val_l1_a": {"table": "a", "item": "lqpl1", "match": "name"},
-            "fn_comp_opt_q": {"table": "q", "item": "zzzq", "match": "value"}}
-    return seed_field_map(csv, IBES_MEASURES, items, fnd2)
+            "fn_comp_opt_q": {"table": "q", "item": "zzzq", "match": "value"},
+            "fn_comprehensive_income_net_of_tax_q": {"table": "q", "item": "ibq", "match": "value"}}
+    return seed_field_map(csv, IBES_MEASURES, items, fnd2, {"fn_comprehensive_income_net_of_tax_q": "q"})
 
 
 def _spec(**kw):
@@ -282,6 +284,19 @@ def test_seed_maps_fundamental2_fields_to_their_compustat_item(seeded):
     assert family_key(s)[:2] == ("fundamental2", "compustat_item")  # validated apart from fundamental6
     assert seeded["fn_comp_opt_q"].family == "brain_only"  # item not in the quarterly Snapshot table
     assert seeded["fn_unmapped_a"].family == "brain_only"
+
+
+def test_seed_maps_xbrl_fundamental2_fields_ahead_of_compustat(seeded):
+    s = seeded["fn_comprehensive_income_net_of_tax_q"]  # in both configs: the XBRL route wins
+    assert (s.family, s.params) == ("xbrl_fact", {"freq": "q"})
+    assert family_key(s) == ("fundamental2", "xbrl_fact", "q")
+
+
+def test_fnd2_xbrl_config_loads():
+    from alphalab.fields.seed import load_fnd2_xbrl
+
+    m = load_fnd2_xbrl()
+    assert m and set(m.values()) <= {"a", "q"}
 
 
 def test_fnd2_crosswalk_config_loads():

@@ -19,6 +19,13 @@ M3_DATASETS = ("fundamental6", "analyst4", "model51", "fundamental2", "option8",
 FND2_MAP_PATH = CONFIG_DIR / "fnd2_compustat.yaml"
 
 
+def load_fnd2_xbrl() -> dict[str, str]:
+    """fundamental2 id -> freq (a | q) of the fields ``build/features_fnd2`` builds from SEC companyfacts."""
+    from alphalab.build.features_fnd2 import load_config
+
+    return {fid: r.freq for fid, r in load_config().items()}
+
+
 def load_fnd2_map(path: Path = FND2_MAP_PATH) -> dict[str, dict]:
     """fundamental2 id -> {table, item, match}: the as-reported footnote fields that equal a Compustat item."""
     import yaml
@@ -225,8 +232,10 @@ def _built_recipe(fid: str) -> tuple[str, dict] | None:
 
 
 def seed_field_map(catalog_csv: Path, ibes_measures: set[str],
-                   snapshot_items: dict[str, set[str]], fnd2_map: dict[str, dict] | None = None) -> dict[str, FieldSpec]:
+                   snapshot_items: dict[str, set[str]], fnd2_map: dict[str, dict] | None = None,
+                   fnd2_xbrl: dict[str, str] | None = None) -> dict[str, FieldSpec]:
     fnd2 = load_fnd2_map() if fnd2_map is None else fnd2_map
+    xbrl = load_fnd2_xbrl() if fnd2_xbrl is None else fnd2_xbrl
     out: dict[str, FieldSpec] = {}
     with open(catalog_csv, newline="", encoding="utf-8") as f:
         for row in csv.DictReader(f):
@@ -241,6 +250,9 @@ def seed_field_map(catalog_csv: Path, ibes_measures: set[str],
                 history = ()  # Compustat-backed, like fundamental6
             elif ds == "analyst4" and kind == "MATRIX":
                 family, params = _analyst(fid, row.get("description") or "", ibes_measures)
+            elif ds == "fundamental2" and kind == "MATRIX" and fid in xbrl:
+                # the XBRL route wins over a Compustat match: BRAIN shows the as-reported value from its filing
+                family, params = "xbrl_fact", {"freq": xbrl[fid]}
             elif ds == "fundamental2" and kind == "MATRIX" and (m := fnd2.get(fid)) \
                     and m["item"] in snapshot_items.get(m["table"], set()):
                 family, params = "compustat_item", {"table": m["table"], "item": m["item"]}

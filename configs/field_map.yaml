@@ -11605,10 +11605,9 @@ accumulated_amortization_finite_intangibles:
 accumulated_depreciation_depletion_amortization_ppne:
   dataset: fundamental2
   kind: MATRIX
-  family: compustat_item
+  family: xbrl_fact
   params:
-    table: a
-    item: dpact
+    freq: a
   status:
   - unvalidated
 accumulated_oci_net_of_tax_value:
@@ -11758,10 +11757,9 @@ allocated_sbp_expense_stock_options:
 allocated_sbp_expense_total:
   dataset: fundamental2
   kind: MATRIX
-  family: compustat_item
+  family: xbrl_fact
   params:
-    table: a
-    item: stkco
+    freq: a
   status:
   - unvalidated
 allowance_for_doubtful_accounts_2:
@@ -11958,10 +11956,9 @@ benefits_paid_defined_benefit_plan_assets:
 business_acquisition_payments_net:
   dataset: fundamental2
   kind: MATRIX
-  family: compustat_item
+  family: xbrl_fact
   params:
-    table: a
-    item: aqc
+    freq: a
   status:
   - unvalidated
 business_acquisition_total_payment:
@@ -12932,17 +12929,19 @@ fn_accrued_liab_a:
 fn_accrued_liab_curr_a:
   dataset: fundamental2
   kind: MATRIX
-  family: brain_only
-  params: {}
+  family: xbrl_fact
+  params:
+    freq: a
   status:
-  - brain_only
+  - unvalidated
 fn_accrued_liab_curr_q:
   dataset: fundamental2
   kind: MATRIX
-  family: brain_only
-  params: {}
+  family: xbrl_fact
+  params:
+    freq: q
   status:
-  - brain_only
+  - unvalidated
 fn_accrued_liab_q:
   dataset: fundamental2
   kind: MATRIX
@@ -12953,21 +12952,19 @@ fn_accrued_liab_q:
 fn_accum_depr_depletion_and_amortization_ppne_a:
   dataset: fundamental2
   kind: MATRIX
-  family: compustat_item
+  family: xbrl_fact
   params:
-    table: a
-    item: dpact
+    freq: a
   status:
   - unvalidated
 fn_accum_depr_depletion_and_amortization_ppne_q:
   dataset: fundamental2
   kind: MATRIX
-  family: compustat_item
+  family: xbrl_fact
   params:
-    table: q
-    item: dpactq
+    freq: q
   status:
-  - approximated
+  - unvalidated
 fn_accum_oth_income_loss_fx_adj_net_of_tax_a:
   dataset: fundamental2
   kind: MATRIX
@@ -12989,39 +12986,35 @@ fn_accum_oth_income_loss_fx_adj_net_of_tax_q:
 fn_accum_oth_income_loss_net_of_tax_a:
   dataset: fundamental2
   kind: MATRIX
-  family: compustat_item
+  family: xbrl_fact
   params:
-    table: a
-    item: acominc
+    freq: a
   status:
   - unvalidated
 fn_accum_oth_income_loss_net_of_tax_q:
   dataset: fundamental2
   kind: MATRIX
-  family: compustat_item
+  family: xbrl_fact
   params:
-    table: q
-    item: acomincq
+    freq: q
   status:
-  - approximated
+  - unvalidated
 fn_allocated_share_based_compensation_expense_a:
   dataset: fundamental2
   kind: MATRIX
-  family: compustat_item
+  family: xbrl_fact
   params:
-    table: a
-    item: stkco
+    freq: a
   status:
   - unvalidated
 fn_allocated_share_based_compensation_expense_q:
   dataset: fundamental2
   kind: MATRIX
-  family: compustat_item
+  family: xbrl_fact
   params:
-    table: q
-    item: stkcoq
+    freq: q
   status:
-  - approximated
+  - unvalidated
 fn_allowance_for_doubtful_accounts_receivable_a:
   dataset: fundamental2
   kind: MATRIX
@@ -13043,33 +13036,35 @@ fn_allowance_for_doubtful_accounts_receivable_q:
 fn_amortization_of_intangible_assets_a:
   dataset: fundamental2
   kind: MATRIX
-  family: compustat_item
+  family: xbrl_fact
   params:
-    table: a
-    item: am
+    freq: a
   status:
   - unvalidated
 fn_amortization_of_intangible_assets_q:
   dataset: fundamental2
   kind: MATRIX
-  family: brain_only
-  params: {}
+  family: xbrl_fact
+  params:
+    freq: q
   status:
-  - brain_only
+  - unvalidated
 fn_antidilutive_securities_excl_from_eps_a:
   dataset: fundamental2
   kind: MATRIX
-  family: brain_only
-  params: {}
+  family: xbrl_fact
+  params:
+    freq: a
   status:
-  - brain_only
+  - unvalidated
 fn_antidilutive_securities_excl_from_eps_q:
   dataset: fundamental2
   kind: MATRIX
-  family: brain_only
-  params: {}
+  family: xbrl_fact
+  params:
+    freq: q
   status:
-  - brain_only
+  - unvalidated
 fn_assets_fair_val_a:
   dataset: fundamental2
   kind: MATRIX
@@ -13316,10 +13311,11 @@ fn_comp_options_exercisable_number_a:
 fn_comp_options_exercisable_number_q:
   dataset: fundamental2
   kind: MATRIX
-  family: brain_only
-  params: {}
+  family: xbrl_fact
+  params:
+    freq: q
   status:
-  - brain_only
+  - unvalidated
 fn_comp_options_exercisable_weighted_avg_a:
   dataset: fundamental2
   kind: MATRIX
@@ -13332,17 +13328,17 @@ fn_comp_options_exercisable_weighted_avg_a:
 fn_comp_options_exercisable_weighted_avg_q:
   dataset: fundamental2
   kind: MATRIX
-  family: brain_only
-  params: {}
+  family: xbrl_fact
+  params:
+    freq: q
   status:
-  - brain_only
+  - unvalidated
 fn_comp_options_exercises_weighted_avg_a:
   dataset: fundamental2
   kind: MATRIX
-  family: compustat_item
+  family: xbrl_fact
   params:
-    table: a
-    item: optprcex
+    freq: a
   status:
   - unvalidated
 fn_comp_options_exercises_weighted_avg_q:
@@ -13421,10 +13417,11 @@ fn_comp_options_grants_weighted_avg_q:
 fn_comp_options_out_intrinsic_value_a:
   dataset: fundamental2
   kind: MATRIX
-  family: brain_only
-  params: {}
+  family: xbrl_fact
+  params:
+    freq: a
   status:
-  - brain_only
+  - unvalidated
 fn_comp_options_out_intrinsic_value_q:
   dataset: fundamental2
   kind: MATRIX
@@ -13435,53 +13432,51 @@ fn_comp_options_out_intrinsic_value_q:
 fn_comp_options_out_number_a:
   dataset: fundamental2
   kind: MATRIX
-  family: compustat_item
+  family: xbrl_fact
   params:
-    table: a
-    item: optosey
+    freq: a
   status:
   - unvalidated
 fn_comp_options_out_number_q:
   dataset: fundamental2
   kind: MATRIX
-  family: brain_only
-  params: {}
+  family: xbrl_fact
+  params:
+    freq: q
   status:
-  - brain_only
+  - unvalidated
 fn_comp_options_out_weighted_avg_a:
   dataset: fundamental2
   kind: MATRIX
-  family: compustat_item
+  family: xbrl_fact
   params:
-    table: a
-    item: optprcey
+    freq: a
   status:
   - unvalidated
 fn_comp_options_out_weighted_avg_q:
   dataset: fundamental2
   kind: MATRIX
-  family: brain_only
-  params: {}
+  family: xbrl_fact
+  params:
+    freq: q
   status:
-  - brain_only
+  - unvalidated
 fn_comprehensive_income_net_of_tax_a:
   dataset: fundamental2
   kind: MATRIX
-  family: compustat_item
+  family: xbrl_fact
   params:
-    table: a
-    item: citotal
+    freq: a
   status:
   - unvalidated
 fn_comprehensive_income_net_of_tax_q:
   dataset: fundamental2
   kind: MATRIX
-  family: compustat_item
+  family: xbrl_fact
   params:
-    table: q
-    item: citotalq
+    freq: q
   status:
-  - approximated
+  - unvalidated
 fn_debt_instrument_carrying_amount_a:
   dataset: fundamental2
   kind: MATRIX
@@ -13541,10 +13536,9 @@ fn_debt_issuance_costs_q:
 fn_def_income_tax_expense_a:
   dataset: fundamental2
   kind: MATRIX
-  family: compustat_item
+  family: xbrl_fact
   params:
-    table: a
-    item: txdi
+    freq: a
   status:
   - unvalidated
 fn_def_income_tax_expense_q:
@@ -13577,28 +13571,25 @@ fn_def_tax_assets_liab_net_q:
 fn_def_tax_assets_net_a:
   dataset: fundamental2
   kind: MATRIX
-  family: compustat_item
+  family: xbrl_fact
   params:
-    table: a
-    item: txndba
+    freq: a
   status:
   - unvalidated
 fn_def_tax_assets_net_q:
   dataset: fundamental2
   kind: MATRIX
-  family: compustat_item
+  family: xbrl_fact
   params:
-    table: q
-    item: txdbaq
+    freq: q
   status:
-  - approximated
+  - unvalidated
 fn_def_tax_liab_a:
   dataset: fundamental2
   kind: MATRIX
-  family: compustat_item
+  family: xbrl_fact
   params:
-    table: a
-    item: txdb
+    freq: a
   status:
   - unvalidated
 fn_def_tax_liab_q:
@@ -13659,17 +13650,19 @@ fn_derivative_notional_amount_q:
 fn_eff_income_tax_rate_continuing_operations_a:
   dataset: fundamental2
   kind: MATRIX
-  family: brain_only
-  params: {}
+  family: xbrl_fact
+  params:
+    freq: a
   status:
-  - brain_only
+  - unvalidated
 fn_eff_income_tax_rate_continuing_operations_q:
   dataset: fundamental2
   kind: MATRIX
-  family: brain_only
-  params: {}
+  family: xbrl_fact
+  params:
+    freq: q
   status:
-  - brain_only
+  - unvalidated
 fn_effect_of_exchange_rate_on_cash_and_equiv_a:
   dataset: fundamental2
   kind: MATRIX
@@ -13691,17 +13684,19 @@ fn_effect_of_exchange_rate_on_cash_and_equiv_q:
 fn_employee_related_liab_a:
   dataset: fundamental2
   kind: MATRIX
-  family: brain_only
-  params: {}
+  family: xbrl_fact
+  params:
+    freq: a
   status:
-  - brain_only
+  - unvalidated
 fn_employee_related_liab_q:
   dataset: fundamental2
   kind: MATRIX
-  family: brain_only
-  params: {}
+  family: xbrl_fact
+  params:
+    freq: q
   status:
-  - brain_only
+  - unvalidated
 fn_entity_common_stock_shares_out_a:
   dataset: fundamental2
   kind: MATRIX
@@ -13751,42 +13746,41 @@ fn_finite_lived_intangible_assets_acq_q:
 fn_finite_lived_intangible_assets_gross_a:
   dataset: fundamental2
   kind: MATRIX
-  family: brain_only
-  params: {}
+  family: xbrl_fact
+  params:
+    freq: a
   status:
-  - brain_only
+  - unvalidated
 fn_finite_lived_intangible_assets_gross_q:
   dataset: fundamental2
   kind: MATRIX
-  family: brain_only
-  params: {}
+  family: xbrl_fact
+  params:
+    freq: q
   status:
-  - brain_only
+  - unvalidated
 fn_finite_lived_intangible_assets_net_a:
   dataset: fundamental2
   kind: MATRIX
-  family: compustat_item
+  family: xbrl_fact
   params:
-    table: a
-    item: intano
+    freq: a
   status:
   - unvalidated
 fn_finite_lived_intangible_assets_net_q:
   dataset: fundamental2
   kind: MATRIX
-  family: compustat_item
+  family: xbrl_fact
   params:
-    table: q
-    item: intanoq
+    freq: q
   status:
-  - approximated
+  - unvalidated
 fn_goodwill_acquired_during_period_a:
   dataset: fundamental2
   kind: MATRIX
-  family: compustat_item
+  family: xbrl_fact
   params:
-    table: a
-    item: acqgdwl
+    freq: a
   status:
   - unvalidated
 fn_goodwill_acquired_during_period_q:
@@ -13799,46 +13793,41 @@ fn_goodwill_acquired_during_period_q:
 fn_income_from_equity_investments_a:
   dataset: fundamental2
   kind: MATRIX
-  family: compustat_item
+  family: xbrl_fact
   params:
-    table: a
-    item: esub
+    freq: a
   status:
   - unvalidated
 fn_income_from_equity_investments_q:
   dataset: fundamental2
   kind: MATRIX
-  family: compustat_item
+  family: xbrl_fact
   params:
-    table: q
-    item: esubq
+    freq: q
   status:
-  - approximated
+  - unvalidated
 fn_income_tax_expense_a:
   dataset: fundamental2
   kind: MATRIX
-  family: compustat_item
+  family: xbrl_fact
   params:
-    table: a
-    item: txt
+    freq: a
   status:
   - unvalidated
 fn_income_tax_expense_q:
   dataset: fundamental2
   kind: MATRIX
-  family: compustat_item
+  family: xbrl_fact
   params:
-    table: q
-    item: txtq
+    freq: q
   status:
-  - approximated
+  - unvalidated
 fn_income_taxes_paid_a:
   dataset: fundamental2
   kind: MATRIX
-  family: compustat_item
+  family: xbrl_fact
   params:
-    table: a
-    item: txpd
+    freq: a
   status:
   - unvalidated
 fn_income_taxes_paid_q:
@@ -13853,38 +13842,41 @@ fn_income_taxes_paid_q:
 fn_incremental_shares_attributable_to_share_based_payment_a:
   dataset: fundamental2
   kind: MATRIX
-  family: brain_only
-  params: {}
+  family: xbrl_fact
+  params:
+    freq: a
   status:
-  - brain_only
+  - unvalidated
 fn_incremental_shares_attributable_to_share_based_payment_q:
   dataset: fundamental2
   kind: MATRIX
-  family: brain_only
-  params: {}
+  family: xbrl_fact
+  params:
+    freq: q
   status:
-  - brain_only
+  - unvalidated
 fn_intangible_assets_accum_amort_a:
   dataset: fundamental2
   kind: MATRIX
-  family: brain_only
-  params: {}
+  family: xbrl_fact
+  params:
+    freq: a
   status:
-  - brain_only
+  - unvalidated
 fn_intangible_assets_accum_amort_q:
   dataset: fundamental2
   kind: MATRIX
-  family: brain_only
-  params: {}
+  family: xbrl_fact
+  params:
+    freq: q
   status:
-  - brain_only
+  - unvalidated
 fn_interest_paid_net_a:
   dataset: fundamental2
   kind: MATRIX
-  family: compustat_item
+  family: xbrl_fact
   params:
-    table: a
-    item: intpn
+    freq: a
   status:
   - unvalidated
 fn_interest_paid_net_q:
@@ -13897,10 +13889,11 @@ fn_interest_paid_net_q:
 fn_interest_payable_a:
   dataset: fundamental2
   kind: MATRIX
-  family: brain_only
-  params: {}
+  family: xbrl_fact
+  params:
+    freq: a
   status:
-  - brain_only
+  - unvalidated
 fn_interest_payable_q:
   dataset: fundamental2
   kind: MATRIX
@@ -14011,10 +14004,9 @@ fn_new_shares_issued_a:
 fn_new_shares_options_a:
   dataset: fundamental2
   kind: MATRIX
-  family: compustat_item
+  family: xbrl_fact
   params:
-    table: a
-    item: optexd
+    freq: a
   status:
   - unvalidated
 fn_new_shares_options_q:
@@ -14148,35 +14140,35 @@ fn_oth_income_loss_derivatives_qualifying_as_hedges_of_tax_q:
 fn_oth_income_loss_fx_transaction_and_tax_translation_adj_a:
   dataset: fundamental2
   kind: MATRIX
-  family: compustat_item
+  family: xbrl_fact
   params:
-    table: a
-    item: cicurr
+    freq: a
   status:
   - unvalidated
 fn_oth_income_loss_fx_transaction_and_tax_translation_adj_q:
   dataset: fundamental2
   kind: MATRIX
-  family: compustat_item
+  family: xbrl_fact
   params:
-    table: q
-    item: cicurrq
+    freq: q
   status:
-  - approximated
+  - unvalidated
 fn_oth_income_loss_net_of_tax_a:
   dataset: fundamental2
   kind: MATRIX
-  family: brain_only
-  params: {}
+  family: xbrl_fact
+  params:
+    freq: a
   status:
-  - brain_only
+  - unvalidated
 fn_oth_income_loss_net_of_tax_q:
   dataset: fundamental2
   kind: MATRIX
-  family: brain_only
-  params: {}
+  family: xbrl_fact
+  params:
+    freq: q
   status:
-  - brain_only
+  - unvalidated
 fn_payments_for_repurchase_of_common_stock_a:
   dataset: fundamental2
   kind: MATRIX
@@ -14194,10 +14186,9 @@ fn_payments_for_repurchase_of_common_stock_q:
 fn_payments_to_acquire_businesses_net_of_cash_acquired_a:
   dataset: fundamental2
   kind: MATRIX
-  family: compustat_item
+  family: xbrl_fact
   params:
-    table: a
-    item: aqc
+    freq: a
   status:
   - unvalidated
 fn_payments_to_acquire_businesses_net_of_cash_acquired_q:
@@ -14212,17 +14203,19 @@ fn_payments_to_acquire_businesses_net_of_cash_acquired_q:
 fn_ppne_gross_a:
   dataset: fundamental2
   kind: MATRIX
-  family: brain_only
-  params: {}
+  family: xbrl_fact
+  params:
+    freq: a
   status:
-  - brain_only
+  - unvalidated
 fn_ppne_gross_q:
   dataset: fundamental2
   kind: MATRIX
-  family: brain_only
-  params: {}
+  family: xbrl_fact
+  params:
+    freq: q
   status:
-  - brain_only
+  - unvalidated
 fn_prepaid_expense_a:
   dataset: fundamental2
   kind: MATRIX
@@ -14242,10 +14235,9 @@ fn_prepaid_expense_q:
 fn_proceeds_from_issuance_of_common_stock_a:
   dataset: fundamental2
   kind: MATRIX
-  family: compustat_item
+  family: xbrl_fact
   params:
-    table: a
-    item: sstk
+    freq: a
   status:
   - unvalidated
 fn_proceeds_from_issuance_of_common_stock_q:
@@ -14278,10 +14270,9 @@ fn_proceeds_from_issuance_of_debt_q:
 fn_proceeds_from_lt_debt_a:
   dataset: fundamental2
   kind: MATRIX
-  family: compustat_item
+  family: xbrl_fact
   params:
-    table: a
-    item: dltis
+    freq: a
   status:
   - unvalidated
 fn_proceeds_from_lt_debt_q:
@@ -14310,21 +14301,19 @@ fn_proceeds_from_stock_options_exercised_q:
 fn_profit_loss_a:
   dataset: fundamental2
   kind: MATRIX
-  family: compustat_item
+  family: xbrl_fact
   params:
-    table: a
-    item: cibegni
+    freq: a
   status:
   - unvalidated
 fn_profit_loss_q:
   dataset: fundamental2
   kind: MATRIX
-  family: compustat_item
+  family: xbrl_fact
   params:
-    table: q
-    item: cibegniq
+    freq: q
   status:
-  - approximated
+  - unvalidated
 fn_repayments_of_debt_a:
   dataset: fundamental2
   kind: MATRIX
@@ -14360,10 +14349,9 @@ fn_repayments_of_lines_of_credit_q:
 fn_repayments_of_lt_debt_a:
   dataset: fundamental2
   kind: MATRIX
-  family: compustat_item
+  family: xbrl_fact
   params:
-    table: a
-    item: dltr
+    freq: a
   status:
   - unvalidated
 fn_repayments_of_lt_debt_q:
@@ -14424,28 +14412,25 @@ fn_taxes_payable_q:
 fn_treasury_stock_shares_a:
   dataset: fundamental2
   kind: MATRIX
-  family: compustat_item
+  family: xbrl_fact
   params:
-    table: a
-    item: tstkn
+    freq: a
   status:
   - unvalidated
 fn_treasury_stock_shares_q:
   dataset: fundamental2
   kind: MATRIX
-  family: compustat_item
+  family: xbrl_fact
   params:
-    table: q
-    item: tstknq
+    freq: q
   status:
-  - approximated
+  - unvalidated
 fn_unrecognized_tax_benefits_a:
   dataset: fundamental2
   kind: MATRIX
-  family: compustat_item
+  family: xbrl_fact
   params:
-    table: a
-    item: txtubend
+    freq: a
   status:
   - unvalidated
 fnd2_a_acmopclcchngcfectnt:
@@ -14520,10 +14505,9 @@ fnd2_a_consinprogressg:
 fnd2_a_curritxexp:
   dataset: fundamental2
   kind: MATRIX
-  family: compustat_item
+  family: xbrl_fact
   params:
-    table: a
-    item: txc
+    freq: a
   status:
   - unvalidated
 fnd2_a_dbplanepdrtnplas:
@@ -14564,10 +14548,11 @@ fnd2_a_dbplctrbyemp:
 fnd2_a_dfdtxava:
   dataset: fundamental2
   kind: MATRIX
-  family: brain_only
-  params: {}
+  family: xbrl_fact
+  params:
+    freq: a
   status:
-  - brain_only
+  - unvalidated
 fnd2_a_eplsbvdcpcstnrgprg:
   dataset: fundamental2
   kind: MATRIX
@@ -14599,10 +14584,11 @@ fnd2_a_excesstxbnffsbcpnoprat:
 fnd2_a_fedstyitxrt:
   dataset: fundamental2
   kind: MATRIX
-  family: brain_only
-  params: {}
+  family: xbrl_fact
+  params:
+    freq: a
   status:
-  - brain_only
+  - unvalidated
 fnd2_a_flintasacmamtzcsrld:
   dataset: fundamental2
   kind: MATRIX
@@ -14613,10 +14599,11 @@ fnd2_a_flintasacmamtzcsrld:
 fnd2_a_flintasamt1expay5:
   dataset: fundamental2
   kind: MATRIX
-  family: brain_only
-  params: {}
+  family: xbrl_fact
+  params:
+    freq: a
   status:
-  - brain_only
+  - unvalidated
 fnd2_a_flintasamt1expnext12m:
   dataset: fundamental2
   kind: MATRIX
@@ -14627,17 +14614,19 @@ fnd2_a_flintasamt1expnext12m:
 fnd2_a_flintasamt1expy5:
   dataset: fundamental2
   kind: MATRIX
-  family: brain_only
-  params: {}
+  family: xbrl_fact
+  params:
+    freq: a
   status:
-  - brain_only
+  - unvalidated
 fnd2_a_flintasamt1expyfour:
   dataset: fundamental2
   kind: MATRIX
-  family: brain_only
-  params: {}
+  family: xbrl_fact
+  params:
+    freq: a
   status:
-  - brain_only
+  - unvalidated
 fnd2_a_flintasamt1expythree:
   dataset: fundamental2
   kind: MATRIX
@@ -14669,19 +14658,19 @@ fnd2_a_frtandfixturesg:
 fnd2_a_gsles1xtinguishmentofd:
   dataset: fundamental2
   kind: MATRIX
-  family: compustat_item
+  family: xbrl_fact
   params:
-    table: a
-    item: dtep
+    freq: a
   status:
   - unvalidated
 fnd2_a_gwllimrml:
   dataset: fundamental2
   kind: MATRIX
-  family: brain_only
-  params: {}
+  family: xbrl_fact
+  params:
+    freq: a
   status:
-  - brain_only
+  - unvalidated
 fnd2_a_inventoryfinishedgoods:
   dataset: fundamental2
   kind: MATRIX
@@ -14799,10 +14788,11 @@ fnd2_a_ptoacqbnsesg:
 fnd2_a_restructuringcharges:
   dataset: fundamental2
   kind: MATRIX
-  family: brain_only
-  params: {}
+  family: xbrl_fact
+  params:
+    freq: a
   status:
-  - brain_only
+  - unvalidated
 fnd2_a_rvndm:
   dataset: fundamental2
   kind: MATRIX
@@ -14820,10 +14810,9 @@ fnd2_a_sbcpnargmpmtwgtm:
 fnd2_a_sbcpnargmpmtwopsffesip:
   dataset: fundamental2
   kind: MATRIX
-  family: compustat_item
+  family: xbrl_fact
   params:
-    table: a
-    item: optca
+    freq: a
   status:
   - unvalidated
 fnd2_a_sbcpnargmpmtwstgm:
@@ -14861,10 +14850,11 @@ fnd2_a_sbcpnargmsawpfipwerpr:
 fnd2_a_sbcpnargmsptawervl:
   dataset: fundamental2
   kind: MATRIX
-  family: brain_only
-  params: {}
+  family: xbrl_fact
+  params:
+    freq: a
   status:
-  - brain_only
+  - unvalidated
 fnd2_a_sbcpnargmtwfsptepddvdrt:
   dataset: fundamental2
   kind: MATRIX
@@ -14907,10 +14897,11 @@ fnd2_a_seniornotes:
 fnd2_a_stkdrgprdvalnewissues:
   dataset: fundamental2
   kind: MATRIX
-  family: brain_only
-  params: {}
+  family: xbrl_fact
+  params:
+    freq: a
   status:
-  - brain_only
+  - unvalidated
 fnd2_a_stkrpeprogramardamt:
   dataset: fundamental2
   kind: MATRIX
@@ -14921,19 +14912,19 @@ fnd2_a_stkrpeprogramardamt:
 fnd2_a_unrgtxbnfitxpenlintacd:
   dataset: fundamental2
   kind: MATRIX
-  family: compustat_item
+  family: xbrl_fact
   params:
-    table: a
-    item: txtubxintbs
+    freq: a
   status:
   - unvalidated
 fnd2_a_unrgtxbnfthatwdiptetxr:
   dataset: fundamental2
   kind: MATRIX
-  family: brain_only
-  params: {}
+  family: xbrl_fact
+  params:
+    freq: a
   status:
-  - brain_only
+  - unvalidated
 fnd2_asdm:
   dataset: fundamental2
   kind: MATRIX
@@ -14962,10 +14953,9 @@ fnd2_currfrtxexp:
 fnd2_currstatelocaltxexp:
   dataset: fundamental2
   kind: MATRIX
-  family: compustat_item
+  family: xbrl_fact
   params:
-    table: a
-    item: txs
+    freq: a
   status:
   - unvalidated
 fnd2_dbplanactuarialgl:
@@ -15103,17 +15093,19 @@ fnd2_dfdlocalitxexp:
 fnd2_dfdtxasoprlcarryfwd:
   dataset: fundamental2
   kind: MATRIX
-  family: brain_only
-  params: {}
+  family: xbrl_fact
+  params:
+    freq: a
   status:
-  - brain_only
+  - unvalidated
 fnd2_dfdtxastxcrcarryfwd:
   dataset: fundamental2
   kind: MATRIX
-  family: brain_only
-  params: {}
+  family: xbrl_fact
+  params:
+    freq: a
   status:
-  - brain_only
+  - unvalidated
 fnd2_dfdtxastxdfdexpcompbnf:
   dataset: fundamental2
   kind: MATRIX
@@ -15138,42 +15130,43 @@ fnd2_dfdtxlbsgwllandintas:
 fnd2_dfdtxlbspropplteqm:
   dataset: fundamental2
   kind: MATRIX
-  family: brain_only
-  params: {}
+  family: xbrl_fact
+  params:
+    freq: a
   status:
-  - brain_only
+  - unvalidated
 fnd2_ebitdm:
   dataset: fundamental2
   kind: MATRIX
-  family: compustat_item
+  family: xbrl_fact
   params:
-    table: a
-    item: pidom
+    freq: a
   status:
   - unvalidated
 fnd2_ebitfr:
   dataset: fundamental2
   kind: MATRIX
-  family: compustat_item
+  family: xbrl_fact
   params:
-    table: a
-    item: pifo
+    freq: a
   status:
   - unvalidated
 fnd2_eixrtreclstatelocalitxes:
   dataset: fundamental2
   kind: MATRIX
-  family: brain_only
-  params: {}
+  family: xbrl_fact
+  params:
+    freq: a
   status:
-  - brain_only
+  - unvalidated
 fnd2_itxreclchgdfdtxava:
   dataset: fundamental2
   kind: MATRIX
-  family: brain_only
-  params: {}
+  family: xbrl_fact
+  params:
+    freq: a
   status:
-  - brain_only
+  - unvalidated
 fnd2_itxreclnondeductibleexp:
   dataset: fundamental2
   kind: MATRIX
@@ -15184,10 +15177,11 @@ fnd2_itxreclnondeductibleexp:
 fnd2_itxreclstatelocalitxes:
   dataset: fundamental2
   kind: MATRIX
-  family: brain_only
-  params: {}
+  family: xbrl_fact
+  params:
+    freq: a
   status:
-  - brain_only
+  - unvalidated
 fnd2_itxreexftfedstyitxrt:
   dataset: fundamental2
   kind: MATRIX
@@ -15265,31 +15259,35 @@ fnd2_q_bnsacqproformarvn:
 fnd2_q_flintasamt1expy5:
   dataset: fundamental2
   kind: MATRIX
-  family: brain_only
-  params: {}
+  family: xbrl_fact
+  params:
+    freq: q
   status:
-  - brain_only
+  - unvalidated
 fnd2_q_flintasamt1expyfour:
   dataset: fundamental2
   kind: MATRIX
-  family: brain_only
-  params: {}
+  family: xbrl_fact
+  params:
+    freq: q
   status:
-  - brain_only
+  - unvalidated
 fnd2_q_flintasamt1expythree:
   dataset: fundamental2
   kind: MATRIX
-  family: brain_only
-  params: {}
+  family: xbrl_fact
+  params:
+    freq: q
   status:
-  - brain_only
+  - unvalidated
 fnd2_q_flintasamt1expytwo:
   dataset: fundamental2
   kind: MATRIX
-  family: brain_only
-  params: {}
+  family: xbrl_fact
+  params:
+    freq: q
   status:
-  - brain_only
+  - unvalidated
 fnd2_q_inventoryfinishedgoods:
   dataset: fundamental2
   kind: MATRIX
@@ -15357,37 +15355,33 @@ fnd2_unrgtxbnfdcfpprdtxpss:
 fnd2_unrgtxbnfdecresfsttwtxauth:
   dataset: fundamental2
   kind: MATRIX
-  family: compustat_item
+  family: xbrl_fact
   params:
-    table: a
-    item: txtubsettle
+    freq: a
   status:
   - unvalidated
 fnd2_unrgtxbnfinregfcrps:
   dataset: fundamental2
   kind: MATRIX
-  family: compustat_item
+  family: xbrl_fact
   params:
-    table: a
-    item: txtubposinc
+    freq: a
   status:
   - unvalidated
 fnd2_unrgtxbnfinregfprtxps:
   dataset: fundamental2
   kind: MATRIX
-  family: compustat_item
+  family: xbrl_fact
   params:
-    table: a
-    item: txtubpospinc
+    freq: a
   status:
   - unvalidated
 fnd2_unrgtxbnfrdsrefpstf:
   dataset: fundamental2
   kind: MATRIX
-  family: compustat_item
+  family: xbrl_fact
   params:
-    table: a
-    item: txtubsoflimit
+    freq: a
   status:
   - unvalidated
 foreign_currency_translation_adjustment_net:
@@ -16550,10 +16544,9 @@ options_outstanding_avg_exercise_price:
 other_comprehensive_income_net_tax:
   dataset: fundamental2
   kind: MATRIX
-  family: compustat_item
+  family: xbrl_fact
   params:
-    table: a
-    item: acominc
+    freq: a
   status:
   - unvalidated
 outstanding_option_awards_count:
