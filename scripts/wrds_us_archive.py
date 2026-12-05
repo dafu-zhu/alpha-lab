@@ -159,6 +159,14 @@ def extra4_task_list(catalog: set[tuple[str, str]]) -> list[wa.Task]:
             if ("ravenpack_full", f"rpa_full_equities_{y}") in catalog]
 
 
+def rpnaprobe_task_list(catalog: set[tuple[str, str]]) -> list[wa.Task]:
+    """Group 'rpnaprobe' (2026-12-05): one day of the legacy rpna views (full and DJ+PR equities) to see whether they
+    expose the full edition and the novelty score (news18 fitting)."""
+    day = "timestamp_utc >= '2022-06-01' AND timestamp_utc < '2022-06-02'"
+    return [X("rpna", t, day, dest=f"{t}_probe_20220601") for t in ("rpa_full_equities_2022", "rpa_djpr_equities_2022")
+            if ("rpna", t) in catalog]
+
+
 def rpsize_task_list(catalog: set[tuple[str, str]]) -> list[wa.Task]:
     """Group 'rpsize': no tasks; `plan` logs the relations and row counts of the other RavenPack editions."""
     return []
@@ -201,7 +209,8 @@ GROUP = "main"  # set from --group; selects the task list and the plan key
 
 def tasks_for(catalog: set[tuple[str, str]]) -> list[wa.Task]:
     return {"extra": extra_task_list, "extra2": extra2_task_list, "extra3": extra3_task_list,
-            "rp2026": rp2026_task_list, "rpsize": rpsize_task_list, "extra4": extra4_task_list}.get(GROUP, task_list)(catalog)
+            "rp2026": rp2026_task_list, "rpsize": rpsize_task_list, "extra4": extra4_task_list,
+            "rpnaprobe": rpnaprobe_task_list}.get(GROUP, task_list)(catalog)
 
 
 def T(schema: str, table: str, where: str | None = None) -> wa.Task:
@@ -385,7 +394,7 @@ def main() -> int:
     p.add_argument("mode", choices=["discover", "plan", "run"])
     p.add_argument("--only", default=None)
     p.add_argument("--force", action="store_true")
-    p.add_argument("--group", choices=["main", "extra", "extra2", "extra3", "rp2026", "rpsize", "extra4"], default="main")
+    p.add_argument("--group", choices=["main", "extra", "extra2", "extra3", "rp2026", "rpsize", "extra4", "rpnaprobe"], default="main")
     a = p.parse_args()
     global GROUP, PLAN_KEY
     GROUP = a.group
