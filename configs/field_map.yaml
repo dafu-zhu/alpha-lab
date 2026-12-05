@@ -11609,7 +11609,7 @@ accumulated_depreciation_depletion_amortization_ppne:
   params:
     freq: a
   status:
-  - unvalidated
+  - approximated
 accumulated_oci_net_of_tax_value:
   dataset: fundamental2
   kind: MATRIX
@@ -11761,7 +11761,7 @@ allocated_sbp_expense_total:
   params:
     freq: a
   status:
-  - unvalidated
+  - approximated
 allowance_for_doubtful_accounts_2:
   dataset: fundamental2
   kind: MATRIX
@@ -11960,7 +11960,7 @@ business_acquisition_payments_net:
   params:
     freq: a
   status:
-  - unvalidated
+  - approximated
 business_acquisition_total_payment:
   dataset: fundamental2
   kind: MATRIX
@@ -12933,7 +12933,7 @@ fn_accrued_liab_curr_a:
   params:
     freq: a
   status:
-  - unvalidated
+  - approximated
 fn_accrued_liab_curr_q:
   dataset: fundamental2
   kind: MATRIX
@@ -12941,7 +12941,7 @@ fn_accrued_liab_curr_q:
   params:
     freq: q
   status:
-  - unvalidated
+  - replicated
 fn_accrued_liab_q:
   dataset: fundamental2
   kind: MATRIX
@@ -12956,7 +12956,7 @@ fn_accum_depr_depletion_and_amortization_ppne_a:
   params:
     freq: a
   status:
-  - unvalidated
+  - approximated
 fn_accum_depr_depletion_and_amortization_ppne_q:
   dataset: fundamental2
   kind: MATRIX
@@ -12964,7 +12964,7 @@ fn_accum_depr_depletion_and_amortization_ppne_q:
   params:
     freq: q
   status:
-  - unvalidated
+  - replicated
 fn_accum_oth_income_loss_fx_adj_net_of_tax_a:
   dataset: fundamental2
   kind: MATRIX
@@ -12990,7 +12990,7 @@ fn_accum_oth_income_loss_net_of_tax_a:
   params:
     freq: a
   status:
-  - unvalidated
+  - approximated
 fn_accum_oth_income_loss_net_of_tax_q:
   dataset: fundamental2
   kind: MATRIX
@@ -12998,7 +12998,7 @@ fn_accum_oth_income_loss_net_of_tax_q:
   params:
     freq: q
   status:
-  - unvalidated
+  - replicated
 fn_allocated_share_based_compensation_expense_a:
   dataset: fundamental2
   kind: MATRIX
@@ -13006,7 +13006,7 @@ fn_allocated_share_based_compensation_expense_a:
   params:
     freq: a
   status:
-  - unvalidated
+  - approximated
 fn_allocated_share_based_compensation_expense_q:
   dataset: fundamental2
   kind: MATRIX
@@ -13014,7 +13014,7 @@ fn_allocated_share_based_compensation_expense_q:
   params:
     freq: q
   status:
-  - unvalidated
+  - replicated
 fn_allowance_for_doubtful_accounts_receivable_a:
   dataset: fundamental2
   kind: MATRIX
@@ -13040,7 +13040,7 @@ fn_amortization_of_intangible_assets_a:
   params:
     freq: a
   status:
-  - unvalidated
+  - approximated
 fn_amortization_of_intangible_assets_q:
   dataset: fundamental2
   kind: MATRIX
@@ -13048,7 +13048,7 @@ fn_amortization_of_intangible_assets_q:
   params:
     freq: q
   status:
-  - unvalidated
+  - replicated
 fn_antidilutive_securities_excl_from_eps_a:
   dataset: fundamental2
   kind: MATRIX
@@ -13056,7 +13056,7 @@ fn_antidilutive_securities_excl_from_eps_a:
   params:
     freq: a
   status:
-  - unvalidated
+  - approximated
 fn_antidilutive_securities_excl_from_eps_q:
   dataset: fundamental2
   kind: MATRIX
@@ -13064,7 +13064,7 @@ fn_antidilutive_securities_excl_from_eps_q:
   params:
     freq: q
   status:
-  - unvalidated
+  - replicated
 fn_assets_fair_val_a:
   dataset: fundamental2
   kind: MATRIX
@@ -13315,7 +13315,7 @@ fn_comp_options_exercisable_number_q:
   params:
     freq: q
   status:
-  - unvalidated
+  - replicated
 fn_comp_options_exercisable_weighted_avg_a:
   dataset: fundamental2
   kind: MATRIX
@@ -13332,7 +13332,7 @@ fn_comp_options_exercisable_weighted_avg_q:
   params:
     freq: q
   status:
-  - unvalidated
+  - replicated
 fn_comp_options_exercises_weighted_avg_a:
   dataset: fundamental2
   kind: MATRIX
@@ -13340,7 +13340,7 @@ fn_comp_options_exercises_weighted_avg_a:
   params:
     freq: a
   status:
-  - unvalidated
+  - approximated
 fn_comp_options_exercises_weighted_avg_q:
   dataset: fundamental2
   kind: MATRIX
@@ -13421,7 +13421,7 @@ fn_comp_options_out_intrinsic_value_a:
   params:
     freq: a
   status:
-  - unvalidated
+  - approximated
 fn_comp_options_out_intrinsic_value_q:
   dataset: fundamental2
   kind: MATRIX
@@ -13436,7 +13436,7 @@ fn_comp_options_out_number_a:
   params:
     freq: a
   status:
-  - unvalidated
+  - approximated
 fn_comp_options_out_number_q:
   dataset: fundamental2
   kind: MATRIX
@@ -13444,7 +13444,7 @@ fn_comp_options_out_number_q:
   params:
     freq: q
   status:
-  - unvalidated
+  - replicated
 fn_comp_options_out_weighted_avg_a:
   dataset: fundamental2
   kind: MATRIX
@@ -13452,7 +13452,7 @@ fn_comp_options_out_weighted_avg_a:
   params:
     freq: a
   status:
-  - unvalidated
+  - approximated
 fn_comp_options_out_weighted_avg_q:
   dataset: fundamental2
   kind: MATRIX
@@ -13460,7 +13460,7 @@ fn_comp_options_out_weighted_avg_q:
   params:
     freq: q
   status:
-  - unvalidated
+  - replicated
 fn_comprehensive_income_net_of_tax_a:
   dataset: fundamental2
   kind: MATRIX
@@ -13468,7 +13468,7 @@ fn_comprehensive_income_net_of_tax_a:
   params:
     freq: a
   status:
-  - unvalidated
+  - approximated
 fn_comprehensive_income_net_of_tax_q:
   dataset: fundamental2
   kind: MATRIX
@@ -13476,7 +13476,7 @@ fn_comprehensive_income_net_of_tax_q:
   params:
     freq: q
   status:
-  - unvalidated
+  - replicated
 fn_debt_instrument_carrying_amount_a:
   dataset: fundamental2
   kind: MATRIX
@@ -13540,7 +13540,7 @@ fn_def_income_tax_expense_a:
   params:
     freq: a
   status:
-  - unvalidated
+  - approximated
 fn_def_income_tax_expense_q:
   dataset: fundamental2
   kind: MATRIX
@@ -13575,7 +13575,7 @@ fn_def_tax_assets_net_a:
   params:
     freq: a
   status:
-  - unvalidated
+  - approximated
 fn_def_tax_assets_net_q:
   dataset: fundamental2
   kind: MATRIX
@@ -13583,7 +13583,7 @@ fn_def_tax_assets_net_q:
   params:
     freq: q
   status:
-  - unvalidated
+  - replicated
 fn_def_tax_liab_a:
   dataset: fundamental2
   kind: MATRIX
@@ -13591,7 +13591,7 @@ fn_def_tax_liab_a:
   params:
     freq: a
   status:
-  - unvalidated
+  - approximated
 fn_def_tax_liab_q:
   dataset: fundamental2
   kind: MATRIX
@@ -13654,7 +13654,7 @@ fn_eff_income_tax_rate_continuing_operations_a:
   params:
     freq: a
   status:
-  - unvalidated
+  - approximated
 fn_eff_income_tax_rate_continuing_operations_q:
   dataset: fundamental2
   kind: MATRIX
@@ -13662,7 +13662,7 @@ fn_eff_income_tax_rate_continuing_operations_q:
   params:
     freq: q
   status:
-  - unvalidated
+  - replicated
 fn_effect_of_exchange_rate_on_cash_and_equiv_a:
   dataset: fundamental2
   kind: MATRIX
@@ -13688,7 +13688,7 @@ fn_employee_related_liab_a:
   params:
     freq: a
   status:
-  - unvalidated
+  - approximated
 fn_employee_related_liab_q:
   dataset: fundamental2
   kind: MATRIX
@@ -13696,7 +13696,7 @@ fn_employee_related_liab_q:
   params:
     freq: q
   status:
-  - unvalidated
+  - replicated
 fn_entity_common_stock_shares_out_a:
   dataset: fundamental2
   kind: MATRIX
@@ -13750,7 +13750,7 @@ fn_finite_lived_intangible_assets_gross_a:
   params:
     freq: a
   status:
-  - unvalidated
+  - approximated
 fn_finite_lived_intangible_assets_gross_q:
   dataset: fundamental2
   kind: MATRIX
@@ -13758,7 +13758,7 @@ fn_finite_lived_intangible_assets_gross_q:
   params:
     freq: q
   status:
-  - unvalidated
+  - replicated
 fn_finite_lived_intangible_assets_net_a:
   dataset: fundamental2
   kind: MATRIX
@@ -13766,7 +13766,7 @@ fn_finite_lived_intangible_assets_net_a:
   params:
     freq: a
   status:
-  - unvalidated
+  - approximated
 fn_finite_lived_intangible_assets_net_q:
   dataset: fundamental2
   kind: MATRIX
@@ -13774,7 +13774,7 @@ fn_finite_lived_intangible_assets_net_q:
   params:
     freq: q
   status:
-  - unvalidated
+  - replicated
 fn_goodwill_acquired_during_period_a:
   dataset: fundamental2
   kind: MATRIX
@@ -13782,7 +13782,7 @@ fn_goodwill_acquired_during_period_a:
   params:
     freq: a
   status:
-  - unvalidated
+  - approximated
 fn_goodwill_acquired_during_period_q:
   dataset: fundamental2
   kind: MATRIX
@@ -13797,7 +13797,7 @@ fn_income_from_equity_investments_a:
   params:
     freq: a
   status:
-  - unvalidated
+  - approximated
 fn_income_from_equity_investments_q:
   dataset: fundamental2
   kind: MATRIX
@@ -13805,7 +13805,7 @@ fn_income_from_equity_investments_q:
   params:
     freq: q
   status:
-  - unvalidated
+  - replicated
 fn_income_tax_expense_a:
   dataset: fundamental2
   kind: MATRIX
@@ -13813,7 +13813,7 @@ fn_income_tax_expense_a:
   params:
     freq: a
   status:
-  - unvalidated
+  - approximated
 fn_income_tax_expense_q:
   dataset: fundamental2
   kind: MATRIX
@@ -13821,7 +13821,7 @@ fn_income_tax_expense_q:
   params:
     freq: q
   status:
-  - unvalidated
+  - replicated
 fn_income_taxes_paid_a:
   dataset: fundamental2
   kind: MATRIX
@@ -13829,7 +13829,7 @@ fn_income_taxes_paid_a:
   params:
     freq: a
   status:
-  - unvalidated
+  - approximated
 fn_income_taxes_paid_q:
   dataset: fundamental2
   kind: MATRIX
@@ -13846,7 +13846,7 @@ fn_incremental_shares_attributable_to_share_based_payment_a:
   params:
     freq: a
   status:
-  - unvalidated
+  - approximated
 fn_incremental_shares_attributable_to_share_based_payment_q:
   dataset: fundamental2
   kind: MATRIX
@@ -13854,7 +13854,7 @@ fn_incremental_shares_attributable_to_share_based_payment_q:
   params:
     freq: q
   status:
-  - unvalidated
+  - replicated
 fn_intangible_assets_accum_amort_a:
   dataset: fundamental2
   kind: MATRIX
@@ -13862,7 +13862,7 @@ fn_intangible_assets_accum_amort_a:
   params:
     freq: a
   status:
-  - unvalidated
+  - approximated
 fn_intangible_assets_accum_amort_q:
   dataset: fundamental2
   kind: MATRIX
@@ -13870,7 +13870,7 @@ fn_intangible_assets_accum_amort_q:
   params:
     freq: q
   status:
-  - unvalidated
+  - replicated
 fn_interest_paid_net_a:
   dataset: fundamental2
   kind: MATRIX
@@ -13878,7 +13878,7 @@ fn_interest_paid_net_a:
   params:
     freq: a
   status:
-  - unvalidated
+  - approximated
 fn_interest_paid_net_q:
   dataset: fundamental2
   kind: MATRIX
@@ -13893,7 +13893,7 @@ fn_interest_payable_a:
   params:
     freq: a
   status:
-  - unvalidated
+  - approximated
 fn_interest_payable_q:
   dataset: fundamental2
   kind: MATRIX
@@ -14008,7 +14008,7 @@ fn_new_shares_options_a:
   params:
     freq: a
   status:
-  - unvalidated
+  - approximated
 fn_new_shares_options_q:
   dataset: fundamental2
   kind: MATRIX
@@ -14144,7 +14144,7 @@ fn_oth_income_loss_fx_transaction_and_tax_translation_adj_a:
   params:
     freq: a
   status:
-  - unvalidated
+  - approximated
 fn_oth_income_loss_fx_transaction_and_tax_translation_adj_q:
   dataset: fundamental2
   kind: MATRIX
@@ -14152,7 +14152,7 @@ fn_oth_income_loss_fx_transaction_and_tax_translation_adj_q:
   params:
     freq: q
   status:
-  - unvalidated
+  - replicated
 fn_oth_income_loss_net_of_tax_a:
   dataset: fundamental2
   kind: MATRIX
@@ -14160,7 +14160,7 @@ fn_oth_income_loss_net_of_tax_a:
   params:
     freq: a
   status:
-  - unvalidated
+  - approximated
 fn_oth_income_loss_net_of_tax_q:
   dataset: fundamental2
   kind: MATRIX
@@ -14168,7 +14168,7 @@ fn_oth_income_loss_net_of_tax_q:
   params:
     freq: q
   status:
-  - unvalidated
+  - replicated
 fn_payments_for_repurchase_of_common_stock_a:
   dataset: fundamental2
   kind: MATRIX
@@ -14190,7 +14190,7 @@ fn_payments_to_acquire_businesses_net_of_cash_acquired_a:
   params:
     freq: a
   status:
-  - unvalidated
+  - approximated
 fn_payments_to_acquire_businesses_net_of_cash_acquired_q:
   dataset: fundamental2
   kind: MATRIX
@@ -14207,7 +14207,7 @@ fn_ppne_gross_a:
   params:
     freq: a
   status:
-  - unvalidated
+  - approximated
 fn_ppne_gross_q:
   dataset: fundamental2
   kind: MATRIX
@@ -14215,7 +14215,7 @@ fn_ppne_gross_q:
   params:
     freq: q
   status:
-  - unvalidated
+  - replicated
 fn_prepaid_expense_a:
   dataset: fundamental2
   kind: MATRIX
@@ -14239,7 +14239,7 @@ fn_proceeds_from_issuance_of_common_stock_a:
   params:
     freq: a
   status:
-  - unvalidated
+  - approximated
 fn_proceeds_from_issuance_of_common_stock_q:
   dataset: fundamental2
   kind: MATRIX
@@ -14274,7 +14274,7 @@ fn_proceeds_from_lt_debt_a:
   params:
     freq: a
   status:
-  - unvalidated
+  - approximated
 fn_proceeds_from_lt_debt_q:
   dataset: fundamental2
   kind: MATRIX
@@ -14305,7 +14305,7 @@ fn_profit_loss_a:
   params:
     freq: a
   status:
-  - unvalidated
+  - approximated
 fn_profit_loss_q:
   dataset: fundamental2
   kind: MATRIX
@@ -14313,7 +14313,7 @@ fn_profit_loss_q:
   params:
     freq: q
   status:
-  - unvalidated
+  - replicated
 fn_repayments_of_debt_a:
   dataset: fundamental2
   kind: MATRIX
@@ -14353,7 +14353,7 @@ fn_repayments_of_lt_debt_a:
   params:
     freq: a
   status:
-  - unvalidated
+  - approximated
 fn_repayments_of_lt_debt_q:
   dataset: fundamental2
   kind: MATRIX
@@ -14416,7 +14416,7 @@ fn_treasury_stock_shares_a:
   params:
     freq: a
   status:
-  - unvalidated
+  - approximated
 fn_treasury_stock_shares_q:
   dataset: fundamental2
   kind: MATRIX
@@ -14424,7 +14424,7 @@ fn_treasury_stock_shares_q:
   params:
     freq: q
   status:
-  - unvalidated
+  - replicated
 fn_unrecognized_tax_benefits_a:
   dataset: fundamental2
   kind: MATRIX
@@ -14432,7 +14432,7 @@ fn_unrecognized_tax_benefits_a:
   params:
     freq: a
   status:
-  - unvalidated
+  - approximated
 fnd2_a_acmopclcchngcfectnt:
   dataset: fundamental2
   kind: MATRIX
@@ -14509,7 +14509,7 @@ fnd2_a_curritxexp:
   params:
     freq: a
   status:
-  - unvalidated
+  - approximated
 fnd2_a_dbplanepdrtnplas:
   dataset: fundamental2
   kind: MATRIX
@@ -14552,7 +14552,7 @@ fnd2_a_dfdtxava:
   params:
     freq: a
   status:
-  - unvalidated
+  - approximated
 fnd2_a_eplsbvdcpcstnrgprg:
   dataset: fundamental2
   kind: MATRIX
@@ -14588,7 +14588,7 @@ fnd2_a_fedstyitxrt:
   params:
     freq: a
   status:
-  - unvalidated
+  - approximated
 fnd2_a_flintasacmamtzcsrld:
   dataset: fundamental2
   kind: MATRIX
@@ -14603,7 +14603,7 @@ fnd2_a_flintasamt1expay5:
   params:
     freq: a
   status:
-  - unvalidated
+  - approximated
 fnd2_a_flintasamt1expnext12m:
   dataset: fundamental2
   kind: MATRIX
@@ -14618,7 +14618,7 @@ fnd2_a_flintasamt1expy5:
   params:
     freq: a
   status:
-  - unvalidated
+  - approximated
 fnd2_a_flintasamt1expyfour:
   dataset: fundamental2
   kind: MATRIX
@@ -14626,7 +14626,7 @@ fnd2_a_flintasamt1expyfour:
   params:
     freq: a
   status:
-  - unvalidated
+  - approximated
 fnd2_a_flintasamt1expythree:
   dataset: fundamental2
   kind: MATRIX
@@ -14662,7 +14662,7 @@ fnd2_a_gsles1xtinguishmentofd:
   params:
     freq: a
   status:
-  - unvalidated
+  - approximated
 fnd2_a_gwllimrml:
   dataset: fundamental2
   kind: MATRIX
@@ -14670,7 +14670,7 @@ fnd2_a_gwllimrml:
   params:
     freq: a
   status:
-  - unvalidated
+  - approximated
 fnd2_a_inventoryfinishedgoods:
   dataset: fundamental2
   kind: MATRIX
@@ -14792,7 +14792,7 @@ fnd2_a_restructuringcharges:
   params:
     freq: a
   status:
-  - unvalidated
+  - approximated
 fnd2_a_rvndm:
   dataset: fundamental2
   kind: MATRIX
@@ -14814,7 +14814,7 @@ fnd2_a_sbcpnargmpmtwopsffesip:
   params:
     freq: a
   status:
-  - unvalidated
+  - approximated
 fnd2_a_sbcpnargmpmtwstgm:
   dataset: fundamental2
   kind: MATRIX
@@ -14854,7 +14854,7 @@ fnd2_a_sbcpnargmsptawervl:
   params:
     freq: a
   status:
-  - unvalidated
+  - approximated
 fnd2_a_sbcpnargmtwfsptepddvdrt:
   dataset: fundamental2
   kind: MATRIX
@@ -14901,7 +14901,7 @@ fnd2_a_stkdrgprdvalnewissues:
   params:
     freq: a
   status:
-  - unvalidated
+  - approximated
 fnd2_a_stkrpeprogramardamt:
   dataset: fundamental2
   kind: MATRIX
@@ -14916,7 +14916,7 @@ fnd2_a_unrgtxbnfitxpenlintacd:
   params:
     freq: a
   status:
-  - unvalidated
+  - approximated
 fnd2_a_unrgtxbnfthatwdiptetxr:
   dataset: fundamental2
   kind: MATRIX
@@ -14924,7 +14924,7 @@ fnd2_a_unrgtxbnfthatwdiptetxr:
   params:
     freq: a
   status:
-  - unvalidated
+  - approximated
 fnd2_asdm:
   dataset: fundamental2
   kind: MATRIX
@@ -14957,7 +14957,7 @@ fnd2_currstatelocaltxexp:
   params:
     freq: a
   status:
-  - unvalidated
+  - approximated
 fnd2_dbplanactuarialgl:
   dataset: fundamental2
   kind: MATRIX
@@ -15097,7 +15097,7 @@ fnd2_dfdtxasoprlcarryfwd:
   params:
     freq: a
   status:
-  - unvalidated
+  - approximated
 fnd2_dfdtxastxcrcarryfwd:
   dataset: fundamental2
   kind: MATRIX
@@ -15105,7 +15105,7 @@ fnd2_dfdtxastxcrcarryfwd:
   params:
     freq: a
   status:
-  - unvalidated
+  - approximated
 fnd2_dfdtxastxdfdexpcompbnf:
   dataset: fundamental2
   kind: MATRIX
@@ -15134,7 +15134,7 @@ fnd2_dfdtxlbspropplteqm:
   params:
     freq: a
   status:
-  - unvalidated
+  - approximated
 fnd2_ebitdm:
   dataset: fundamental2
   kind: MATRIX
@@ -15142,7 +15142,7 @@ fnd2_ebitdm:
   params:
     freq: a
   status:
-  - unvalidated
+  - approximated
 fnd2_ebitfr:
   dataset: fundamental2
   kind: MATRIX
@@ -15150,7 +15150,7 @@ fnd2_ebitfr:
   params:
     freq: a
   status:
-  - unvalidated
+  - approximated
 fnd2_eixrtreclstatelocalitxes:
   dataset: fundamental2
   kind: MATRIX
@@ -15158,7 +15158,7 @@ fnd2_eixrtreclstatelocalitxes:
   params:
     freq: a
   status:
-  - unvalidated
+  - approximated
 fnd2_itxreclchgdfdtxava:
   dataset: fundamental2
   kind: MATRIX
@@ -15166,7 +15166,7 @@ fnd2_itxreclchgdfdtxava:
   params:
     freq: a
   status:
-  - unvalidated
+  - approximated
 fnd2_itxreclnondeductibleexp:
   dataset: fundamental2
   kind: MATRIX
@@ -15181,7 +15181,7 @@ fnd2_itxreclstatelocalitxes:
   params:
     freq: a
   status:
-  - unvalidated
+  - approximated
 fnd2_itxreexftfedstyitxrt:
   dataset: fundamental2
   kind: MATRIX
@@ -15263,7 +15263,7 @@ fnd2_q_flintasamt1expy5:
   params:
     freq: q
   status:
-  - unvalidated
+  - replicated
 fnd2_q_flintasamt1expyfour:
   dataset: fundamental2
   kind: MATRIX
@@ -15271,7 +15271,7 @@ fnd2_q_flintasamt1expyfour:
   params:
     freq: q
   status:
-  - unvalidated
+  - replicated
 fnd2_q_flintasamt1expythree:
   dataset: fundamental2
   kind: MATRIX
@@ -15279,7 +15279,7 @@ fnd2_q_flintasamt1expythree:
   params:
     freq: q
   status:
-  - unvalidated
+  - replicated
 fnd2_q_flintasamt1expytwo:
   dataset: fundamental2
   kind: MATRIX
@@ -15287,7 +15287,7 @@ fnd2_q_flintasamt1expytwo:
   params:
     freq: q
   status:
-  - unvalidated
+  - replicated
 fnd2_q_inventoryfinishedgoods:
   dataset: fundamental2
   kind: MATRIX
@@ -15359,7 +15359,7 @@ fnd2_unrgtxbnfdecresfsttwtxauth:
   params:
     freq: a
   status:
-  - unvalidated
+  - approximated
 fnd2_unrgtxbnfinregfcrps:
   dataset: fundamental2
   kind: MATRIX
@@ -15367,7 +15367,7 @@ fnd2_unrgtxbnfinregfcrps:
   params:
     freq: a
   status:
-  - unvalidated
+  - approximated
 fnd2_unrgtxbnfinregfprtxps:
   dataset: fundamental2
   kind: MATRIX
@@ -15375,7 +15375,7 @@ fnd2_unrgtxbnfinregfprtxps:
   params:
     freq: a
   status:
-  - unvalidated
+  - approximated
 fnd2_unrgtxbnfrdsrefpstf:
   dataset: fundamental2
   kind: MATRIX
@@ -15383,7 +15383,7 @@ fnd2_unrgtxbnfrdsrefpstf:
   params:
     freq: a
   status:
-  - unvalidated
+  - approximated
 foreign_currency_translation_adjustment_net:
   dataset: fundamental2
   kind: MATRIX
@@ -16548,7 +16548,7 @@ other_comprehensive_income_net_tax:
   params:
     freq: a
   status:
-  - unvalidated
+  - approximated
 outstanding_option_awards_count:
   dataset: fundamental2
   kind: MATRIX
@@ -27261,7 +27261,7 @@ pcr_oi_10:
     measure: oi
     tenor: '10'
   status:
-  - unvalidated
+  - replicated
 pcr_oi_1080:
   dataset: option9
   kind: MATRIX
@@ -27270,7 +27270,7 @@ pcr_oi_1080:
     measure: oi
     tenor: '1080'
   status:
-  - unvalidated
+  - replicated
 pcr_oi_120:
   dataset: option9
   kind: MATRIX
@@ -27279,7 +27279,7 @@ pcr_oi_120:
     measure: oi
     tenor: '120'
   status:
-  - unvalidated
+  - replicated
 pcr_oi_150:
   dataset: option9
   kind: MATRIX
@@ -27288,7 +27288,7 @@ pcr_oi_150:
     measure: oi
     tenor: '150'
   status:
-  - unvalidated
+  - replicated
 pcr_oi_180:
   dataset: option9
   kind: MATRIX
@@ -27297,7 +27297,7 @@ pcr_oi_180:
     measure: oi
     tenor: '180'
   status:
-  - unvalidated
+  - replicated
 pcr_oi_20:
   dataset: option9
   kind: MATRIX
@@ -27306,7 +27306,7 @@ pcr_oi_20:
     measure: oi
     tenor: '20'
   status:
-  - unvalidated
+  - replicated
 pcr_oi_270:
   dataset: option9
   kind: MATRIX
@@ -27315,7 +27315,7 @@ pcr_oi_270:
     measure: oi
     tenor: '270'
   status:
-  - unvalidated
+  - replicated
 pcr_oi_30:
   dataset: option9
   kind: MATRIX
@@ -27324,7 +27324,7 @@ pcr_oi_30:
     measure: oi
     tenor: '30'
   status:
-  - unvalidated
+  - replicated
 pcr_oi_360:
   dataset: option9
   kind: MATRIX
@@ -27333,7 +27333,7 @@ pcr_oi_360:
     measure: oi
     tenor: '360'
   status:
-  - unvalidated
+  - replicated
 pcr_oi_60:
   dataset: option9
   kind: MATRIX
@@ -27342,7 +27342,7 @@ pcr_oi_60:
     measure: oi
     tenor: '60'
   status:
-  - unvalidated
+  - replicated
 pcr_oi_720:
   dataset: option9
   kind: MATRIX
@@ -27351,7 +27351,7 @@ pcr_oi_720:
     measure: oi
     tenor: '720'
   status:
-  - unvalidated
+  - replicated
 pcr_oi_90:
   dataset: option9
   kind: MATRIX
@@ -27360,7 +27360,7 @@ pcr_oi_90:
     measure: oi
     tenor: '90'
   status:
-  - unvalidated
+  - replicated
 pcr_oi_all:
   dataset: option9
   kind: MATRIX
