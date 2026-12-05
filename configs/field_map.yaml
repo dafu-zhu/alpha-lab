@@ -11570,10 +11570,11 @@ total_goodwill_reported_value:
 accrued_liabilities_total:
   dataset: fundamental2
   kind: MATRIX
-  family: brain_only
-  params: {}
+  family: xbrl_fact
+  params:
+    freq: a
   status:
-  - brain_only
+  - approximated
 accrued_liabilities_total_2:
   dataset: fundamental2
   kind: MATRIX
@@ -12164,10 +12165,11 @@ cumulative_oci_cash_flow_hedge_net:
 current_accrued_liabilities:
   dataset: fundamental2
   kind: MATRIX
-  family: brain_only
-  params: {}
+  family: xbrl_fact
+  params:
+    freq: a
   status:
-  - brain_only
+  - approximated
 current_accrued_liabilities_total:
   dataset: fundamental2
   kind: MATRIX
@@ -12178,10 +12180,11 @@ current_accrued_liabilities_total:
 current_federal_tax_expense_amount:
   dataset: fundamental2
   kind: MATRIX
-  family: brain_only
-  params: {}
+  family: xbrl_fact
+  params:
+    freq: a
   status:
-  - brain_only
+  - approximated
 current_foreign_tax_expense_value:
   dataset: fundamental2
   kind: MATRIX
@@ -12492,10 +12495,11 @@ deferred_tax_assets_net_value:
 deferred_tax_assets_valuation_allowance_value:
   dataset: fundamental2
   kind: MATRIX
-  family: brain_only
-  params: {}
+  family: xbrl_fact
+  params:
+    freq: a
   status:
-  - brain_only
+  - approximated
 deferred_tax_liabilities_total_4:
   dataset: fundamental2
   kind: MATRIX
@@ -12650,10 +12654,11 @@ doubtful_accounts_write_offs:
 effective_tax_rate_continuing_ops:
   dataset: fundamental2
   kind: MATRIX
-  family: brain_only
-  params: {}
+  family: xbrl_fact
+  params:
+    freq: a
   status:
-  - brain_only
+  - approximated
 effective_tax_rate_continuing_ops_2:
   dataset: fundamental2
   kind: MATRIX
@@ -12922,10 +12927,11 @@ finite_intangibles_gross_value:
 fn_accrued_liab_a:
   dataset: fundamental2
   kind: MATRIX
-  family: brain_only
-  params: {}
+  family: xbrl_fact
+  params:
+    freq: a
   status:
-  - brain_only
+  - approximated
 fn_accrued_liab_curr_a:
   dataset: fundamental2
   kind: MATRIX
@@ -12945,10 +12951,11 @@ fn_accrued_liab_curr_q:
 fn_accrued_liab_q:
   dataset: fundamental2
   kind: MATRIX
-  family: brain_only
-  params: {}
+  family: xbrl_fact
+  params:
+    freq: q
   status:
-  - brain_only
+  - replicated
 fn_accum_depr_depletion_and_amortization_ppne_a:
   dataset: fundamental2
   kind: MATRIX
@@ -13027,12 +13034,11 @@ fn_allowance_for_doubtful_accounts_receivable_a:
 fn_allowance_for_doubtful_accounts_receivable_q:
   dataset: fundamental2
   kind: MATRIX
-  family: compustat_item
+  family: xbrl_fact
   params:
-    table: q
-    item: recdq
+    freq: q
   status:
-  - approximated
+  - replicated
 fn_amortization_of_intangible_assets_a:
   dataset: fundamental2
   kind: MATRIX
@@ -13666,21 +13672,19 @@ fn_eff_income_tax_rate_continuing_operations_q:
 fn_effect_of_exchange_rate_on_cash_and_equiv_a:
   dataset: fundamental2
   kind: MATRIX
-  family: compustat_item
+  family: xbrl_fact
   params:
-    table: a
-    item: exre
+    freq: a
   status:
-  - unvalidated
+  - approximated
 fn_effect_of_exchange_rate_on_cash_and_equiv_q:
   dataset: fundamental2
   kind: MATRIX
-  family: compustat_item
+  family: xbrl_fact
   params:
-    table: q
-    item: exrey
+    freq: q
   status:
-  - unvalidated
+  - replicated
 fn_employee_related_liab_a:
   dataset: fundamental2
   kind: MATRIX
@@ -13882,10 +13886,11 @@ fn_interest_paid_net_a:
 fn_interest_paid_net_q:
   dataset: fundamental2
   kind: MATRIX
-  family: brain_only
-  params: {}
+  family: xbrl_fact
+  params:
+    freq: q
   status:
-  - brain_only
+  - replicated
 fn_interest_payable_a:
   dataset: fundamental2
   kind: MATRIX
@@ -14019,55 +14024,51 @@ fn_new_shares_options_q:
 fn_op_lease_min_pay_due_a:
   dataset: fundamental2
   kind: MATRIX
-  family: brain_only
-  params: {}
+  family: xbrl_fact
+  params:
+    freq: a
   status:
-  - brain_only
+  - approximated
 fn_op_lease_min_pay_due_after_5y_a:
   dataset: fundamental2
   kind: MATRIX
-  family: compustat_item
+  family: xbrl_fact
   params:
-    table: a
-    item: mrcta
+    freq: a
   status:
-  - unvalidated
+  - approximated
 fn_op_lease_min_pay_due_in_2y_a:
   dataset: fundamental2
   kind: MATRIX
-  family: compustat_item
+  family: xbrl_fact
   params:
-    table: a
-    item: mrc2
+    freq: a
   status:
-  - unvalidated
+  - approximated
 fn_op_lease_min_pay_due_in_3y_a:
   dataset: fundamental2
   kind: MATRIX
-  family: compustat_item
+  family: xbrl_fact
   params:
-    table: a
-    item: mrc3
+    freq: a
   status:
-  - unvalidated
+  - approximated
 fn_op_lease_min_pay_due_in_4y_a:
   dataset: fundamental2
   kind: MATRIX
-  family: compustat_item
+  family: xbrl_fact
   params:
-    table: a
-    item: mrc4
+    freq: a
   status:
-  - unvalidated
+  - approximated
 fn_op_lease_min_pay_due_in_5y_a:
   dataset: fundamental2
   kind: MATRIX
-  family: compustat_item
+  family: xbrl_fact
   params:
-    table: a
-    item: mrc5
+    freq: a
   status:
-  - unvalidated
+  - approximated
 fn_op_lease_rent_exp_a:
   dataset: fundamental2
   kind: MATRIX
@@ -14172,10 +14173,11 @@ fn_oth_income_loss_net_of_tax_q:
 fn_payments_for_repurchase_of_common_stock_a:
   dataset: fundamental2
   kind: MATRIX
-  family: brain_only
-  params: {}
+  family: xbrl_fact
+  params:
+    freq: a
   status:
-  - brain_only
+  - approximated
 fn_payments_for_repurchase_of_common_stock_q:
   dataset: fundamental2
   kind: MATRIX
@@ -14287,10 +14289,11 @@ fn_proceeds_from_lt_debt_q:
 fn_proceeds_from_stock_options_exercised_a:
   dataset: fundamental2
   kind: MATRIX
-  family: brain_only
-  params: {}
+  family: xbrl_fact
+  params:
+    freq: a
   status:
-  - brain_only
+  - approximated
 fn_proceeds_from_stock_options_exercised_q:
   dataset: fundamental2
   kind: MATRIX
@@ -14607,10 +14610,11 @@ fnd2_a_flintasamt1expay5:
 fnd2_a_flintasamt1expnext12m:
   dataset: fundamental2
   kind: MATRIX
-  family: brain_only
-  params: {}
+  family: xbrl_fact
+  params:
+    freq: a
   status:
-  - brain_only
+  - approximated
 fnd2_a_flintasamt1expy5:
   dataset: fundamental2
   kind: MATRIX
@@ -14630,17 +14634,19 @@ fnd2_a_flintasamt1expyfour:
 fnd2_a_flintasamt1expythree:
   dataset: fundamental2
   kind: MATRIX
-  family: brain_only
-  params: {}
+  family: xbrl_fact
+  params:
+    freq: a
   status:
-  - brain_only
+  - approximated
 fnd2_a_flintasamt1expytwo:
   dataset: fundamental2
   kind: MATRIX
-  family: brain_only
-  params: {}
+  family: xbrl_fact
+  params:
+    freq: a
   status:
-  - brain_only
+  - approximated
 fnd2_a_flintasgcsrld:
   dataset: fundamental2
   kind: MATRIX
@@ -14715,17 +14721,19 @@ fnd2_a_lineofcrfcyrmbrgcap:
 fnd2_a_ltrmdmrepoplay5:
   dataset: fundamental2
   kind: MATRIX
-  family: brain_only
-  params: {}
+  family: xbrl_fact
+  params:
+    freq: a
   status:
-  - brain_only
+  - approximated
 fnd2_a_ltrmdmrepoplinnext12m:
   dataset: fundamental2
   kind: MATRIX
-  family: brain_only
-  params: {}
+  family: xbrl_fact
+  params:
+    freq: a
   status:
-  - brain_only
+  - approximated
 fnd2_a_ltrmdmrepopliny5:
   dataset: fundamental2
   kind: MATRIX
@@ -14935,21 +14943,19 @@ fnd2_asdm:
 fnd2_currfedtxexp:
   dataset: fundamental2
   kind: MATRIX
-  family: compustat_item
+  family: xbrl_fact
   params:
-    table: a
-    item: txc
+    freq: a
   status:
-  - unvalidated
+  - approximated
 fnd2_currfrtxexp:
   dataset: fundamental2
   kind: MATRIX
-  family: compustat_item
+  family: xbrl_fact
   params:
-    table: a
-    item: txt
+    freq: a
   status:
-  - unvalidated
+  - approximated
 fnd2_currstatelocaltxexp:
   dataset: fundamental2
   kind: MATRIX
@@ -15066,21 +15072,19 @@ fnd2_dfctrbplancstrg:
 fnd2_dfdfeditxexp:
   dataset: fundamental2
   kind: MATRIX
-  family: compustat_item
+  family: xbrl_fact
   params:
-    table: a
-    item: txdfed
+    freq: a
   status:
-  - unvalidated
+  - approximated
 fnd2_dfdfritxexp:
   dataset: fundamental2
   kind: MATRIX
-  family: compustat_item
+  family: xbrl_fact
   params:
-    table: a
-    item: txdfo
+    freq: a
   status:
-  - unvalidated
+  - approximated
 fnd2_dfdlocalitxexp:
   dataset: fundamental2
   kind: MATRIX
@@ -15192,12 +15196,11 @@ fnd2_itxreexftfedstyitxrt:
 fnd2_oprlsfmpdcurr:
   dataset: fundamental2
   kind: MATRIX
-  family: compustat_item
+  family: xbrl_fact
   params:
-    table: a
-    item: mrc1
+    freq: a
   status:
-  - unvalidated
+  - approximated
 fnd2_propplteqflublgland:
   dataset: fundamental2
   kind: MATRIX
@@ -15720,10 +15723,11 @@ intangible_assets_gross_value:
 intangible_assets_net_carrying_value:
   dataset: fundamental2
   kind: MATRIX
-  family: brain_only
-  params: {}
+  family: xbrl_fact
+  params:
+    freq: a
   status:
-  - brain_only
+  - approximated
 intangible_assets_total_amortization:
   dataset: fundamental2
   kind: MATRIX
@@ -16106,12 +16110,11 @@ net_interest_paid:
 net_interest_paid_total:
   dataset: fundamental2
   kind: MATRIX
-  family: compustat_item
+  family: xbrl_fact
   params:
-    table: a
-    item: intc
+    freq: a
   status:
-  - unvalidated
+  - approximated
 net_operating_lease_rent_expense:
   dataset: fundamental2
   kind: MATRIX
