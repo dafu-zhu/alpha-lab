@@ -5,7 +5,7 @@ import datetime as dt
 import polars as pl
 import pytest
 
-from alphalab.build.features_option9 import at_tenor, forward_fields, per_expiry
+from alphalab.build.features_option9 import at_tenor, carry, forward_fields, per_expiry
 
 D = dt.date(2022, 3, 1)
 
@@ -40,3 +40,13 @@ def test_forward_fields_tenor_map():
                         "forward_price": [100.0, 102.0, 105.0, 110.0]})
     r = forward_fields(std).row(0, named=True)
     assert r["forward_price_120"] == 105.0 and r["forward_price_20"] == pytest.approx(101.0) and r["forward_price_1080"] == 110.0
+
+
+def test_carry_fills_up_to_the_limit_and_across_the_year_boundary():
+    s = [dt.date(2022, 1, 3) + dt.timedelta(days=i) for i in range(6)]
+    long = pl.DataFrame({"date": [s[1]], "sec_id": [1], "f": [2.0]})
+    prior = pl.DataFrame({"date": [dt.date(2021, 12, 31)], "2": [5.0]})
+    w = carry(long, "f", s, prior, limit=2)
+    assert w["date"].to_list() == s
+    assert w["1"].to_list() == [None, 2.0, 2.0, 2.0, None, None]
+    assert w["2"].to_list() == [5.0, 5.0, None, None, None, None]  # carried from last year, 2 sessions

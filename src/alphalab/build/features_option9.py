@@ -17,6 +17,9 @@ Rules (Quantcha QOA methodology)
   metric is null leaves the other side's value.
 * ``forward_price_<N>``: ``stdopd.forward_price`` of the call at the standardized tenor (the option8 tenor map: 20 =
   linear between 10 and 30, 1080 = 730). A stand-in: Quantcha's synthetic forward needs per-contract quotes.
+* Every field carries its last value forward up to ``CARRY_SESSIONS`` sessions over days without one (expiries with
+  no quotes or open interest that day), across year boundaries (batch 12: carrying 60 sessions matches BRAIN's
+  coverage and fits best; 5 and 20 fit less, 250 no better).
 * The all-expiry ratios ``pcr_oi_all`` / ``pcr_vol_all`` are built by ``features_option8`` from ``opvold``.
 """
 
@@ -29,7 +32,7 @@ from pathlib import Path
 import polars as pl
 
 from alphalab.build.features_option8 import ID_MAP_KEY, IV_TENORS, OM_PREFIX, STD_DAYS, map_secid
-from alphalab.build.features_pv1 import UPLOAD_PREFIX, write_wide
+from alphalab.build.features_pv1 import UPLOAD_PREFIX, _to_wide, _write
 from alphalab.build.master import _git_commit
 from alphalab.lake.client import LakeClient
 
@@ -40,6 +43,23 @@ DEFAULT_YEARS = range(2009, 2026)
 TENORS = IV_TENORS
 METRICS = ("pcr_oi", "pcr_vol", "call_breakeven", "put_breakeven", "option_breakeven")
 FIELDS = tuple(f"{m}_{n}" for m in METRICS for n in TENORS) + tuple(f"forward_price_{n}" for n in TENORS)
+CARRY_SESSIONS = 60
+CALENDAR_KEY = "alphalab/master/calendar.parquet"
+
+
+def carry(long: pl.DataFrame, field: str, sessions: list[dt.date], prior: pl.DataFrame | None = None,
+          limit: int = CARRY_SESSIONS) -> pl.DataFrame:
+    """Wide ``date`` + ``str(sec_id)`` on exactly ``sessions``, each column forward-filled up to ``limit`` sessions;
+    ``prior`` (the previous year's wide file) warms the fill up across the year boundary. All-null columns dropped."""
+    cols = sorted(set(long["sec_id"].to_list()) | {int(c) for c in (prior.columns[1:] if prior is not None else [])})
+    frame = pl.DataFrame({"date": pl.Series(sessions, dtype=pl.Date)})
+    wide = frame.join(_to_wide(long, field, cols), on="date", how="left") if not long.is_empty() else frame.with_columns(
+        [pl.lit(None, dtype=pl.Float64).alias(str(c)) for c in cols])
+    if prior is not None and prior.height:
+        wide = pl.concat([prior.tail(limit).with_columns(pl.exclude("date").cast(pl.Float64)), wide], how="diagonal")
+    wide = wide.with_columns(pl.exclude("date").forward_fill(limit=limit)).filter(pl.col("date") >= sessions[0])
+    keep = [c for c in wide.columns[1:] if wide[c].null_count() < wide.height]
+    return wide.select("date", *keep)
 
 
 def per_expiry(agg: pl.DataFrame) -> pl.DataFrame:
@@ -112,11 +132,23 @@ def build_features_option9(client: LakeClient, years: range = DEFAULT_YEARS, fie
              "built_at": dt.datetime.now(dt.timezone.utc).isoformat()}
     written: dict[str, None] = {}
 
+    client.mirror(CALENDAR_KEY)
+    calendar = pl.read_parquet(client.local_path(CALENDAR_KEY))["date"].sort().to_list()
+
     def emit(long: pl.DataFrame, f: str, year: int, source: str) -> None:
         long = long.select("date", "sec_id", f).filter(pl.col(f).is_not_null() & pl.col(f).is_finite())
-        if long.is_empty():
+        sessions = [d for d in calendar if d.year == year]
+        if not sessions:
             return
-        write_wide(long, f, out_root, meta={**meta0, "rule": {"source": source, "recipe": "see module doc"}})
+        prev = out_root / f / f"year={year - 1}.parquet"
+        if not prev.exists():
+            client.mirror(f"{UPLOAD_PREFIX}{f}/year={year - 1}.")
+        prior = pl.read_parquet(prev) if prev.exists() else None
+        wide = carry(long, f, sessions, prior)
+        if wide.width <= 1:
+            return
+        _write(wide, f, out_root, year, {**meta0, "rule": {"source": source, "recipe": "see module doc",
+                                                           "carry_sessions": CARRY_SESSIONS}})
         for suffix in ("parquet", "meta.json"):
             path = out_root / f / f"year={year}.{suffix}"
             client.put_file(path, f"{UPLOAD_PREFIX}{f}/{path.name}")
