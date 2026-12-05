@@ -322,6 +322,9 @@ def make_plan(con) -> dict:
             continue
         out.append({**dataclasses.asdict(task), "catalog_rows": rows, "ncols": ncols})
     if GROUP == "rpsize":
+        cur.execute("SELECT nspname, has_schema_privilege(nspname, 'USAGE') FROM pg_namespace "
+                    "WHERE nspname ILIKE '%%raven%%' OR nspname ILIKE 'rpna%%' OR nspname ILIKE '%%seg%%' ORDER BY 1")
+        log.info("schema USAGE: %s", ", ".join(f"{s}={u}" for s, u in cur.fetchall()))
         for (s, tb), (rows, sel, _) in sorted(cat.items()):
             if s in ("ravenpack_full", "ravenpack_web", "ravenpack_pr_new", "rpna"):
                 log.info("relation %s.%s rows~%s select=%s", s, tb, f"{rows:,}", sel)
