@@ -194,6 +194,15 @@ def test_evict_deletes_only_s3_backed_files(lake, tmp_path):
     assert (n, freed) == (1, 1) and not a.exists() and not a.with_name(a.name + ".etag").exists() and b.exists()
 
 
+def test_evict_takes_a_single_object_key_or_a_partial_key(lake, tmp_path):
+    one = _put(tmp_path, "data/fx/eod/fx_eod.parquet")
+    y20, y21 = _put(tmp_path, "data/f/year=2020.parquet"), _put(tmp_path, "data/f/year=2021.parquet")
+    meta = _put(tmp_path, "data/f/year=2020.meta.json")
+    assert lake.evict("data/fx/eod/fx_eod.parquet") == (1, 1) and not one.exists()
+    assert lake.evict("data/f/year=2020.") == (2, 2) and not y20.exists() and not meta.exists() and y21.exists()
+    assert lake.evict("data/missing/") == (0, 0)
+
+
 def test_evict_mirrored_leaves_other_processes_inputs(lake, s3, tmp_path):
     s3.get_paginator.return_value.paginate.return_value = [{"Contents": []}]
     lake.mirror("data/mine/")

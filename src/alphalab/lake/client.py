@@ -96,17 +96,25 @@ class LakeClient:
             out += [c["Prefix"][len(prefix):].rstrip("/") for c in page.get("CommonPrefixes", [])]
         return out
 
-    def _cached(self, under: Path) -> list[Path]:
-        """Mirror data files below ``under`` that have an ETag sidecar (equal to an S3 object)."""
-        if not under.exists():
+    def _cached(self, prefix: str) -> list[Path]:
+        """Mirror data files whose key starts with ``prefix`` (a folder, a single object key or a partial key such
+        as ``.../year=2020.``) that have an ETag sidecar (equal to an S3 object)."""
+        base = self.local_path(prefix.rstrip("/"))
+        if base.is_file():
+            hits = [base]
+        elif base.is_dir():
+            hits = list(base.rglob("*"))
+        elif base.parent.is_dir() and not prefix.endswith("/"):
+            hits = [g for m in base.parent.glob(base.name + "*") for g in ([m] if m.is_file() else m.rglob("*"))]
+        else:
             return []
-        return [f for f in under.rglob("*") if f.is_file() and not f.name.endswith(".etag") and _sidecar(f).exists()]
+        return [f for f in hits if f.is_file() and not f.name.endswith(".etag") and _sidecar(f).exists()]
 
     def evict(self, prefix: str) -> tuple[int, int]:
         """Delete the local mirror files under ``prefix`` that equal an S3 object (sidecar present), with their
         sidecars. Local-only files are kept. Returns (files deleted, bytes freed)."""
         n = freed = 0
-        for f in self._cached(self.local_path(prefix.rstrip("/"))):
+        for f in self._cached(prefix):
             freed += f.stat().st_size
             f.unlink()
             _sidecar(f).unlink(missing_ok=True)
