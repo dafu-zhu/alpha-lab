@@ -270,7 +270,7 @@ anl4_af_cfps_value:
     table: a
     expr: oancf / csho
   status:
-  - unvalidated
+  - brain_only
 anl4_af_div_value:
   dataset: analyst4
   kind: MATRIX
@@ -287,7 +287,7 @@ anl4_af_eps_value:
     table: a
     expr: epspx
   status:
-  - unvalidated
+  - brain_only
 anl4_afv4_actual:
   dataset: analyst4
   kind: VECTOR
@@ -1030,7 +1030,7 @@ anl4_capex_value:
     table: q
     expr: capxy
   status:
-  - unvalidated
+  - approximated
 anl4_cff_flag:
   dataset: analyst4
   kind: MATRIX
@@ -1087,7 +1087,7 @@ anl4_cff_value:
     table: q
     expr: fincfy
   status:
-  - unvalidated
+  - approximated
 anl4_cfi_flag:
   dataset: analyst4
   kind: MATRIX
@@ -1144,7 +1144,7 @@ anl4_cfi_value:
     table: q
     expr: ivncfy
   status:
-  - unvalidated
+  - approximated
 anl4_cfo_flag:
   dataset: analyst4
   kind: MATRIX
@@ -1201,7 +1201,7 @@ anl4_cfo_value:
     table: q
     expr: oancfy
   status:
-  - unvalidated
+  - approximated
 anl4_cuo1actualqfv110_actual:
   dataset: analyst4
   kind: VECTOR
@@ -1958,7 +1958,7 @@ anl4_fcf_value:
     table: q
     expr: oancfy - capxy
   status:
-  - unvalidated
+  - approximated
 anl4_fcfps_flag:
   dataset: analyst4
   kind: MATRIX
@@ -2042,7 +2042,7 @@ anl4_fs_actual_1qf_v4_nd_capex_value:
     table: q
     expr: capxy
   status:
-  - unvalidated
+  - approximated
 anl4_fs_actual_1qf_v4_nd_cff_value:
   dataset: analyst4
   kind: MATRIX
@@ -2051,7 +2051,7 @@ anl4_fs_actual_1qf_v4_nd_cff_value:
     table: q
     expr: fincfy
   status:
-  - unvalidated
+  - approximated
 anl4_fs_actual_1qf_v4_nd_cfi_value:
   dataset: analyst4
   kind: MATRIX
@@ -2060,7 +2060,7 @@ anl4_fs_actual_1qf_v4_nd_cfi_value:
     table: q
     expr: ivncfy
   status:
-  - unvalidated
+  - approximated
 anl4_fs_actual_1qf_v4_nd_cfo_value:
   dataset: analyst4
   kind: MATRIX
@@ -2069,7 +2069,7 @@ anl4_fs_actual_1qf_v4_nd_cfo_value:
     table: q
     expr: oancfy
   status:
-  - unvalidated
+  - approximated
 anl4_fs_actual_1qf_v4_nd_ebit_value:
   dataset: analyst4
   kind: MATRIX
@@ -2105,7 +2105,7 @@ anl4_fs_actual_1qf_v4_nd_fcf_value:
     table: q
     expr: oancfy - capxy
   status:
-  - unvalidated
+  - approximated
 anl4_fs_actual_1qf_v4_nd_fcfps_value:
   dataset: analyst4
   kind: MATRIX
@@ -2114,7 +2114,7 @@ anl4_fs_actual_1qf_v4_nd_fcfps_value:
     table: q
     expr: (oancfy - capxy) / cshoq
   status:
-  - unvalidated
+  - approximated
 anl4_fs_actual_1qf_v4_nd_grossincome_value:
   dataset: analyst4
   kind: MATRIX
@@ -2262,7 +2262,7 @@ anl4_fs_actuals_advanced_af_nd_bvps_value:
     table: a
     expr: ceq / csho
   status:
-  - unvalidated
+  - brain_only
 anl4_fs_actuals_advanced_af_nd_capex_value:
   dataset: analyst4
   kind: MATRIX
@@ -2271,7 +2271,7 @@ anl4_fs_actuals_advanced_af_nd_capex_value:
     table: a
     expr: capx
   status:
-  - unvalidated
+  - brain_only
 anl4_fs_actuals_advanced_af_nd_cff_value:
   dataset: analyst4
   kind: MATRIX
@@ -2280,7 +2280,7 @@ anl4_fs_actuals_advanced_af_nd_cff_value:
     table: a
     expr: fincf
   status:
-  - unvalidated
+  - brain_only
 anl4_fs_actuals_advanced_af_nd_cfi_value:
   dataset: analyst4
   kind: MATRIX
@@ -2289,7 +2289,7 @@ anl4_fs_actuals_advanced_af_nd_cfi_value:
     table: a
     expr: ivncf
   status:
-  - unvalidated
+  - brain_only
 anl4_fs_actuals_advanced_af_nd_cfo_value:
   dataset: analyst4
   kind: MATRIX
@@ -2298,7 +2298,7 @@ anl4_fs_actuals_advanced_af_nd_cfo_value:
     table: a
     expr: oancf
   status:
-  - unvalidated
+  - brain_only
 anl4_fs_actuals_advanced_af_nd_currency:
   dataset: analyst4
   kind: MATRIX
@@ -2315,7 +2315,7 @@ anl4_fs_actuals_advanced_af_nd_ebit_value:
     table: a
     expr: oiadp
   status:
-  - unvalidated
+  - brain_only
 anl4_fs_actuals_advanced_af_nd_ebitda_value:
   dataset: analyst4
   kind: MATRIX
@@ -2324,7 +2324,7 @@ anl4_fs_actuals_advanced_af_nd_ebitda_value:
     table: a
     expr: oibdp
   status:
-  - unvalidated
+  - brain_only
 anl4_fs_actuals_advanced_af_nd_epsr_value:
   dataset: analyst4
   kind: MATRIX
@@ -2333,7 +2333,7 @@ anl4_fs_actuals_advanced_af_nd_epsr_value:
     table: a
     expr: epspx
   status:
-  - unvalidated
+  - brain_only
 anl4_fs_actuals_advanced_af_nd_fcf_value:
   dataset: analyst4
   kind: MATRIX
@@ -2342,7 +2342,7 @@ anl4_fs_actuals_advanced_af_nd_fcf_value:
     table: a
     expr: oancf - capx
   status:
-  - unvalidated
+  - brain_only
 anl4_fs_actuals_advanced_af_nd_fcfps_value:
   dataset: analyst4
   kind: MATRIX
@@ -2351,7 +2351,7 @@ anl4_fs_actuals_advanced_af_nd_fcfps_value:
     table: a
     expr: (oancf - capx) / csho
   status:
-  - unvalidated
+  - brain_only
 anl4_fs_actuals_advanced_af_nd_grossincome_value:
   dataset: analyst4
   kind: MATRIX
@@ -2360,7 +2360,7 @@ anl4_fs_actuals_advanced_af_nd_grossincome_value:
     table: a
     expr: gp
   status:
-  - unvalidated
+  - brain_only
 anl4_fs_actuals_advanced_af_nd_netdebt_value:
   dataset: analyst4
   kind: MATRIX
@@ -2369,7 +2369,7 @@ anl4_fs_actuals_advanced_af_nd_netdebt_value:
     table: a
     expr: dltt + dlc - che
   status:
-  - unvalidated
+  - brain_only
 anl4_fs_actuals_advanced_af_nd_netprofit_value:
   dataset: analyst4
   kind: MATRIX
@@ -2378,7 +2378,7 @@ anl4_fs_actuals_advanced_af_nd_netprofit_value:
     table: a
     expr: ni
   status:
-  - unvalidated
+  - brain_only
 anl4_fs_actuals_advanced_af_nd_netprofita_value:
   dataset: analyst4
   kind: MATRIX
@@ -2387,7 +2387,7 @@ anl4_fs_actuals_advanced_af_nd_netprofita_value:
     table: a
     expr: ib
   status:
-  - unvalidated
+  - brain_only
 anl4_fs_actuals_advanced_af_nd_ptp_value:
   dataset: analyst4
   kind: MATRIX
@@ -2396,7 +2396,7 @@ anl4_fs_actuals_advanced_af_nd_ptp_value:
     table: a
     expr: pi
   status:
-  - unvalidated
+  - brain_only
 anl4_fs_actuals_advanced_af_nd_ptpr_value:
   dataset: analyst4
   kind: MATRIX
@@ -2405,7 +2405,7 @@ anl4_fs_actuals_advanced_af_nd_ptpr_value:
     table: a
     expr: pi
   status:
-  - unvalidated
+  - brain_only
 anl4_fs_actuals_advanced_af_nd_rd_exp_value:
   dataset: analyst4
   kind: MATRIX
@@ -2414,7 +2414,7 @@ anl4_fs_actuals_advanced_af_nd_rd_exp_value:
     table: a
     expr: xrd
   status:
-  - unvalidated
+  - brain_only
 anl4_fs_actuals_advanced_af_nd_sga_value:
   dataset: analyst4
   kind: MATRIX
@@ -2423,7 +2423,7 @@ anl4_fs_actuals_advanced_af_nd_sga_value:
     table: a
     expr: xsga
   status:
-  - unvalidated
+  - brain_only
 anl4_fs_actuals_advanced_af_nd_sh_equity_value:
   dataset: analyst4
   kind: MATRIX
@@ -2432,7 +2432,7 @@ anl4_fs_actuals_advanced_af_nd_sh_equity_value:
     table: a
     expr: seq
   status:
-  - unvalidated
+  - brain_only
 anl4_fs_actuals_advanced_af_nd_totassets_value:
   dataset: analyst4
   kind: MATRIX
@@ -2441,7 +2441,7 @@ anl4_fs_actuals_advanced_af_nd_totassets_value:
     table: a
     expr: at
   status:
-  - unvalidated
+  - brain_only
 anl4_fs_actuals_advanced_af_nd_totgw_value:
   dataset: analyst4
   kind: MATRIX
@@ -2450,7 +2450,7 @@ anl4_fs_actuals_advanced_af_nd_totgw_value:
     table: a
     expr: gdwl
   status:
-  - unvalidated
+  - brain_only
 anl4_fs_actuals_advanced_qf_nd_bvps_value:
   dataset: analyst4
   kind: MATRIX
@@ -2468,7 +2468,7 @@ anl4_fs_actuals_advanced_qf_nd_capex_value:
     table: q
     expr: capxy
   status:
-  - unvalidated
+  - approximated
 anl4_fs_actuals_advanced_qf_nd_cff_value:
   dataset: analyst4
   kind: MATRIX
@@ -2477,7 +2477,7 @@ anl4_fs_actuals_advanced_qf_nd_cff_value:
     table: q
     expr: fincfy
   status:
-  - unvalidated
+  - approximated
 anl4_fs_actuals_advanced_qf_nd_cfi_value:
   dataset: analyst4
   kind: MATRIX
@@ -2486,7 +2486,7 @@ anl4_fs_actuals_advanced_qf_nd_cfi_value:
     table: q
     expr: ivncfy
   status:
-  - unvalidated
+  - approximated
 anl4_fs_actuals_advanced_qf_nd_cfo_value:
   dataset: analyst4
   kind: MATRIX
@@ -2495,7 +2495,7 @@ anl4_fs_actuals_advanced_qf_nd_cfo_value:
     table: q
     expr: oancfy
   status:
-  - unvalidated
+  - approximated
 anl4_fs_actuals_advanced_qf_nd_ebit_value:
   dataset: analyst4
   kind: MATRIX
@@ -2541,7 +2541,7 @@ anl4_fs_actuals_advanced_qf_nd_fcf_value:
     table: q
     expr: oancfy - capxy
   status:
-  - unvalidated
+  - approximated
 anl4_fs_actuals_advanced_qf_nd_fcfps_value:
   dataset: analyst4
   kind: MATRIX
@@ -2550,7 +2550,7 @@ anl4_fs_actuals_advanced_qf_nd_fcfps_value:
     table: q
     expr: (oancfy - capxy) / cshoq
   status:
-  - unvalidated
+  - approximated
 anl4_fs_actuals_advanced_qf_nd_grossincome_value:
   dataset: analyst4
   kind: MATRIX
@@ -2658,7 +2658,7 @@ anl4_fs_actuals_basic_af_nd_cfps_value:
     table: a
     expr: oancf / csho
   status:
-  - unvalidated
+  - brain_only
 anl4_fs_actuals_basic_af_nd_div_value:
   dataset: analyst4
   kind: MATRIX
@@ -2675,7 +2675,7 @@ anl4_fs_actuals_basic_af_nd_eps_value:
     table: a
     expr: epspx
   status:
-  - unvalidated
+  - brain_only
 anl4_fs_actuals_basic_af_nd_sales_value:
   dataset: analyst4
   kind: MATRIX
@@ -2684,7 +2684,7 @@ anl4_fs_actuals_basic_af_nd_sales_value:
     table: a
     expr: sale
   status:
-  - unvalidated
+  - brain_only
 anl4_fs_actuals_basic_qf_nd_cfps_value:
   dataset: analyst4
   kind: MATRIX
@@ -2693,7 +2693,7 @@ anl4_fs_actuals_basic_qf_nd_cfps_value:
     table: q
     expr: oancfy / cshoq
   status:
-  - unvalidated
+  - approximated
 anl4_fs_actuals_basic_qf_nd_div_value:
   dataset: analyst4
   kind: MATRIX
@@ -8576,7 +8576,7 @@ capital_expenditure_reported_value:
     table: q
     expr: capxy
   status:
-  - unvalidated
+  - approximated
 capital_expenditure_stddev:
   dataset: analyst4
   kind: MATRIX
@@ -9426,7 +9426,7 @@ financing_cashflow_reported_value:
     table: q
     expr: fincfy
   status:
-  - unvalidated
+  - approximated
 free_cash_flow_per_share:
   dataset: analyst4
   kind: MATRIX
@@ -9443,7 +9443,7 @@ free_cash_flow_per_share_actual_value:
     table: q
     expr: (oancfy - capxy) / cshoq
   status:
-  - unvalidated
+  - approximated
 free_cash_flow_per_share_max_guidance:
   dataset: analyst4
   kind: MATRIX
@@ -9460,7 +9460,7 @@ free_cash_flow_per_share_reported_value:
     table: q
     expr: (oancfy - capxy) / cshoq
   status:
-  - unvalidated
+  - approximated
 free_cash_flow_reported_value:
   dataset: analyst4
   kind: MATRIX
@@ -9469,7 +9469,7 @@ free_cash_flow_reported_value:
     table: q
     expr: oancfy - capxy
   status:
-  - unvalidated
+  - approximated
 free_cash_flow_total:
   dataset: analyst4
   kind: MATRIX
@@ -9631,7 +9631,7 @@ investing_cashflow_reported_value:
     table: q
     expr: ivncfy
   status:
-  - unvalidated
+  - approximated
 lowest_sales_estimate:
   dataset: analyst4
   kind: MATRIX
@@ -10803,7 +10803,7 @@ operating_cashflow_reported_value:
     table: q
     expr: oancfy
   status:
-  - unvalidated
+  - approximated
 operating_profit_before_depr_amort:
   dataset: analyst4
   kind: MATRIX
@@ -12083,7 +12083,7 @@ fnd6_cptmfmq_actq:
     table: q
     item: actq
   status:
-  - unvalidated
+  - replicated
 fnd6_cptmfmq_atq:
   dataset: fundamental6
   kind: MATRIX
@@ -12092,7 +12092,7 @@ fnd6_cptmfmq_atq:
     table: q
     item: atq
   status:
-  - unvalidated
+  - replicated
 fnd6_cptmfmq_ceqq:
   dataset: fundamental6
   kind: MATRIX
@@ -12101,7 +12101,7 @@ fnd6_cptmfmq_ceqq:
     table: q
     item: ceqq
   status:
-  - unvalidated
+  - replicated
 fnd6_cptmfmq_dlttq:
   dataset: fundamental6
   kind: MATRIX
@@ -12110,7 +12110,7 @@ fnd6_cptmfmq_dlttq:
     table: q
     item: dlttq
   status:
-  - unvalidated
+  - replicated
 fnd6_cptmfmq_dpq:
   dataset: fundamental6
   kind: MATRIX
@@ -12119,7 +12119,7 @@ fnd6_cptmfmq_dpq:
     table: q
     item: dpq
   status:
-  - unvalidated
+  - replicated
 fnd6_cptmfmq_lctq:
   dataset: fundamental6
   kind: MATRIX
@@ -12128,7 +12128,7 @@ fnd6_cptmfmq_lctq:
     table: q
     item: lctq
   status:
-  - unvalidated
+  - replicated
 fnd6_cptmfmq_oibdpq:
   dataset: fundamental6
   kind: MATRIX
@@ -12137,7 +12137,7 @@ fnd6_cptmfmq_oibdpq:
     table: q
     item: oibdpq
   status:
-  - unvalidated
+  - replicated
 fnd6_cptmfmq_opepsq:
   dataset: fundamental6
   kind: MATRIX
@@ -12146,7 +12146,7 @@ fnd6_cptmfmq_opepsq:
     table: q
     item: opepsq
   status:
-  - unvalidated
+  - replicated
 fnd6_cptmfmq_saleq:
   dataset: fundamental6
   kind: MATRIX
@@ -12155,7 +12155,7 @@ fnd6_cptmfmq_saleq:
     table: q
     item: saleq
   status:
-  - unvalidated
+  - replicated
 fnd6_cptnewqeventv110_actq:
   dataset: fundamental6
   kind: VECTOR
@@ -13666,7 +13666,7 @@ fnd6_mfma1_aoloch:
     table: a
     item: aoloch
   status:
-  - unvalidated
+  - approximated
 fnd6_mfma1_apalch:
   dataset: fundamental6
   kind: MATRIX
@@ -13675,7 +13675,7 @@ fnd6_mfma1_apalch:
     table: a
     item: apalch
   status:
-  - unvalidated
+  - approximated
 fnd6_mfma1_at:
   dataset: fundamental6
   kind: MATRIX
@@ -13684,7 +13684,7 @@ fnd6_mfma1_at:
     table: a
     item: at
   status:
-  - unvalidated
+  - approximated
 fnd6_mfma1_capx:
   dataset: fundamental6
   kind: MATRIX
@@ -13693,7 +13693,7 @@ fnd6_mfma1_capx:
     table: a
     item: capx
   status:
-  - unvalidated
+  - approximated
 fnd6_mfma1_csho:
   dataset: fundamental6
   kind: MATRIX
@@ -13702,7 +13702,7 @@ fnd6_mfma1_csho:
     table: a
     item: csho
   status:
-  - unvalidated
+  - approximated
 fnd6_mfma1_dp:
   dataset: fundamental6
   kind: MATRIX
@@ -13711,7 +13711,7 @@ fnd6_mfma1_dp:
     table: a
     item: dp
   status:
-  - unvalidated
+  - approximated
 fnd6_mfma1_dpc:
   dataset: fundamental6
   kind: MATRIX
@@ -13720,7 +13720,7 @@ fnd6_mfma1_dpc:
     table: a
     item: dpc
   status:
-  - unvalidated
+  - approximated
 fnd6_mfma1_invch:
   dataset: fundamental6
   kind: MATRIX
@@ -13729,7 +13729,7 @@ fnd6_mfma1_invch:
     table: a
     item: invch
   status:
-  - unvalidated
+  - approximated
 fnd6_mfma2_oancf:
   dataset: fundamental6
   kind: MATRIX
@@ -13738,7 +13738,7 @@ fnd6_mfma2_oancf:
     table: a
     item: oancf
   status:
-  - unvalidated
+  - approximated
 fnd6_mfma2_opeps:
   dataset: fundamental6
   kind: MATRIX
@@ -13747,7 +13747,7 @@ fnd6_mfma2_opeps:
     table: a
     item: opeps
   status:
-  - unvalidated
+  - approximated
 fnd6_mfma2_recch:
   dataset: fundamental6
   kind: MATRIX
@@ -13756,7 +13756,7 @@ fnd6_mfma2_recch:
     table: a
     item: recch
   status:
-  - unvalidated
+  - approximated
 fnd6_mfma2_revt:
   dataset: fundamental6
   kind: MATRIX
@@ -13765,7 +13765,7 @@ fnd6_mfma2_revt:
     table: a
     item: revt
   status:
-  - unvalidated
+  - approximated
 fnd6_mfma2_txach:
   dataset: fundamental6
   kind: MATRIX
@@ -13774,7 +13774,7 @@ fnd6_mfma2_txach:
     table: a
     item: txach
   status:
-  - unvalidated
+  - approximated
 fnd6_mfmq_cheq:
   dataset: fundamental6
   kind: MATRIX
@@ -13783,7 +13783,7 @@ fnd6_mfmq_cheq:
     table: q
     item: cheq
   status:
-  - unvalidated
+  - replicated
 fnd6_mfmq_cogsq:
   dataset: fundamental6
   kind: MATRIX
@@ -13792,7 +13792,7 @@ fnd6_mfmq_cogsq:
     table: q
     item: cogsq
   status:
-  - unvalidated
+  - replicated
 fnd6_mfmq_cshprq:
   dataset: fundamental6
   kind: MATRIX
@@ -13801,7 +13801,7 @@ fnd6_mfmq_cshprq:
     table: q
     item: cshprq
   status:
-  - unvalidated
+  - replicated
 fnd6_mfmq_dlcq:
   dataset: fundamental6
   kind: MATRIX
@@ -13810,7 +13810,7 @@ fnd6_mfmq_dlcq:
     table: q
     item: dlcq
   status:
-  - unvalidated
+  - replicated
 fnd6_mfmq_ibcomq:
   dataset: fundamental6
   kind: MATRIX
@@ -13819,7 +13819,7 @@ fnd6_mfmq_ibcomq:
     table: q
     item: ibcomq
   status:
-  - unvalidated
+  - replicated
 fnd6_mfmq_mibtq:
   dataset: fundamental6
   kind: MATRIX
@@ -13828,7 +13828,7 @@ fnd6_mfmq_mibtq:
     table: q
     item: mibtq
   status:
-  - unvalidated
+  - replicated
 fnd6_mfmq_piq:
   dataset: fundamental6
   kind: MATRIX
@@ -13837,7 +13837,7 @@ fnd6_mfmq_piq:
     table: q
     item: piq
   status:
-  - unvalidated
+  - replicated
 fnd6_mibn:
   dataset: fundamental6
   kind: MATRIX
