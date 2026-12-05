@@ -10,11 +10,22 @@ from dataclasses import replace
 from pathlib import Path
 
 from alphalab.fields.field_map import FIELD_MAP_PATH, FieldSpec, dump_field_map, load_field_map
+from alphalab.sim.settings import CONFIG_DIR
 
 IBES_MEASURES = {"EPS", "BPS", "CPS", "CPX", "CSH", "DPS", "EBI", "EBS", "EBT", "ENT", "FFO", "GPS", "GRM",
                  "NAV", "NDT", "NET", "OPR", "PRE", "ROA", "ROE", "SAL"}
 
-M3_DATASETS = ("fundamental6", "analyst4", "model51")
+M3_DATASETS = ("fundamental6", "analyst4", "model51", "fundamental2")
+FND2_MAP_PATH = CONFIG_DIR / "fnd2_compustat.yaml"
+
+
+def load_fnd2_map(path: Path = FND2_MAP_PATH) -> dict[str, dict]:
+    """fundamental2 id -> {table, item, match}: the as-reported footnote fields that equal a Compustat item."""
+    import yaml
+
+    if not path.exists():
+        return {}
+    return yaml.safe_load(path.read_text(encoding="utf-8")) or {}
 
 TOKEN_MAP = {"eps": "EPS", "epsr": "GPS", "ptp": "PRE", "netprofit": "NET", "ebit": "EBI", "ebitda": "EBT",
              "bvps": "BPS", "netdebt": "NDT", "capex": "CPX", "cfps": "CPS", "dps": "DPS", "sales": "SAL",
@@ -177,7 +188,8 @@ def _fundamental(fid: str, kind: str, snap: dict[str, set[str]]) -> tuple[str, d
 
 
 def seed_field_map(catalog_csv: Path, ibes_measures: set[str],
-                   snapshot_items: dict[str, set[str]]) -> dict[str, FieldSpec]:
+                   snapshot_items: dict[str, set[str]], fnd2_map: dict[str, dict] | None = None) -> dict[str, FieldSpec]:
+    fnd2 = load_fnd2_map() if fnd2_map is None else fnd2_map
     out: dict[str, FieldSpec] = {}
     with open(catalog_csv, newline="", encoding="utf-8") as f:
         for row in csv.DictReader(f):
@@ -192,6 +204,9 @@ def seed_field_map(catalog_csv: Path, ibes_measures: set[str],
                 history = ()  # Compustat-backed, like fundamental6
             elif ds == "analyst4" and kind == "MATRIX":
                 family, params = _analyst(fid, row.get("description") or "", ibes_measures)
+            elif ds == "fundamental2" and kind == "MATRIX" and (m := fnd2.get(fid)) \
+                    and m["item"] in snapshot_items.get(m["table"], set()):
+                family, params = "compustat_item", {"table": m["table"], "item": m["item"]}
             elif ds == "model51" and (mt := _RISK.match(fid)):
                 family = "risk"
                 kind_ = _RISK_KIND[mt.group(1)]

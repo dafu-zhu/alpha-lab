@@ -34,6 +34,9 @@ ROWS = [
     ("fnd6_newa2v1300_acdo", "fundamental6", "MATRIX"),
     ("fnd6_newa1v1300_zzz", "fundamental6", "MATRIX"),
     ("fnd6_cptmfmq_atq", "fundamental6", "MATRIX"),
+    ("fn_liab_fair_val_l1_a", "fundamental2", "MATRIX"),
+    ("fn_comp_opt_q", "fundamental2", "MATRIX"),
+    ("fn_unmapped_a", "fundamental2", "MATRIX"),
     ("fnd6_mfmq_ibq", "fundamental6", "MATRIX"),
     ("fnd6_mfma1_ib", "fundamental6", "MATRIX"),
     ("fnd6_mfma2_zzz", "fundamental6", "MATRIX"),
@@ -58,8 +61,10 @@ def seeded(tmp_path):
     lines = ["id,description,dataset.id,type,alphaCount"]
     lines += [f"{i},{DESC},{d},{t},7" for i, d, t in ROWS]
     csv.write_text("\n".join(lines), encoding="utf-8")
-    items = {"q": {"ibq", "atq", "oiadpq", "oancfy"}, "a": {"acdo", "ib", "oiadp"}}
-    return seed_field_map(csv, IBES_MEASURES, items)
+    items = {"q": {"ibq", "atq", "oiadpq", "oancfy"}, "a": {"acdo", "ib", "oiadp", "lqpl1"}}
+    fnd2 = {"fn_liab_fair_val_l1_a": {"table": "a", "item": "lqpl1", "match": "name"},
+            "fn_comp_opt_q": {"table": "q", "item": "zzzq", "match": "value"}}
+    return seed_field_map(csv, IBES_MEASURES, items, fnd2)
 
 
 def _spec(**kw):
@@ -152,7 +157,7 @@ def test_plan_statuses(tmp_path):
 
 def test_seed_skips_non_m3_datasets(seeded):
     assert "country" not in seeded and "close" not in seeded
-    assert {s.dataset for s in seeded.values()} == {"fundamental6", "analyst4", "model51"}
+    assert {s.dataset for s in seeded.values()} == {"fundamental6", "analyst4", "model51", "fundamental2"}
 
 
 def _seed_rows(tmp_path, rows):
@@ -262,3 +267,19 @@ def test_seed_analyst4_actuals_come_from_compustat(seeded):
     # no Compustat item for the measure here: back to the IBES actual (or brain_only), history_only kept
     assert seeded["anl4_af_div_value"].status[-1] == "history_only"
     assert seeded["anl4_eps_quarterly_value"].family == "ibes_actual"  # epspxq not among this fixture's items
+
+
+def test_seed_maps_fundamental2_fields_to_their_compustat_item(seeded):
+    """fundamental2 (as-reported footnotes): ids in the crosswalk whose item is in the Snapshot table."""
+    s = seeded["fn_liab_fair_val_l1_a"]
+    assert (s.dataset, s.family, s.params) == ("fundamental2", "compustat_item", {"table": "a", "item": "lqpl1"})
+    assert family_key(s)[:2] == ("fundamental2", "compustat_item")  # validated apart from fundamental6
+    assert seeded["fn_comp_opt_q"].family == "brain_only"  # item not in the quarterly Snapshot table
+    assert seeded["fn_unmapped_a"].family == "brain_only"
+
+
+def test_fnd2_crosswalk_config_loads():
+    from alphalab.fields.seed import load_fnd2_map
+
+    m = load_fnd2_map()
+    assert m and all(v["table"] in ("a", "q") and v["item"] for v in m.values())

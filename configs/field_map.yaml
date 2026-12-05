@@ -11567,6 +11567,5822 @@ total_goodwill_reported_value:
     expr: gdwlq
   status:
   - approximated
+accrued_liabilities_total:
+  dataset: fundamental2
+  kind: MATRIX
+  family: brain_only
+  params: {}
+  status:
+  - brain_only
+accrued_liabilities_total_2:
+  dataset: fundamental2
+  kind: MATRIX
+  family: brain_only
+  params: {}
+  status:
+  - brain_only
+accumulated_amortization_customer_intangibles:
+  dataset: fundamental2
+  kind: MATRIX
+  family: brain_only
+  params: {}
+  status:
+  - brain_only
+accumulated_amortization_customer_intangibles_2:
+  dataset: fundamental2
+  kind: MATRIX
+  family: brain_only
+  params: {}
+  status:
+  - brain_only
+accumulated_amortization_finite_intangibles:
+  dataset: fundamental2
+  kind: MATRIX
+  family: brain_only
+  params: {}
+  status:
+  - brain_only
+accumulated_depreciation_depletion_amortization_ppne:
+  dataset: fundamental2
+  kind: MATRIX
+  family: compustat_item
+  params:
+    table: a
+    item: dpact
+  status:
+  - unvalidated
+accumulated_oci_net_of_tax_value:
+  dataset: fundamental2
+  kind: MATRIX
+  family: compustat_item
+  params:
+    table: a
+    item: acominc
+  status:
+  - unvalidated
+acquired_cash_equivalents_business_combination:
+  dataset: fundamental2
+  kind: MATRIX
+  family: brain_only
+  params: {}
+  status:
+  - brain_only
+acquired_finite_intangible_assets:
+  dataset: fundamental2
+  kind: MATRIX
+  family: brain_only
+  params: {}
+  status:
+  - brain_only
+acquired_finite_intangible_assets_total:
+  dataset: fundamental2
+  kind: MATRIX
+  family: brain_only
+  params: {}
+  status:
+  - brain_only
+acquired_goodwill_value:
+  dataset: fundamental2
+  kind: MATRIX
+  family: brain_only
+  params: {}
+  status:
+  - brain_only
+acquired_intangible_avg_useful_life:
+  dataset: fundamental2
+  kind: MATRIX
+  family: brain_only
+  params: {}
+  status:
+  - brain_only
+acquired_property_equipment_value:
+  dataset: fundamental2
+  kind: MATRIX
+  family: brain_only
+  params: {}
+  status:
+  - brain_only
+acquisition_assets_property_plant_equipment:
+  dataset: fundamental2
+  kind: MATRIX
+  family: brain_only
+  params: {}
+  status:
+  - brain_only
+acquisition_goodwill_amount:
+  dataset: fundamental2
+  kind: MATRIX
+  family: brain_only
+  params: {}
+  status:
+  - brain_only
+acquisition_identifiable_assets_recognized:
+  dataset: fundamental2
+  kind: MATRIX
+  family: brain_only
+  params: {}
+  status:
+  - brain_only
+acquisition_liabilities_assumed:
+  dataset: fundamental2
+  kind: MATRIX
+  family: brain_only
+  params: {}
+  status:
+  - brain_only
+acquisition_proforma_revenue:
+  dataset: fundamental2
+  kind: MATRIX
+  family: compustat_item
+  params:
+    table: a
+    item: salepfc
+  status:
+  - unvalidated
+acquisition_related_costs_expense:
+  dataset: fundamental2
+  kind: MATRIX
+  family: brain_only
+  params: {}
+  status:
+  - brain_only
+acquisition_related_expenses:
+  dataset: fundamental2
+  kind: MATRIX
+  family: brain_only
+  params: {}
+  status:
+  - brain_only
+acquisition_total_purchase_price:
+  dataset: fundamental2
+  kind: MATRIX
+  family: brain_only
+  params: {}
+  status:
+  - brain_only
+acquisition_total_purchase_value:
+  dataset: fundamental2
+  kind: MATRIX
+  family: brain_only
+  params: {}
+  status:
+  - brain_only
+actual_return_on_pension_plan_assets:
+  dataset: fundamental2
+  kind: MATRIX
+  family: brain_only
+  params: {}
+  status:
+  - brain_only
+afss_accumulated_oci_adjustment_net_tax:
+  dataset: fundamental2
+  kind: MATRIX
+  family: brain_only
+  params: {}
+  status:
+  - brain_only
+allocated_sbp_expense_rsu:
+  dataset: fundamental2
+  kind: MATRIX
+  family: brain_only
+  params: {}
+  status:
+  - brain_only
+allocated_sbp_expense_stock_options:
+  dataset: fundamental2
+  kind: MATRIX
+  family: brain_only
+  params: {}
+  status:
+  - brain_only
+allocated_sbp_expense_total:
+  dataset: fundamental2
+  kind: MATRIX
+  family: compustat_item
+  params:
+    table: a
+    item: stkco
+  status:
+  - unvalidated
+allowance_for_doubtful_accounts_2:
+  dataset: fundamental2
+  kind: MATRIX
+  family: brain_only
+  params: {}
+  status:
+  - brain_only
+amortized_cost_available_securities:
+  dataset: fundamental2
+  kind: MATRIX
+  family: brain_only
+  params: {}
+  status:
+  - brain_only
+annual_deferred_income_tax_expense:
+  dataset: fundamental2
+  kind: MATRIX
+  family: brain_only
+  params: {}
+  status:
+  - brain_only
+annual_intangible_amortization_expense_second_year:
+  dataset: fundamental2
+  kind: MATRIX
+  family: brain_only
+  params: {}
+  status:
+  - brain_only
+annual_intangible_assets_net_carrying_value:
+  dataset: fundamental2
+  kind: MATRIX
+  family: brain_only
+  params: {}
+  status:
+  - brain_only
+antidilutive_securities_eps_exclusion_count:
+  dataset: fundamental2
+  kind: MATRIX
+  family: brain_only
+  params: {}
+  status:
+  - brain_only
+antidilutive_securities_excluded_eps:
+  dataset: fundamental2
+  kind: MATRIX
+  family: brain_only
+  params: {}
+  status:
+  - brain_only
+antidilutive_stock_options_excluded_eps:
+  dataset: fundamental2
+  kind: MATRIX
+  family: brain_only
+  params: {}
+  status:
+  - brain_only
+antidilutive_stock_options_excluded_eps_2:
+  dataset: fundamental2
+  kind: MATRIX
+  family: brain_only
+  params: {}
+  status:
+  - brain_only
+assets_fair_value_lvl1:
+  dataset: fundamental2
+  kind: MATRIX
+  family: brain_only
+  params: {}
+  status:
+  - brain_only
+assets_fair_value_lvl2:
+  dataset: fundamental2
+  kind: MATRIX
+  family: brain_only
+  params: {}
+  status:
+  - brain_only
+authorized_exercisable_options_count_price_range:
+  dataset: fundamental2
+  kind: MATRIX
+  family: brain_only
+  params: {}
+  status:
+  - brain_only
+authorized_option_shares_outstanding_count:
+  dataset: fundamental2
+  kind: MATRIX
+  family: brain_only
+  params: {}
+  status:
+  - brain_only
+authorized_share_award_total:
+  dataset: fundamental2
+  kind: MATRIX
+  family: brain_only
+  params: {}
+  status:
+  - brain_only
+authorized_stock_buyback_amount:
+  dataset: fundamental2
+  kind: MATRIX
+  family: brain_only
+  params: {}
+  status:
+  - brain_only
+authorized_stock_repurchase_amount:
+  dataset: fundamental2
+  kind: MATRIX
+  family: brain_only
+  params: {}
+  status:
+  - brain_only
+available_debt_securities_value:
+  dataset: fundamental2
+  kind: MATRIX
+  family: brain_only
+  params: {}
+  status:
+  - brain_only
+available_for_sale_securities_amortized_cost:
+  dataset: fundamental2
+  kind: MATRIX
+  family: brain_only
+  params: {}
+  status:
+  - brain_only
+available_for_sale_securities_oci_adjustment:
+  dataset: fundamental2
+  kind: MATRIX
+  family: brain_only
+  params: {}
+  status:
+  - brain_only
+available_for_sale_securities_oci_net:
+  dataset: fundamental2
+  kind: MATRIX
+  family: compustat_item
+  params:
+    table: a
+    item: cisecgl
+  status:
+  - unvalidated
+available_for_sale_securities_value:
+  dataset: fundamental2
+  kind: MATRIX
+  family: brain_only
+  params: {}
+  status:
+  - brain_only
+available_for_sale_securities_value_2:
+  dataset: fundamental2
+  kind: MATRIX
+  family: brain_only
+  params: {}
+  status:
+  - brain_only
+avg_grant_date_fair_value_forfeited_equity_awards:
+  dataset: fundamental2
+  kind: MATRIX
+  family: brain_only
+  params: {}
+  status:
+  - brain_only
+benefit_obligation_interest_cost_change:
+  dataset: fundamental2
+  kind: MATRIX
+  family: brain_only
+  params: {}
+  status:
+  - brain_only
+benefit_obligation_service_cost_change:
+  dataset: fundamental2
+  kind: MATRIX
+  family: brain_only
+  params: {}
+  status:
+  - brain_only
+benefits_paid_defined_benefit_plan:
+  dataset: fundamental2
+  kind: MATRIX
+  family: brain_only
+  params: {}
+  status:
+  - brain_only
+benefits_paid_defined_benefit_plan_assets:
+  dataset: fundamental2
+  kind: MATRIX
+  family: brain_only
+  params: {}
+  status:
+  - brain_only
+business_acquisition_payments_net:
+  dataset: fundamental2
+  kind: MATRIX
+  family: compustat_item
+  params:
+    table: a
+    item: aqc
+  status:
+  - unvalidated
+business_acquisition_total_payment:
+  dataset: fundamental2
+  kind: MATRIX
+  family: brain_only
+  params: {}
+  status:
+  - brain_only
+capital_lease_liability_balance:
+  dataset: fundamental2
+  kind: MATRIX
+  family: brain_only
+  params: {}
+  status:
+  - brain_only
+capital_lease_minimum_payment_due_thereafter:
+  dataset: fundamental2
+  kind: MATRIX
+  family: brain_only
+  params: {}
+  status:
+  - brain_only
+capital_lease_minimum_payment_year_three:
+  dataset: fundamental2
+  kind: MATRIX
+  family: compustat_item
+  params:
+    table: a
+    item: cld3
+  status:
+  - unvalidated
+capital_lease_obligation_total:
+  dataset: fundamental2
+  kind: MATRIX
+  family: brain_only
+  params: {}
+  status:
+  - brain_only
+capital_leases_min_payments_4y:
+  dataset: fundamental2
+  kind: MATRIX
+  family: compustat_item
+  params:
+    table: a
+    item: cld4
+  status:
+  - unvalidated
+capitalized_software_gross_value:
+  dataset: fundamental2
+  kind: MATRIX
+  family: brain_only
+  params: {}
+  status:
+  - brain_only
+common_shares_outstanding_total:
+  dataset: fundamental2
+  kind: MATRIX
+  family: brain_only
+  params: {}
+  status:
+  - brain_only
+common_stock_buyback_payments:
+  dataset: fundamental2
+  kind: MATRIX
+  family: compustat_item
+  params:
+    table: a
+    item: prstkc
+  status:
+  - unvalidated
+common_stock_issuance_proceeds:
+  dataset: fundamental2
+  kind: MATRIX
+  family: compustat_item
+  params:
+    table: a
+    item: sstk
+  status:
+  - unvalidated
+common_stock_issuance_proceeds_2:
+  dataset: fundamental2
+  kind: MATRIX
+  family: compustat_item
+  params:
+    table: a
+    item: sstk
+  status:
+  - unvalidated
+common_stock_repurchase_payment:
+  dataset: fundamental2
+  kind: MATRIX
+  family: brain_only
+  params: {}
+  status:
+  - brain_only
+common_stock_shares_outstanding_count:
+  dataset: fundamental2
+  kind: MATRIX
+  family: compustat_item
+  params:
+    table: a
+    item: csho
+  status:
+  - unvalidated
+comprehensive_income_net_tax:
+  dataset: fundamental2
+  kind: MATRIX
+  family: compustat_item
+  params:
+    table: a
+    item: ciother
+  status:
+  - unvalidated
+comprehensive_income_net_tax_value:
+  dataset: fundamental2
+  kind: MATRIX
+  family: brain_only
+  params: {}
+  status:
+  - brain_only
+contingent_consideration_liability_acquisition:
+  dataset: fundamental2
+  kind: MATRIX
+  family: compustat_item
+  params:
+    table: a
+    item: lul3
+  status:
+  - unvalidated
+contingent_merger_liability:
+  dataset: fundamental2
+  kind: MATRIX
+  family: compustat_item
+  params:
+    table: a
+    item: lul3
+  status:
+  - unvalidated
+credit_facility_max_borrowing:
+  dataset: fundamental2
+  kind: MATRIX
+  family: brain_only
+  params: {}
+  status:
+  - brain_only
+credit_facility_max_borrowing_2:
+  dataset: fundamental2
+  kind: MATRIX
+  family: brain_only
+  params: {}
+  status:
+  - brain_only
+credit_facility_outstanding_amount:
+  dataset: fundamental2
+  kind: MATRIX
+  family: brain_only
+  params: {}
+  status:
+  - brain_only
+credit_facility_outstanding_balance:
+  dataset: fundamental2
+  kind: MATRIX
+  family: brain_only
+  params: {}
+  status:
+  - brain_only
+credit_facility_remaining_borrowing_capacity:
+  dataset: fundamental2
+  kind: MATRIX
+  family: brain_only
+  params: {}
+  status:
+  - brain_only
+credit_facility_remaining_capacity:
+  dataset: fundamental2
+  kind: MATRIX
+  family: brain_only
+  params: {}
+  status:
+  - brain_only
+credit_line_proceeds_total:
+  dataset: fundamental2
+  kind: MATRIX
+  family: brain_only
+  params: {}
+  status:
+  - brain_only
+cumulative_cash_flow_hedge_gain_loss_net_tax:
+  dataset: fundamental2
+  kind: MATRIX
+  family: brain_only
+  params: {}
+  status:
+  - brain_only
+cumulative_oci_cash_flow_hedge_net:
+  dataset: fundamental2
+  kind: MATRIX
+  family: brain_only
+  params: {}
+  status:
+  - brain_only
+current_accrued_liabilities:
+  dataset: fundamental2
+  kind: MATRIX
+  family: brain_only
+  params: {}
+  status:
+  - brain_only
+current_accrued_liabilities_total:
+  dataset: fundamental2
+  kind: MATRIX
+  family: brain_only
+  params: {}
+  status:
+  - brain_only
+current_federal_tax_expense_amount:
+  dataset: fundamental2
+  kind: MATRIX
+  family: brain_only
+  params: {}
+  status:
+  - brain_only
+current_foreign_tax_expense_value:
+  dataset: fundamental2
+  kind: MATRIX
+  family: compustat_item
+  params:
+    table: a
+    item: txfo
+  status:
+  - unvalidated
+current_income_tax_expense_amount:
+  dataset: fundamental2
+  kind: MATRIX
+  family: brain_only
+  params: {}
+  status:
+  - brain_only
+current_minimum_capital_lease_payment:
+  dataset: fundamental2
+  kind: MATRIX
+  family: brain_only
+  params: {}
+  status:
+  - brain_only
+current_minimum_operating_lease_payment:
+  dataset: fundamental2
+  kind: MATRIX
+  family: brain_only
+  params: {}
+  status:
+  - brain_only
+current_state_local_tax_expense_amount:
+  dataset: fundamental2
+  kind: MATRIX
+  family: brain_only
+  params: {}
+  status:
+  - brain_only
+customer_related_intangibles_gross_value:
+  dataset: fundamental2
+  kind: MATRIX
+  family: brain_only
+  params: {}
+  status:
+  - brain_only
+db_plan_actuarial_gain_loss:
+  dataset: fundamental2
+  kind: MATRIX
+  family: brain_only
+  params: {}
+  status:
+  - brain_only
+db_plan_amortization_prior_service_credit:
+  dataset: fundamental2
+  kind: MATRIX
+  family: brain_only
+  params: {}
+  status:
+  - brain_only
+db_plan_future_payments_year4:
+  dataset: fundamental2
+  kind: MATRIX
+  family: brain_only
+  params: {}
+  status:
+  - brain_only
+db_plan_periodic_benefit_cost:
+  dataset: fundamental2
+  kind: MATRIX
+  family: brain_only
+  params: {}
+  status:
+  - brain_only
+debt_basis_spread_variable_rate:
+  dataset: fundamental2
+  kind: MATRIX
+  family: brain_only
+  params: {}
+  status:
+  - brain_only
+debt_carrying_amount_total:
+  dataset: fundamental2
+  kind: MATRIX
+  family: compustat_item
+  params:
+    table: a
+    item: dtep
+  status:
+  - unvalidated
+debt_carrying_value:
+  dataset: fundamental2
+  kind: MATRIX
+  family: brain_only
+  params: {}
+  status:
+  - brain_only
+debt_effective_interest_rate_pct:
+  dataset: fundamental2
+  kind: MATRIX
+  family: brain_only
+  params: {}
+  status:
+  - brain_only
+debt_effective_interest_rate_percent:
+  dataset: fundamental2
+  kind: MATRIX
+  family: brain_only
+  params: {}
+  status:
+  - brain_only
+debt_extinguishment_gain_loss_total:
+  dataset: fundamental2
+  kind: MATRIX
+  family: brain_only
+  params: {}
+  status:
+  - brain_only
+debt_extinguishment_gain_loss_value:
+  dataset: fundamental2
+  kind: MATRIX
+  family: brain_only
+  params: {}
+  status:
+  - brain_only
+debt_instrument_face_value:
+  dataset: fundamental2
+  kind: MATRIX
+  family: brain_only
+  params: {}
+  status:
+  - brain_only
+debt_instrument_interest_rate_percent:
+  dataset: fundamental2
+  kind: MATRIX
+  family: brain_only
+  params: {}
+  status:
+  - brain_only
+debt_issuance_costs_expense:
+  dataset: fundamental2
+  kind: MATRIX
+  family: compustat_item
+  params:
+    table: a
+    item: dtep
+  status:
+  - unvalidated
+debt_issuance_costs_total:
+  dataset: fundamental2
+  kind: MATRIX
+  family: brain_only
+  params: {}
+  status:
+  - brain_only
+debt_issuance_proceeds:
+  dataset: fundamental2
+  kind: MATRIX
+  family: compustat_item
+  params:
+    table: a
+    item: dltis
+  status:
+  - unvalidated
+debt_issuance_proceeds_2:
+  dataset: fundamental2
+  kind: MATRIX
+  family: compustat_item
+  params:
+    table: a
+    item: dtep
+  status:
+  - unvalidated
+debt_maturities_repayments_next12m:
+  dataset: fundamental2
+  kind: MATRIX
+  family: brain_only
+  params: {}
+  status:
+  - brain_only
+debt_maturities_repayments_year2:
+  dataset: fundamental2
+  kind: MATRIX
+  family: compustat_item
+  params:
+    table: a
+    item: dxd5
+  status:
+  - unvalidated
+debt_principal_due_year_five:
+  dataset: fundamental2
+  kind: MATRIX
+  family: brain_only
+  params: {}
+  status:
+  - brain_only
+debt_repayment_year_three:
+  dataset: fundamental2
+  kind: MATRIX
+  family: brain_only
+  params: {}
+  status:
+  - brain_only
+debt_repayments_total:
+  dataset: fundamental2
+  kind: MATRIX
+  family: brain_only
+  params: {}
+  status:
+  - brain_only
+debt_repayments_total_2:
+  dataset: fundamental2
+  kind: MATRIX
+  family: compustat_item
+  params:
+    table: a
+    item: dltr
+  status:
+  - unvalidated
+debt_securities_available_for_sale:
+  dataset: fundamental2
+  kind: MATRIX
+  family: brain_only
+  params: {}
+  status:
+  - brain_only
+debt_stated_interest_rate_pct:
+  dataset: fundamental2
+  kind: MATRIX
+  family: brain_only
+  params: {}
+  status:
+  - brain_only
+debt_unamortized_discount_premium_net_value:
+  dataset: fundamental2
+  kind: MATRIX
+  family: brain_only
+  params: {}
+  status:
+  - brain_only
+deferred_federal_income_tax_expense:
+  dataset: fundamental2
+  kind: MATRIX
+  family: compustat_item
+  params:
+    table: a
+    item: txdfed
+  status:
+  - unvalidated
+deferred_foreign_tax_expense:
+  dataset: fundamental2
+  kind: MATRIX
+  family: compustat_item
+  params:
+    table: a
+    item: txdfo
+  status:
+  - unvalidated
+deferred_income_tax_expense_amount:
+  dataset: fundamental2
+  kind: MATRIX
+  family: brain_only
+  params: {}
+  status:
+  - brain_only
+deferred_local_income_tax_expense:
+  dataset: fundamental2
+  kind: MATRIX
+  family: compustat_item
+  params:
+    table: a
+    item: txds
+  status:
+  - unvalidated
+deferred_tax_assets_compensation_benefits:
+  dataset: fundamental2
+  kind: MATRIX
+  family: brain_only
+  params: {}
+  status:
+  - brain_only
+deferred_tax_assets_credit_carryforward:
+  dataset: fundamental2
+  kind: MATRIX
+  family: brain_only
+  params: {}
+  status:
+  - brain_only
+deferred_tax_assets_expense_reserves:
+  dataset: fundamental2
+  kind: MATRIX
+  family: brain_only
+  params: {}
+  status:
+  - brain_only
+deferred_tax_assets_loss_carryforward:
+  dataset: fundamental2
+  kind: MATRIX
+  family: brain_only
+  params: {}
+  status:
+  - brain_only
+deferred_tax_assets_net_value:
+  dataset: fundamental2
+  kind: MATRIX
+  family: brain_only
+  params: {}
+  status:
+  - brain_only
+deferred_tax_assets_valuation_allowance_value:
+  dataset: fundamental2
+  kind: MATRIX
+  family: brain_only
+  params: {}
+  status:
+  - brain_only
+deferred_tax_liabilities_total_4:
+  dataset: fundamental2
+  kind: MATRIX
+  family: brain_only
+  params: {}
+  status:
+  - brain_only
+deferred_tax_liability_goodwill_intangibles:
+  dataset: fundamental2
+  kind: MATRIX
+  family: brain_only
+  params: {}
+  status:
+  - brain_only
+deferred_tax_liability_property_plant_equipment:
+  dataset: fundamental2
+  kind: MATRIX
+  family: brain_only
+  params: {}
+  status:
+  - brain_only
+defined_benefit_plan_asset_fair_value:
+  dataset: fundamental2
+  kind: MATRIX
+  family: brain_only
+  params: {}
+  status:
+  - brain_only
+defined_benefit_plan_interest_cost:
+  dataset: fundamental2
+  kind: MATRIX
+  family: brain_only
+  params: {}
+  status:
+  - brain_only
+defined_benefit_plan_obligation_value:
+  dataset: fundamental2
+  kind: MATRIX
+  family: brain_only
+  params: {}
+  status:
+  - brain_only
+defined_benefit_plan_service_cost:
+  dataset: fundamental2
+  kind: MATRIX
+  family: brain_only
+  params: {}
+  status:
+  - brain_only
+derivative_asset_fair_value:
+  dataset: fundamental2
+  kind: MATRIX
+  family: brain_only
+  params: {}
+  status:
+  - brain_only
+derivative_asset_fair_value_2:
+  dataset: fundamental2
+  kind: MATRIX
+  family: brain_only
+  params: {}
+  status:
+  - brain_only
+derivative_contract_notional_value:
+  dataset: fundamental2
+  kind: MATRIX
+  family: brain_only
+  params: {}
+  status:
+  - brain_only
+derivative_liability_fair_value:
+  dataset: fundamental2
+  kind: MATRIX
+  family: brain_only
+  params: {}
+  status:
+  - brain_only
+diluted_shares_outstanding_adjustment:
+  dataset: fundamental2
+  kind: MATRIX
+  family: brain_only
+  params: {}
+  status:
+  - brain_only
+diluted_shares_outstanding_adjustment_avg:
+  dataset: fundamental2
+  kind: MATRIX
+  family: brain_only
+  params: {}
+  status:
+  - brain_only
+domestic_assets_total_value:
+  dataset: fundamental2
+  kind: MATRIX
+  family: brain_only
+  params: {}
+  status:
+  - brain_only
+domestic_ebit_value:
+  dataset: fundamental2
+  kind: MATRIX
+  family: brain_only
+  params: {}
+  status:
+  - brain_only
+domestic_revenue_amount:
+  dataset: fundamental2
+  kind: MATRIX
+  family: brain_only
+  params: {}
+  status:
+  - brain_only
+domestic_revenue_total:
+  dataset: fundamental2
+  kind: MATRIX
+  family: brain_only
+  params: {}
+  status:
+  - brain_only
+doubtful_accounts_provision:
+  dataset: fundamental2
+  kind: MATRIX
+  family: brain_only
+  params: {}
+  status:
+  - brain_only
+doubtful_accounts_provision_2:
+  dataset: fundamental2
+  kind: MATRIX
+  family: brain_only
+  params: {}
+  status:
+  - brain_only
+doubtful_accounts_reserve_total:
+  dataset: fundamental2
+  kind: MATRIX
+  family: compustat_item
+  params:
+    table: a
+    item: recd
+  status:
+  - unvalidated
+doubtful_accounts_write_offs:
+  dataset: fundamental2
+  kind: MATRIX
+  family: compustat_item
+  params:
+    table: a
+    item: recd
+  status:
+  - unvalidated
+effective_tax_rate_continuing_ops:
+  dataset: fundamental2
+  kind: MATRIX
+  family: brain_only
+  params: {}
+  status:
+  - brain_only
+effective_tax_rate_continuing_ops_2:
+  dataset: fundamental2
+  kind: MATRIX
+  family: brain_only
+  params: {}
+  status:
+  - brain_only
+effective_tax_rate_reconciliation_credits:
+  dataset: fundamental2
+  kind: MATRIX
+  family: brain_only
+  params: {}
+  status:
+  - brain_only
+employee_compensation_benefit_liabilities:
+  dataset: fundamental2
+  kind: MATRIX
+  family: brain_only
+  params: {}
+  status:
+  - brain_only
+employee_compensation_liabilities:
+  dataset: fundamental2
+  kind: MATRIX
+  family: brain_only
+  params: {}
+  status:
+  - brain_only
+equipment_maximum_useful_life:
+  dataset: fundamental2
+  kind: MATRIX
+  family: brain_only
+  params: {}
+  status:
+  - brain_only
+equity_awards_granted_non_option_period:
+  dataset: fundamental2
+  kind: MATRIX
+  family: brain_only
+  params: {}
+  status:
+  - brain_only
+equity_awards_nonoption_forfeited_count:
+  dataset: fundamental2
+  kind: MATRIX
+  family: brain_only
+  params: {}
+  status:
+  - brain_only
+equity_awards_vested_avg_grant_fair_value:
+  dataset: fundamental2
+  kind: MATRIX
+  family: brain_only
+  params: {}
+  status:
+  - brain_only
+equity_awards_vested_count:
+  dataset: fundamental2
+  kind: MATRIX
+  family: brain_only
+  params: {}
+  status:
+  - brain_only
+equity_investment_ownership_percent:
+  dataset: fundamental2
+  kind: MATRIX
+  family: brain_only
+  params: {}
+  status:
+  - brain_only
+equity_investment_ownership_ratio:
+  dataset: fundamental2
+  kind: MATRIX
+  family: brain_only
+  params: {}
+  status:
+  - brain_only
+equity_method_investment_income:
+  dataset: fundamental2
+  kind: MATRIX
+  family: brain_only
+  params: {}
+  status:
+  - brain_only
+equity_method_investment_income_total:
+  dataset: fundamental2
+  kind: MATRIX
+  family: brain_only
+  params: {}
+  status:
+  - brain_only
+equity_method_investment_total:
+  dataset: fundamental2
+  kind: MATRIX
+  family: brain_only
+  params: {}
+  status:
+  - brain_only
+excess_tax_benefit_sbp_financing:
+  dataset: fundamental2
+  kind: MATRIX
+  family: brain_only
+  params: {}
+  status:
+  - brain_only
+excess_tax_benefit_share_comp_financing:
+  dataset: fundamental2
+  kind: MATRIX
+  family: brain_only
+  params: {}
+  status:
+  - brain_only
+excess_tax_benefit_share_comp_operating:
+  dataset: fundamental2
+  kind: MATRIX
+  family: brain_only
+  params: {}
+  status:
+  - brain_only
+excess_tax_benefit_share_comp_operating_2:
+  dataset: fundamental2
+  kind: MATRIX
+  family: brain_only
+  params: {}
+  status:
+  - brain_only
+exchange_rate_effect_cash_equivalents:
+  dataset: fundamental2
+  kind: MATRIX
+  family: compustat_item
+  params:
+    table: a
+    item: exre
+  status:
+  - unvalidated
+exchange_rate_effect_on_cash:
+  dataset: fundamental2
+  kind: MATRIX
+  family: compustat_item
+  params:
+    table: a
+    item: exre
+  status:
+  - unvalidated
+exercisable_option_award_count:
+  dataset: fundamental2
+  kind: MATRIX
+  family: brain_only
+  params: {}
+  status:
+  - brain_only
+exercisable_options_avg_exercise_price:
+  dataset: fundamental2
+  kind: MATRIX
+  family: brain_only
+  params: {}
+  status:
+  - brain_only
+exercisable_options_avg_exercise_price_2:
+  dataset: fundamental2
+  kind: MATRIX
+  family: brain_only
+  params: {}
+  status:
+  - brain_only
+exercisable_options_count:
+  dataset: fundamental2
+  kind: MATRIX
+  family: brain_only
+  params: {}
+  status:
+  - brain_only
+expected_benefit_payments_year2:
+  dataset: fundamental2
+  kind: MATRIX
+  family: brain_only
+  params: {}
+  status:
+  - brain_only
+expected_dividend_rate_share_award_valuation:
+  dataset: fundamental2
+  kind: MATRIX
+  family: brain_only
+  params: {}
+  status:
+  - brain_only
+expected_future_benefit_payment_year_three:
+  dataset: fundamental2
+  kind: MATRIX
+  family: brain_only
+  params: {}
+  status:
+  - brain_only
+expected_return_on_pension_plan_assets:
+  dataset: fundamental2
+  kind: MATRIX
+  family: brain_only
+  params: {}
+  status:
+  - brain_only
+face_value_debt_instrument:
+  dataset: fundamental2
+  kind: MATRIX
+  family: brain_only
+  params: {}
+  status:
+  - brain_only
+fair_value_derivative_liabilities:
+  dataset: fundamental2
+  kind: MATRIX
+  family: brain_only
+  params: {}
+  status:
+  - brain_only
+fair_value_liabilities_level_three:
+  dataset: fundamental2
+  kind: MATRIX
+  family: compustat_item
+  params:
+    table: a
+    item: aul3
+  status:
+  - unvalidated
+federal_income_tax_rate_statutory:
+  dataset: fundamental2
+  kind: MATRIX
+  family: brain_only
+  params: {}
+  status:
+  - brain_only
+federal_statutory_tax_rate:
+  dataset: fundamental2
+  kind: MATRIX
+  family: brain_only
+  params: {}
+  status:
+  - brain_only
+federal_tax_rate_income_tax_reconciliation:
+  dataset: fundamental2
+  kind: MATRIX
+  family: brain_only
+  params: {}
+  status:
+  - brain_only
+financing_costs_amortization:
+  dataset: fundamental2
+  kind: MATRIX
+  family: brain_only
+  params: {}
+  status:
+  - brain_only
+financing_costs_amortization_total:
+  dataset: fundamental2
+  kind: MATRIX
+  family: brain_only
+  params: {}
+  status:
+  - brain_only
+finite_intangibles_gross_value:
+  dataset: fundamental2
+  kind: MATRIX
+  family: brain_only
+  params: {}
+  status:
+  - brain_only
+fn_accrued_liab_a:
+  dataset: fundamental2
+  kind: MATRIX
+  family: brain_only
+  params: {}
+  status:
+  - brain_only
+fn_accrued_liab_curr_a:
+  dataset: fundamental2
+  kind: MATRIX
+  family: brain_only
+  params: {}
+  status:
+  - brain_only
+fn_accrued_liab_curr_q:
+  dataset: fundamental2
+  kind: MATRIX
+  family: brain_only
+  params: {}
+  status:
+  - brain_only
+fn_accrued_liab_q:
+  dataset: fundamental2
+  kind: MATRIX
+  family: brain_only
+  params: {}
+  status:
+  - brain_only
+fn_accum_depr_depletion_and_amortization_ppne_a:
+  dataset: fundamental2
+  kind: MATRIX
+  family: compustat_item
+  params:
+    table: a
+    item: dpact
+  status:
+  - unvalidated
+fn_accum_depr_depletion_and_amortization_ppne_q:
+  dataset: fundamental2
+  kind: MATRIX
+  family: compustat_item
+  params:
+    table: q
+    item: dpactq
+  status:
+  - unvalidated
+fn_accum_oth_income_loss_fx_adj_net_of_tax_a:
+  dataset: fundamental2
+  kind: MATRIX
+  family: compustat_item
+  params:
+    table: a
+    item: recta
+  status:
+  - unvalidated
+fn_accum_oth_income_loss_fx_adj_net_of_tax_q:
+  dataset: fundamental2
+  kind: MATRIX
+  family: compustat_item
+  params:
+    table: q
+    item: rectaq
+  status:
+  - unvalidated
+fn_accum_oth_income_loss_net_of_tax_a:
+  dataset: fundamental2
+  kind: MATRIX
+  family: compustat_item
+  params:
+    table: a
+    item: acominc
+  status:
+  - unvalidated
+fn_accum_oth_income_loss_net_of_tax_q:
+  dataset: fundamental2
+  kind: MATRIX
+  family: compustat_item
+  params:
+    table: q
+    item: acomincq
+  status:
+  - unvalidated
+fn_allocated_share_based_compensation_expense_a:
+  dataset: fundamental2
+  kind: MATRIX
+  family: compustat_item
+  params:
+    table: a
+    item: stkco
+  status:
+  - unvalidated
+fn_allocated_share_based_compensation_expense_q:
+  dataset: fundamental2
+  kind: MATRIX
+  family: compustat_item
+  params:
+    table: q
+    item: stkcoq
+  status:
+  - unvalidated
+fn_allowance_for_doubtful_accounts_receivable_a:
+  dataset: fundamental2
+  kind: MATRIX
+  family: compustat_item
+  params:
+    table: a
+    item: recd
+  status:
+  - unvalidated
+fn_allowance_for_doubtful_accounts_receivable_q:
+  dataset: fundamental2
+  kind: MATRIX
+  family: compustat_item
+  params:
+    table: q
+    item: recdq
+  status:
+  - unvalidated
+fn_amortization_of_intangible_assets_a:
+  dataset: fundamental2
+  kind: MATRIX
+  family: compustat_item
+  params:
+    table: a
+    item: am
+  status:
+  - unvalidated
+fn_amortization_of_intangible_assets_q:
+  dataset: fundamental2
+  kind: MATRIX
+  family: brain_only
+  params: {}
+  status:
+  - brain_only
+fn_antidilutive_securities_excl_from_eps_a:
+  dataset: fundamental2
+  kind: MATRIX
+  family: brain_only
+  params: {}
+  status:
+  - brain_only
+fn_antidilutive_securities_excl_from_eps_q:
+  dataset: fundamental2
+  kind: MATRIX
+  family: brain_only
+  params: {}
+  status:
+  - brain_only
+fn_assets_fair_val_a:
+  dataset: fundamental2
+  kind: MATRIX
+  family: compustat_item
+  params:
+    table: a
+    item: tfva
+  status:
+  - unvalidated
+fn_assets_fair_val_l1_a:
+  dataset: fundamental2
+  kind: MATRIX
+  family: compustat_item
+  params:
+    table: a
+    item: aqpl1
+  status:
+  - unvalidated
+fn_assets_fair_val_l1_q:
+  dataset: fundamental2
+  kind: MATRIX
+  family: compustat_item
+  params:
+    table: q
+    item: aqpl1q
+  status:
+  - unvalidated
+fn_assets_fair_val_l2_a:
+  dataset: fundamental2
+  kind: MATRIX
+  family: compustat_item
+  params:
+    table: a
+    item: aol2
+  status:
+  - unvalidated
+fn_assets_fair_val_l2_q:
+  dataset: fundamental2
+  kind: MATRIX
+  family: compustat_item
+  params:
+    table: q
+    item: aol2q
+  status:
+  - unvalidated
+fn_assets_fair_val_l3_a:
+  dataset: fundamental2
+  kind: MATRIX
+  family: compustat_item
+  params:
+    table: a
+    item: aul3
+  status:
+  - unvalidated
+fn_assets_fair_val_l3_q:
+  dataset: fundamental2
+  kind: MATRIX
+  family: compustat_item
+  params:
+    table: q
+    item: aul3q
+  status:
+  - unvalidated
+fn_assets_fair_val_q:
+  dataset: fundamental2
+  kind: MATRIX
+  family: compustat_item
+  params:
+    table: q
+    item: tfvaq
+  status:
+  - unvalidated
+fn_avg_diluted_sharesout_adj_a:
+  dataset: fundamental2
+  kind: MATRIX
+  family: brain_only
+  params: {}
+  status:
+  - brain_only
+fn_avg_diluted_sharesout_adj_q:
+  dataset: fundamental2
+  kind: MATRIX
+  family: brain_only
+  params: {}
+  status:
+  - brain_only
+fn_business_acq_ppne_a:
+  dataset: fundamental2
+  kind: MATRIX
+  family: compustat_item
+  params:
+    table: a
+    item: acqppe
+  status:
+  - unvalidated
+fn_business_acq_ppne_q:
+  dataset: fundamental2
+  kind: MATRIX
+  family: compustat_item
+  params:
+    table: q
+    item: capxy
+  status:
+  - unvalidated
+fn_business_combination_assets_aquired_goodwill_a:
+  dataset: fundamental2
+  kind: MATRIX
+  family: brain_only
+  params: {}
+  status:
+  - brain_only
+fn_business_combination_assets_aquired_goodwill_q:
+  dataset: fundamental2
+  kind: MATRIX
+  family: brain_only
+  params: {}
+  status:
+  - brain_only
+fn_business_combination_purchase_price_a:
+  dataset: fundamental2
+  kind: MATRIX
+  family: brain_only
+  params: {}
+  status:
+  - brain_only
+fn_business_combination_purchase_price_q:
+  dataset: fundamental2
+  kind: MATRIX
+  family: compustat_item
+  params:
+    table: q
+    item: aqcy
+  status:
+  - unvalidated
+fn_comp_fair_value_assumptions_weighted_avg_vol_rate_a:
+  dataset: fundamental2
+  kind: MATRIX
+  family: compustat_item
+  params:
+    table: a
+    item: optvol
+  status:
+  - unvalidated
+fn_comp_fair_value_assumptions_weighted_avg_vol_rate_q:
+  dataset: fundamental2
+  kind: MATRIX
+  family: compustat_item
+  params:
+    table: q
+    item: optvolq
+  status:
+  - unvalidated
+fn_comp_non_opt_forfeited_a:
+  dataset: fundamental2
+  kind: MATRIX
+  family: brain_only
+  params: {}
+  status:
+  - brain_only
+fn_comp_non_opt_forfeited_q:
+  dataset: fundamental2
+  kind: MATRIX
+  family: brain_only
+  params: {}
+  status:
+  - brain_only
+fn_comp_non_opt_grants_a:
+  dataset: fundamental2
+  kind: MATRIX
+  family: brain_only
+  params: {}
+  status:
+  - brain_only
+fn_comp_non_opt_grants_q:
+  dataset: fundamental2
+  kind: MATRIX
+  family: brain_only
+  params: {}
+  status:
+  - brain_only
+fn_comp_non_opt_nonvested_number_a:
+  dataset: fundamental2
+  kind: MATRIX
+  family: brain_only
+  params: {}
+  status:
+  - brain_only
+fn_comp_non_opt_nonvested_number_q:
+  dataset: fundamental2
+  kind: MATRIX
+  family: brain_only
+  params: {}
+  status:
+  - brain_only
+fn_comp_non_opt_vested_a:
+  dataset: fundamental2
+  kind: MATRIX
+  family: brain_only
+  params: {}
+  status:
+  - brain_only
+fn_comp_non_opt_vested_q:
+  dataset: fundamental2
+  kind: MATRIX
+  family: brain_only
+  params: {}
+  status:
+  - brain_only
+fn_comp_not_rec_a:
+  dataset: fundamental2
+  kind: MATRIX
+  family: brain_only
+  params: {}
+  status:
+  - brain_only
+fn_comp_not_rec_q:
+  dataset: fundamental2
+  kind: MATRIX
+  family: brain_only
+  params: {}
+  status:
+  - brain_only
+fn_comp_not_rec_stock_options_a:
+  dataset: fundamental2
+  kind: MATRIX
+  family: brain_only
+  params: {}
+  status:
+  - brain_only
+fn_comp_not_rec_stock_options_q:
+  dataset: fundamental2
+  kind: MATRIX
+  family: brain_only
+  params: {}
+  status:
+  - brain_only
+fn_comp_number_of_shares_authorized_a:
+  dataset: fundamental2
+  kind: MATRIX
+  family: brain_only
+  params: {}
+  status:
+  - brain_only
+fn_comp_number_of_shares_authorized_q:
+  dataset: fundamental2
+  kind: MATRIX
+  family: brain_only
+  params: {}
+  status:
+  - brain_only
+fn_comp_options_exercisable_number_a:
+  dataset: fundamental2
+  kind: MATRIX
+  family: compustat_item
+  params:
+    table: a
+    item: optex
+  status:
+  - unvalidated
+fn_comp_options_exercisable_number_q:
+  dataset: fundamental2
+  kind: MATRIX
+  family: brain_only
+  params: {}
+  status:
+  - brain_only
+fn_comp_options_exercisable_weighted_avg_a:
+  dataset: fundamental2
+  kind: MATRIX
+  family: compustat_item
+  params:
+    table: a
+    item: optprcwa
+  status:
+  - unvalidated
+fn_comp_options_exercisable_weighted_avg_q:
+  dataset: fundamental2
+  kind: MATRIX
+  family: brain_only
+  params: {}
+  status:
+  - brain_only
+fn_comp_options_exercises_weighted_avg_a:
+  dataset: fundamental2
+  kind: MATRIX
+  family: compustat_item
+  params:
+    table: a
+    item: optprcex
+  status:
+  - unvalidated
+fn_comp_options_exercises_weighted_avg_q:
+  dataset: fundamental2
+  kind: MATRIX
+  family: brain_only
+  params: {}
+  status:
+  - brain_only
+fn_comp_options_forfeitures_and_expirations_a:
+  dataset: fundamental2
+  kind: MATRIX
+  family: compustat_item
+  params:
+    table: a
+    item: optca
+  status:
+  - unvalidated
+fn_comp_options_forfeitures_and_expirations_q:
+  dataset: fundamental2
+  kind: MATRIX
+  family: brain_only
+  params: {}
+  status:
+  - brain_only
+fn_comp_options_grants_a:
+  dataset: fundamental2
+  kind: MATRIX
+  family: compustat_item
+  params:
+    table: a
+    item: optgr
+  status:
+  - unvalidated
+fn_comp_options_grants_fair_value_a:
+  dataset: fundamental2
+  kind: MATRIX
+  family: compustat_item
+  params:
+    table: a
+    item: optfvgr
+  status:
+  - unvalidated
+fn_comp_options_grants_fair_value_q:
+  dataset: fundamental2
+  kind: MATRIX
+  family: compustat_item
+  params:
+    table: q
+    item: optfvgrq
+  status:
+  - unvalidated
+fn_comp_options_grants_q:
+  dataset: fundamental2
+  kind: MATRIX
+  family: brain_only
+  params: {}
+  status:
+  - brain_only
+fn_comp_options_grants_weighted_avg_a:
+  dataset: fundamental2
+  kind: MATRIX
+  family: compustat_item
+  params:
+    table: a
+    item: optprcgr
+  status:
+  - unvalidated
+fn_comp_options_grants_weighted_avg_q:
+  dataset: fundamental2
+  kind: MATRIX
+  family: brain_only
+  params: {}
+  status:
+  - brain_only
+fn_comp_options_out_intrinsic_value_a:
+  dataset: fundamental2
+  kind: MATRIX
+  family: brain_only
+  params: {}
+  status:
+  - brain_only
+fn_comp_options_out_intrinsic_value_q:
+  dataset: fundamental2
+  kind: MATRIX
+  family: brain_only
+  params: {}
+  status:
+  - brain_only
+fn_comp_options_out_number_a:
+  dataset: fundamental2
+  kind: MATRIX
+  family: compustat_item
+  params:
+    table: a
+    item: optosey
+  status:
+  - unvalidated
+fn_comp_options_out_number_q:
+  dataset: fundamental2
+  kind: MATRIX
+  family: brain_only
+  params: {}
+  status:
+  - brain_only
+fn_comp_options_out_weighted_avg_a:
+  dataset: fundamental2
+  kind: MATRIX
+  family: compustat_item
+  params:
+    table: a
+    item: optprcey
+  status:
+  - unvalidated
+fn_comp_options_out_weighted_avg_q:
+  dataset: fundamental2
+  kind: MATRIX
+  family: brain_only
+  params: {}
+  status:
+  - brain_only
+fn_comprehensive_income_net_of_tax_a:
+  dataset: fundamental2
+  kind: MATRIX
+  family: compustat_item
+  params:
+    table: a
+    item: citotal
+  status:
+  - unvalidated
+fn_comprehensive_income_net_of_tax_q:
+  dataset: fundamental2
+  kind: MATRIX
+  family: compustat_item
+  params:
+    table: q
+    item: citotalq
+  status:
+  - unvalidated
+fn_debt_instrument_carrying_amount_a:
+  dataset: fundamental2
+  kind: MATRIX
+  family: brain_only
+  params: {}
+  status:
+  - brain_only
+fn_debt_instrument_carrying_amount_q:
+  dataset: fundamental2
+  kind: MATRIX
+  family: brain_only
+  params: {}
+  status:
+  - brain_only
+fn_debt_instrument_face_amount_a:
+  dataset: fundamental2
+  kind: MATRIX
+  family: brain_only
+  params: {}
+  status:
+  - brain_only
+fn_debt_instrument_face_amount_q:
+  dataset: fundamental2
+  kind: MATRIX
+  family: brain_only
+  params: {}
+  status:
+  - brain_only
+fn_debt_instrument_interest_rate_stated_percentage_a:
+  dataset: fundamental2
+  kind: MATRIX
+  family: brain_only
+  params: {}
+  status:
+  - brain_only
+fn_debt_instrument_interest_rate_stated_percentage_q:
+  dataset: fundamental2
+  kind: MATRIX
+  family: brain_only
+  params: {}
+  status:
+  - brain_only
+fn_debt_issuance_costs_a:
+  dataset: fundamental2
+  kind: MATRIX
+  family: brain_only
+  params: {}
+  status:
+  - brain_only
+fn_debt_issuance_costs_q:
+  dataset: fundamental2
+  kind: MATRIX
+  family: brain_only
+  params: {}
+  status:
+  - brain_only
+fn_def_income_tax_expense_a:
+  dataset: fundamental2
+  kind: MATRIX
+  family: compustat_item
+  params:
+    table: a
+    item: txdi
+  status:
+  - unvalidated
+fn_def_income_tax_expense_q:
+  dataset: fundamental2
+  kind: MATRIX
+  family: compustat_item
+  params:
+    table: q
+    item: txtq
+  status:
+  - unvalidated
+fn_def_tax_assets_liab_net_a:
+  dataset: fundamental2
+  kind: MATRIX
+  family: compustat_item
+  params:
+    table: a
+    item: txndb
+  status:
+  - unvalidated
+fn_def_tax_assets_liab_net_q:
+  dataset: fundamental2
+  kind: MATRIX
+  family: compustat_item
+  params:
+    table: q
+    item: txdbaq
+  status:
+  - unvalidated
+fn_def_tax_assets_net_a:
+  dataset: fundamental2
+  kind: MATRIX
+  family: compustat_item
+  params:
+    table: a
+    item: txndba
+  status:
+  - unvalidated
+fn_def_tax_assets_net_q:
+  dataset: fundamental2
+  kind: MATRIX
+  family: compustat_item
+  params:
+    table: q
+    item: txdbaq
+  status:
+  - unvalidated
+fn_def_tax_liab_a:
+  dataset: fundamental2
+  kind: MATRIX
+  family: compustat_item
+  params:
+    table: a
+    item: txdb
+  status:
+  - unvalidated
+fn_def_tax_liab_q:
+  dataset: fundamental2
+  kind: MATRIX
+  family: compustat_item
+  params:
+    table: q
+    item: txdbq
+  status:
+  - unvalidated
+fn_derivative_fair_value_of_derivative_asset_a:
+  dataset: fundamental2
+  kind: MATRIX
+  family: brain_only
+  params: {}
+  status:
+  - brain_only
+fn_derivative_fair_value_of_derivative_asset_q:
+  dataset: fundamental2
+  kind: MATRIX
+  family: brain_only
+  params: {}
+  status:
+  - brain_only
+fn_derivative_fair_value_of_derivative_liability_a:
+  dataset: fundamental2
+  kind: MATRIX
+  family: compustat_item
+  params:
+    table: a
+    item: lol2
+  status:
+  - unvalidated
+fn_derivative_fair_value_of_derivative_liability_q:
+  dataset: fundamental2
+  kind: MATRIX
+  family: compustat_item
+  params:
+    table: q
+    item: lol2q
+  status:
+  - unvalidated
+fn_derivative_notional_amount_a:
+  dataset: fundamental2
+  kind: MATRIX
+  family: brain_only
+  params: {}
+  status:
+  - brain_only
+fn_derivative_notional_amount_q:
+  dataset: fundamental2
+  kind: MATRIX
+  family: brain_only
+  params: {}
+  status:
+  - brain_only
+fn_eff_income_tax_rate_continuing_operations_a:
+  dataset: fundamental2
+  kind: MATRIX
+  family: brain_only
+  params: {}
+  status:
+  - brain_only
+fn_eff_income_tax_rate_continuing_operations_q:
+  dataset: fundamental2
+  kind: MATRIX
+  family: brain_only
+  params: {}
+  status:
+  - brain_only
+fn_effect_of_exchange_rate_on_cash_and_equiv_a:
+  dataset: fundamental2
+  kind: MATRIX
+  family: compustat_item
+  params:
+    table: a
+    item: exre
+  status:
+  - unvalidated
+fn_effect_of_exchange_rate_on_cash_and_equiv_q:
+  dataset: fundamental2
+  kind: MATRIX
+  family: compustat_item
+  params:
+    table: q
+    item: exrey
+  status:
+  - unvalidated
+fn_employee_related_liab_a:
+  dataset: fundamental2
+  kind: MATRIX
+  family: brain_only
+  params: {}
+  status:
+  - brain_only
+fn_employee_related_liab_q:
+  dataset: fundamental2
+  kind: MATRIX
+  family: brain_only
+  params: {}
+  status:
+  - brain_only
+fn_entity_common_stock_shares_out_a:
+  dataset: fundamental2
+  kind: MATRIX
+  family: compustat_item
+  params:
+    table: a
+    item: csho
+  status:
+  - unvalidated
+fn_entity_common_stock_shares_out_q:
+  dataset: fundamental2
+  kind: MATRIX
+  family: compustat_item
+  params:
+    table: q
+    item: cshoq
+  status:
+  - unvalidated
+fn_excess_tax_benefit_from_share_based_comp_fin_activities_a:
+  dataset: fundamental2
+  kind: MATRIX
+  family: brain_only
+  params: {}
+  status:
+  - brain_only
+fn_excess_tax_benefit_from_share_based_comp_fin_activities_q:
+  dataset: fundamental2
+  kind: MATRIX
+  family: brain_only
+  params: {}
+  status:
+  - brain_only
+fn_finite_lived_intangible_assets_acq_a:
+  dataset: fundamental2
+  kind: MATRIX
+  family: brain_only
+  params: {}
+  status:
+  - brain_only
+fn_finite_lived_intangible_assets_acq_q:
+  dataset: fundamental2
+  kind: MATRIX
+  family: brain_only
+  params: {}
+  status:
+  - brain_only
+fn_finite_lived_intangible_assets_gross_a:
+  dataset: fundamental2
+  kind: MATRIX
+  family: brain_only
+  params: {}
+  status:
+  - brain_only
+fn_finite_lived_intangible_assets_gross_q:
+  dataset: fundamental2
+  kind: MATRIX
+  family: brain_only
+  params: {}
+  status:
+  - brain_only
+fn_finite_lived_intangible_assets_net_a:
+  dataset: fundamental2
+  kind: MATRIX
+  family: compustat_item
+  params:
+    table: a
+    item: intano
+  status:
+  - unvalidated
+fn_finite_lived_intangible_assets_net_q:
+  dataset: fundamental2
+  kind: MATRIX
+  family: compustat_item
+  params:
+    table: q
+    item: intanoq
+  status:
+  - unvalidated
+fn_goodwill_acquired_during_period_a:
+  dataset: fundamental2
+  kind: MATRIX
+  family: compustat_item
+  params:
+    table: a
+    item: acqgdwl
+  status:
+  - unvalidated
+fn_goodwill_acquired_during_period_q:
+  dataset: fundamental2
+  kind: MATRIX
+  family: brain_only
+  params: {}
+  status:
+  - brain_only
+fn_income_from_equity_investments_a:
+  dataset: fundamental2
+  kind: MATRIX
+  family: compustat_item
+  params:
+    table: a
+    item: esub
+  status:
+  - unvalidated
+fn_income_from_equity_investments_q:
+  dataset: fundamental2
+  kind: MATRIX
+  family: compustat_item
+  params:
+    table: q
+    item: esubq
+  status:
+  - unvalidated
+fn_income_tax_expense_a:
+  dataset: fundamental2
+  kind: MATRIX
+  family: compustat_item
+  params:
+    table: a
+    item: txt
+  status:
+  - unvalidated
+fn_income_tax_expense_q:
+  dataset: fundamental2
+  kind: MATRIX
+  family: compustat_item
+  params:
+    table: q
+    item: txtq
+  status:
+  - unvalidated
+fn_income_taxes_paid_a:
+  dataset: fundamental2
+  kind: MATRIX
+  family: compustat_item
+  params:
+    table: a
+    item: txpd
+  status:
+  - unvalidated
+fn_income_taxes_paid_q:
+  dataset: fundamental2
+  kind: MATRIX
+  family: compustat_item
+  params:
+    table: q
+    item: txpdy
+  status:
+  - unvalidated
+fn_incremental_shares_attributable_to_share_based_payment_a:
+  dataset: fundamental2
+  kind: MATRIX
+  family: brain_only
+  params: {}
+  status:
+  - brain_only
+fn_incremental_shares_attributable_to_share_based_payment_q:
+  dataset: fundamental2
+  kind: MATRIX
+  family: brain_only
+  params: {}
+  status:
+  - brain_only
+fn_intangible_assets_accum_amort_a:
+  dataset: fundamental2
+  kind: MATRIX
+  family: brain_only
+  params: {}
+  status:
+  - brain_only
+fn_intangible_assets_accum_amort_q:
+  dataset: fundamental2
+  kind: MATRIX
+  family: brain_only
+  params: {}
+  status:
+  - brain_only
+fn_interest_paid_net_a:
+  dataset: fundamental2
+  kind: MATRIX
+  family: compustat_item
+  params:
+    table: a
+    item: intpn
+  status:
+  - unvalidated
+fn_interest_paid_net_q:
+  dataset: fundamental2
+  kind: MATRIX
+  family: brain_only
+  params: {}
+  status:
+  - brain_only
+fn_interest_payable_a:
+  dataset: fundamental2
+  kind: MATRIX
+  family: brain_only
+  params: {}
+  status:
+  - brain_only
+fn_interest_payable_q:
+  dataset: fundamental2
+  kind: MATRIX
+  family: brain_only
+  params: {}
+  status:
+  - brain_only
+fn_liab_fair_val_a:
+  dataset: fundamental2
+  kind: MATRIX
+  family: compustat_item
+  params:
+    table: a
+    item: tfvl
+  status:
+  - unvalidated
+fn_liab_fair_val_l1_a:
+  dataset: fundamental2
+  kind: MATRIX
+  family: compustat_item
+  params:
+    table: a
+    item: lqpl1
+  status:
+  - unvalidated
+fn_liab_fair_val_l1_q:
+  dataset: fundamental2
+  kind: MATRIX
+  family: compustat_item
+  params:
+    table: q
+    item: lqpl1q
+  status:
+  - unvalidated
+fn_liab_fair_val_l2_a:
+  dataset: fundamental2
+  kind: MATRIX
+  family: compustat_item
+  params:
+    table: a
+    item: lol2
+  status:
+  - unvalidated
+fn_liab_fair_val_l2_q:
+  dataset: fundamental2
+  kind: MATRIX
+  family: compustat_item
+  params:
+    table: q
+    item: lol2q
+  status:
+  - unvalidated
+fn_liab_fair_val_l3_a:
+  dataset: fundamental2
+  kind: MATRIX
+  family: compustat_item
+  params:
+    table: a
+    item: lul3
+  status:
+  - unvalidated
+fn_liab_fair_val_l3_q:
+  dataset: fundamental2
+  kind: MATRIX
+  family: compustat_item
+  params:
+    table: q
+    item: lul3q
+  status:
+  - unvalidated
+fn_liab_fair_val_q:
+  dataset: fundamental2
+  kind: MATRIX
+  family: compustat_item
+  params:
+    table: q
+    item: tfvlq
+  status:
+  - unvalidated
+fn_line_of_credit_facility_amount_out_a:
+  dataset: fundamental2
+  kind: MATRIX
+  family: brain_only
+  params: {}
+  status:
+  - brain_only
+fn_line_of_credit_facility_amount_out_q:
+  dataset: fundamental2
+  kind: MATRIX
+  family: brain_only
+  params: {}
+  status:
+  - brain_only
+fn_line_of_credit_facility_max_borrowing_capacity_a:
+  dataset: fundamental2
+  kind: MATRIX
+  family: brain_only
+  params: {}
+  status:
+  - brain_only
+fn_line_of_credit_facility_max_borrowing_capacity_q:
+  dataset: fundamental2
+  kind: MATRIX
+  family: brain_only
+  params: {}
+  status:
+  - brain_only
+fn_mne_a:
+  dataset: fundamental2
+  kind: MATRIX
+  family: compustat_item
+  params:
+    table: a
+    item: fate
+  status:
+  - unvalidated
+fn_new_shares_issued_a:
+  dataset: fundamental2
+  kind: MATRIX
+  family: brain_only
+  params: {}
+  status:
+  - brain_only
+fn_new_shares_options_a:
+  dataset: fundamental2
+  kind: MATRIX
+  family: compustat_item
+  params:
+    table: a
+    item: optexd
+  status:
+  - unvalidated
+fn_new_shares_options_q:
+  dataset: fundamental2
+  kind: MATRIX
+  family: brain_only
+  params: {}
+  status:
+  - brain_only
+fn_op_lease_min_pay_due_a:
+  dataset: fundamental2
+  kind: MATRIX
+  family: brain_only
+  params: {}
+  status:
+  - brain_only
+fn_op_lease_min_pay_due_after_5y_a:
+  dataset: fundamental2
+  kind: MATRIX
+  family: compustat_item
+  params:
+    table: a
+    item: mrcta
+  status:
+  - unvalidated
+fn_op_lease_min_pay_due_in_2y_a:
+  dataset: fundamental2
+  kind: MATRIX
+  family: compustat_item
+  params:
+    table: a
+    item: mrc2
+  status:
+  - unvalidated
+fn_op_lease_min_pay_due_in_3y_a:
+  dataset: fundamental2
+  kind: MATRIX
+  family: compustat_item
+  params:
+    table: a
+    item: mrc3
+  status:
+  - unvalidated
+fn_op_lease_min_pay_due_in_4y_a:
+  dataset: fundamental2
+  kind: MATRIX
+  family: compustat_item
+  params:
+    table: a
+    item: mrc4
+  status:
+  - unvalidated
+fn_op_lease_min_pay_due_in_5y_a:
+  dataset: fundamental2
+  kind: MATRIX
+  family: compustat_item
+  params:
+    table: a
+    item: mrc5
+  status:
+  - unvalidated
+fn_op_lease_rent_exp_a:
+  dataset: fundamental2
+  kind: MATRIX
+  family: compustat_item
+  params:
+    table: a
+    item: xrent
+  status:
+  - unvalidated
+fn_oth_comp_fair_value_a:
+  dataset: fundamental2
+  kind: MATRIX
+  family: brain_only
+  params: {}
+  status:
+  - brain_only
+fn_oth_comp_forfeitures_fair_value_a:
+  dataset: fundamental2
+  kind: MATRIX
+  family: brain_only
+  params: {}
+  status:
+  - brain_only
+fn_oth_comp_grants_weighted_avg_grant_date_fair_value_a:
+  dataset: fundamental2
+  kind: MATRIX
+  family: brain_only
+  params: {}
+  status:
+  - brain_only
+fn_oth_comp_grants_weighted_avg_grant_date_fair_value_q:
+  dataset: fundamental2
+  kind: MATRIX
+  family: brain_only
+  params: {}
+  status:
+  - brain_only
+fn_oth_income_loss_available_for_sale_securities_adj_of_tax_a:
+  dataset: fundamental2
+  kind: MATRIX
+  family: compustat_item
+  params:
+    table: a
+    item: cisecgl
+  status:
+  - unvalidated
+fn_oth_income_loss_available_for_sale_securities_adj_of_tax_q:
+  dataset: fundamental2
+  kind: MATRIX
+  family: compustat_item
+  params:
+    table: q
+    item: cisecglq
+  status:
+  - unvalidated
+fn_oth_income_loss_derivatives_qualifying_as_hedges_of_tax_a:
+  dataset: fundamental2
+  kind: MATRIX
+  family: brain_only
+  params: {}
+  status:
+  - brain_only
+fn_oth_income_loss_derivatives_qualifying_as_hedges_of_tax_q:
+  dataset: fundamental2
+  kind: MATRIX
+  family: brain_only
+  params: {}
+  status:
+  - brain_only
+fn_oth_income_loss_fx_transaction_and_tax_translation_adj_a:
+  dataset: fundamental2
+  kind: MATRIX
+  family: compustat_item
+  params:
+    table: a
+    item: cicurr
+  status:
+  - unvalidated
+fn_oth_income_loss_fx_transaction_and_tax_translation_adj_q:
+  dataset: fundamental2
+  kind: MATRIX
+  family: compustat_item
+  params:
+    table: q
+    item: cicurrq
+  status:
+  - unvalidated
+fn_oth_income_loss_net_of_tax_a:
+  dataset: fundamental2
+  kind: MATRIX
+  family: brain_only
+  params: {}
+  status:
+  - brain_only
+fn_oth_income_loss_net_of_tax_q:
+  dataset: fundamental2
+  kind: MATRIX
+  family: brain_only
+  params: {}
+  status:
+  - brain_only
+fn_payments_for_repurchase_of_common_stock_a:
+  dataset: fundamental2
+  kind: MATRIX
+  family: brain_only
+  params: {}
+  status:
+  - brain_only
+fn_payments_for_repurchase_of_common_stock_q:
+  dataset: fundamental2
+  kind: MATRIX
+  family: brain_only
+  params: {}
+  status:
+  - brain_only
+fn_payments_to_acquire_businesses_net_of_cash_acquired_a:
+  dataset: fundamental2
+  kind: MATRIX
+  family: compustat_item
+  params:
+    table: a
+    item: aqc
+  status:
+  - unvalidated
+fn_payments_to_acquire_businesses_net_of_cash_acquired_q:
+  dataset: fundamental2
+  kind: MATRIX
+  family: compustat_item
+  params:
+    table: q
+    item: aqcy
+  status:
+  - unvalidated
+fn_ppne_gross_a:
+  dataset: fundamental2
+  kind: MATRIX
+  family: brain_only
+  params: {}
+  status:
+  - brain_only
+fn_ppne_gross_q:
+  dataset: fundamental2
+  kind: MATRIX
+  family: brain_only
+  params: {}
+  status:
+  - brain_only
+fn_prepaid_expense_a:
+  dataset: fundamental2
+  kind: MATRIX
+  family: compustat_item
+  params:
+    table: a
+    item: xpp
+  status:
+  - unvalidated
+fn_prepaid_expense_q:
+  dataset: fundamental2
+  kind: MATRIX
+  family: brain_only
+  params: {}
+  status:
+  - brain_only
+fn_proceeds_from_issuance_of_common_stock_a:
+  dataset: fundamental2
+  kind: MATRIX
+  family: compustat_item
+  params:
+    table: a
+    item: sstk
+  status:
+  - unvalidated
+fn_proceeds_from_issuance_of_common_stock_q:
+  dataset: fundamental2
+  kind: MATRIX
+  family: compustat_item
+  params:
+    table: q
+    item: sstky
+  status:
+  - unvalidated
+fn_proceeds_from_issuance_of_debt_a:
+  dataset: fundamental2
+  kind: MATRIX
+  family: compustat_item
+  params:
+    table: a
+    item: dltis
+  status:
+  - unvalidated
+fn_proceeds_from_issuance_of_debt_q:
+  dataset: fundamental2
+  kind: MATRIX
+  family: compustat_item
+  params:
+    table: q
+    item: dltisy
+  status:
+  - unvalidated
+fn_proceeds_from_lt_debt_a:
+  dataset: fundamental2
+  kind: MATRIX
+  family: compustat_item
+  params:
+    table: a
+    item: dltis
+  status:
+  - unvalidated
+fn_proceeds_from_lt_debt_q:
+  dataset: fundamental2
+  kind: MATRIX
+  family: compustat_item
+  params:
+    table: q
+    item: dltisy
+  status:
+  - unvalidated
+fn_proceeds_from_stock_options_exercised_a:
+  dataset: fundamental2
+  kind: MATRIX
+  family: brain_only
+  params: {}
+  status:
+  - brain_only
+fn_proceeds_from_stock_options_exercised_q:
+  dataset: fundamental2
+  kind: MATRIX
+  family: brain_only
+  params: {}
+  status:
+  - brain_only
+fn_profit_loss_a:
+  dataset: fundamental2
+  kind: MATRIX
+  family: compustat_item
+  params:
+    table: a
+    item: cibegni
+  status:
+  - unvalidated
+fn_profit_loss_q:
+  dataset: fundamental2
+  kind: MATRIX
+  family: compustat_item
+  params:
+    table: q
+    item: cibegniq
+  status:
+  - unvalidated
+fn_repayments_of_debt_a:
+  dataset: fundamental2
+  kind: MATRIX
+  family: compustat_item
+  params:
+    table: a
+    item: dltr
+  status:
+  - unvalidated
+fn_repayments_of_debt_q:
+  dataset: fundamental2
+  kind: MATRIX
+  family: compustat_item
+  params:
+    table: q
+    item: dltry
+  status:
+  - unvalidated
+fn_repayments_of_lines_of_credit_a:
+  dataset: fundamental2
+  kind: MATRIX
+  family: brain_only
+  params: {}
+  status:
+  - brain_only
+fn_repayments_of_lines_of_credit_q:
+  dataset: fundamental2
+  kind: MATRIX
+  family: brain_only
+  params: {}
+  status:
+  - brain_only
+fn_repayments_of_lt_debt_a:
+  dataset: fundamental2
+  kind: MATRIX
+  family: compustat_item
+  params:
+    table: a
+    item: dltr
+  status:
+  - unvalidated
+fn_repayments_of_lt_debt_q:
+  dataset: fundamental2
+  kind: MATRIX
+  family: compustat_item
+  params:
+    table: q
+    item: dltry
+  status:
+  - unvalidated
+fn_repurchased_shares_a:
+  dataset: fundamental2
+  kind: MATRIX
+  family: brain_only
+  params: {}
+  status:
+  - brain_only
+fn_repurchased_shares_q:
+  dataset: fundamental2
+  kind: MATRIX
+  family: compustat_item
+  params:
+    table: q
+    item: cshopq
+  status:
+  - unvalidated
+fn_repurchased_shares_value_a:
+  dataset: fundamental2
+  kind: MATRIX
+  family: brain_only
+  params: {}
+  status:
+  - brain_only
+fn_repurchased_shares_value_q:
+  dataset: fundamental2
+  kind: MATRIX
+  family: brain_only
+  params: {}
+  status:
+  - brain_only
+fn_taxes_payable_a:
+  dataset: fundamental2
+  kind: MATRIX
+  family: compustat_item
+  params:
+    table: a
+    item: txp
+  status:
+  - unvalidated
+fn_taxes_payable_q:
+  dataset: fundamental2
+  kind: MATRIX
+  family: brain_only
+  params: {}
+  status:
+  - brain_only
+fn_treasury_stock_shares_a:
+  dataset: fundamental2
+  kind: MATRIX
+  family: compustat_item
+  params:
+    table: a
+    item: tstkn
+  status:
+  - unvalidated
+fn_treasury_stock_shares_q:
+  dataset: fundamental2
+  kind: MATRIX
+  family: compustat_item
+  params:
+    table: q
+    item: tstknq
+  status:
+  - unvalidated
+fn_unrecognized_tax_benefits_a:
+  dataset: fundamental2
+  kind: MATRIX
+  family: compustat_item
+  params:
+    table: a
+    item: txtubend
+  status:
+  - unvalidated
+fnd2_a_acmopclcchngcfectnt:
+  dataset: fundamental2
+  kind: MATRIX
+  family: brain_only
+  params: {}
+  status:
+  - brain_only
+fnd2_a_acmopcldbpoprpnt:
+  dataset: fundamental2
+  kind: MATRIX
+  family: brain_only
+  params: {}
+  status:
+  - brain_only
+fnd2_a_allfdbflaccrwriteoffs:
+  dataset: fundamental2
+  kind: MATRIX
+  family: brain_only
+  params: {}
+  status:
+  - brain_only
+fnd2_a_alsbcmpexrsus:
+  dataset: fundamental2
+  kind: MATRIX
+  family: brain_only
+  params: {}
+  status:
+  - brain_only
+fnd2_a_atdlsecexfcepsastkos:
+  dataset: fundamental2
+  kind: MATRIX
+  family: brain_only
+  params: {}
+  status:
+  - brain_only
+fnd2_a_blgandiprtsg:
+  dataset: fundamental2
+  kind: MATRIX
+  family: compustat_item
+  params:
+    table: a
+    item: fatb
+  status:
+  - unvalidated
+fnd2_a_bnsacqproformarvn:
+  dataset: fundamental2
+  kind: MATRIX
+  family: compustat_item
+  params:
+    table: a
+    item: salepfc
+  status:
+  - unvalidated
+fnd2_a_bnscbmacqrcsts:
+  dataset: fundamental2
+  kind: MATRIX
+  family: brain_only
+  params: {}
+  status:
+  - brain_only
+fnd2_a_consinprogressg:
+  dataset: fundamental2
+  kind: MATRIX
+  family: compustat_item
+  params:
+    table: a
+    item: fatc
+  status:
+  - unvalidated
+fnd2_a_curritxexp:
+  dataset: fundamental2
+  kind: MATRIX
+  family: compustat_item
+  params:
+    table: a
+    item: txc
+  status:
+  - unvalidated
+fnd2_a_dbplanepdrtnplas:
+  dataset: fundamental2
+  kind: MATRIX
+  family: brain_only
+  params: {}
+  status:
+  - brain_only
+fnd2_a_dbplanintcst:
+  dataset: fundamental2
+  kind: MATRIX
+  family: brain_only
+  params: {}
+  status:
+  - brain_only
+fnd2_a_dbplannpicbnfcst:
+  dataset: fundamental2
+  kind: MATRIX
+  family: brain_only
+  params: {}
+  status:
+  - brain_only
+fnd2_a_dbplanservicecst:
+  dataset: fundamental2
+  kind: MATRIX
+  family: brain_only
+  params: {}
+  status:
+  - brain_only
+fnd2_a_dbplctrbyemp:
+  dataset: fundamental2
+  kind: MATRIX
+  family: brain_only
+  params: {}
+  status:
+  - brain_only
+fnd2_a_dfdtxava:
+  dataset: fundamental2
+  kind: MATRIX
+  family: brain_only
+  params: {}
+  status:
+  - brain_only
+fnd2_a_eplsbvdcpcstnrgprg:
+  dataset: fundamental2
+  kind: MATRIX
+  family: brain_only
+  params: {}
+  status:
+  - brain_only
+fnd2_a_eplsbvdcpcstnrgsbaoo:
+  dataset: fundamental2
+  kind: MATRIX
+  family: brain_only
+  params: {}
+  status:
+  - brain_only
+fnd2_a_eplsrbcpntxbnffcmpex:
+  dataset: fundamental2
+  kind: MATRIX
+  family: brain_only
+  params: {}
+  status:
+  - brain_only
+fnd2_a_excesstxbnffsbcpnoprat:
+  dataset: fundamental2
+  kind: MATRIX
+  family: brain_only
+  params: {}
+  status:
+  - brain_only
+fnd2_a_fedstyitxrt:
+  dataset: fundamental2
+  kind: MATRIX
+  family: brain_only
+  params: {}
+  status:
+  - brain_only
+fnd2_a_flintasacmamtzcsrld:
+  dataset: fundamental2
+  kind: MATRIX
+  family: brain_only
+  params: {}
+  status:
+  - brain_only
+fnd2_a_flintasamt1expay5:
+  dataset: fundamental2
+  kind: MATRIX
+  family: brain_only
+  params: {}
+  status:
+  - brain_only
+fnd2_a_flintasamt1expnext12m:
+  dataset: fundamental2
+  kind: MATRIX
+  family: brain_only
+  params: {}
+  status:
+  - brain_only
+fnd2_a_flintasamt1expy5:
+  dataset: fundamental2
+  kind: MATRIX
+  family: brain_only
+  params: {}
+  status:
+  - brain_only
+fnd2_a_flintasamt1expyfour:
+  dataset: fundamental2
+  kind: MATRIX
+  family: brain_only
+  params: {}
+  status:
+  - brain_only
+fnd2_a_flintasamt1expythree:
+  dataset: fundamental2
+  kind: MATRIX
+  family: brain_only
+  params: {}
+  status:
+  - brain_only
+fnd2_a_flintasamt1expytwo:
+  dataset: fundamental2
+  kind: MATRIX
+  family: brain_only
+  params: {}
+  status:
+  - brain_only
+fnd2_a_flintasgcsrld:
+  dataset: fundamental2
+  kind: MATRIX
+  family: brain_only
+  params: {}
+  status:
+  - brain_only
+fnd2_a_frtandfixturesg:
+  dataset: fundamental2
+  kind: MATRIX
+  family: brain_only
+  params: {}
+  status:
+  - brain_only
+fnd2_a_gsles1xtinguishmentofd:
+  dataset: fundamental2
+  kind: MATRIX
+  family: compustat_item
+  params:
+    table: a
+    item: dtep
+  status:
+  - unvalidated
+fnd2_a_gwllimrml:
+  dataset: fundamental2
+  kind: MATRIX
+  family: brain_only
+  params: {}
+  status:
+  - brain_only
+fnd2_a_inventoryfinishedgoods:
+  dataset: fundamental2
+  kind: MATRIX
+  family: compustat_item
+  params:
+    table: a
+    item: invfg
+  status:
+  - unvalidated
+fnd2_a_inventoryrawmaterials:
+  dataset: fundamental2
+  kind: MATRIX
+  family: compustat_item
+  params:
+    table: a
+    item: invrm
+  status:
+  - unvalidated
+fnd2_a_landlandiprts:
+  dataset: fundamental2
+  kind: MATRIX
+  family: compustat_item
+  params:
+    table: a
+    item: fatp
+  status:
+  - unvalidated
+fnd2_a_lhdiprtsg:
+  dataset: fundamental2
+  kind: MATRIX
+  family: brain_only
+  params: {}
+  status:
+  - brain_only
+fnd2_a_lineofcrfcyrmbrgcap:
+  dataset: fundamental2
+  kind: MATRIX
+  family: brain_only
+  params: {}
+  status:
+  - brain_only
+fnd2_a_ltrmdmrepoplay5:
+  dataset: fundamental2
+  kind: MATRIX
+  family: brain_only
+  params: {}
+  status:
+  - brain_only
+fnd2_a_ltrmdmrepoplinnext12m:
+  dataset: fundamental2
+  kind: MATRIX
+  family: brain_only
+  params: {}
+  status:
+  - brain_only
+fnd2_a_ltrmdmrepopliny5:
+  dataset: fundamental2
+  kind: MATRIX
+  family: compustat_item
+  params:
+    table: a
+    item: dxd5
+  status:
+  - unvalidated
+fnd2_a_ltrmdmrepoplinyfour:
+  dataset: fundamental2
+  kind: MATRIX
+  family: compustat_item
+  params:
+    table: a
+    item: dxd4
+  status:
+  - unvalidated
+fnd2_a_ltrmdmrepoplinythree:
+  dataset: fundamental2
+  kind: MATRIX
+  family: compustat_item
+  params:
+    table: a
+    item: dxd3
+  status:
+  - unvalidated
+fnd2_a_ltrmdmrepoplinytwo:
+  dataset: fundamental2
+  kind: MATRIX
+  family: compustat_item
+  params:
+    table: a
+    item: dxd2
+  status:
+  - unvalidated
+fnd2_a_opclpsnprtmbnfplansajnt:
+  dataset: fundamental2
+  kind: MATRIX
+  family: brain_only
+  params: {}
+  status:
+  - brain_only
+fnd2_a_provisionfordbflact:
+  dataset: fundamental2
+  kind: MATRIX
+  family: brain_only
+  params: {}
+  status:
+  - brain_only
+fnd2_a_ptoacqbnsesg:
+  dataset: fundamental2
+  kind: MATRIX
+  family: compustat_item
+  params:
+    table: a
+    item: aqc
+  status:
+  - unvalidated
+fnd2_a_restructuringcharges:
+  dataset: fundamental2
+  kind: MATRIX
+  family: brain_only
+  params: {}
+  status:
+  - brain_only
+fnd2_a_rvndm:
+  dataset: fundamental2
+  kind: MATRIX
+  family: brain_only
+  params: {}
+  status:
+  - brain_only
+fnd2_a_sbcpnargmpmtwgtm:
+  dataset: fundamental2
+  kind: MATRIX
+  family: brain_only
+  params: {}
+  status:
+  - brain_only
+fnd2_a_sbcpnargmpmtwopsffesip:
+  dataset: fundamental2
+  kind: MATRIX
+  family: compustat_item
+  params:
+    table: a
+    item: optca
+  status:
+  - unvalidated
+fnd2_a_sbcpnargmpmtwstgm:
+  dataset: fundamental2
+  kind: MATRIX
+  family: compustat_item
+  params:
+    table: a
+    item: optosey
+  status:
+  - unvalidated
+fnd2_a_sbcpnargmpmtwvadpgwepr:
+  dataset: fundamental2
+  kind: MATRIX
+  family: brain_only
+  params: {}
+  status:
+  - brain_only
+fnd2_a_sbcpnargmpmwggil:
+  dataset: fundamental2
+  kind: MATRIX
+  family: brain_only
+  params: {}
+  status:
+  - brain_only
+fnd2_a_sbcpnargmsawpfipwerpr:
+  dataset: fundamental2
+  kind: MATRIX
+  family: compustat_item
+  params:
+    table: a
+    item: optprcca
+  status:
+  - unvalidated
+fnd2_a_sbcpnargmsptawervl:
+  dataset: fundamental2
+  kind: MATRIX
+  family: brain_only
+  params: {}
+  status:
+  - brain_only
+fnd2_a_sbcpnargmtwfsptepddvdrt:
+  dataset: fundamental2
+  kind: MATRIX
+  family: compustat_item
+  params:
+    table: a
+    item: optdr
+  status:
+  - unvalidated
+fnd2_a_sbcpnargtbysbpmtwpwrr:
+  dataset: fundamental2
+  kind: MATRIX
+  family: brain_only
+  params: {}
+  status:
+  - brain_only
+fnd2_a_sbcpnatqsttotnsvdptfv:
+  dataset: fundamental2
+  kind: MATRIX
+  family: brain_only
+  params: {}
+  status:
+  - brain_only
+fnd2_a_sbcpnshardustoprgps:
+  dataset: fundamental2
+  kind: MATRIX
+  family: brain_only
+  params: {}
+  status:
+  - brain_only
+fnd2_a_seniornotes:
+  dataset: fundamental2
+  kind: MATRIX
+  family: compustat_item
+  params:
+    table: a
+    item: dn
+  status:
+  - unvalidated
+fnd2_a_stkdrgprdvalnewissues:
+  dataset: fundamental2
+  kind: MATRIX
+  family: brain_only
+  params: {}
+  status:
+  - brain_only
+fnd2_a_stkrpeprogramardamt:
+  dataset: fundamental2
+  kind: MATRIX
+  family: brain_only
+  params: {}
+  status:
+  - brain_only
+fnd2_a_unrgtxbnfitxpenlintacd:
+  dataset: fundamental2
+  kind: MATRIX
+  family: compustat_item
+  params:
+    table: a
+    item: txtubxintbs
+  status:
+  - unvalidated
+fnd2_a_unrgtxbnfthatwdiptetxr:
+  dataset: fundamental2
+  kind: MATRIX
+  family: brain_only
+  params: {}
+  status:
+  - brain_only
+fnd2_asdm:
+  dataset: fundamental2
+  kind: MATRIX
+  family: brain_only
+  params: {}
+  status:
+  - brain_only
+fnd2_currfedtxexp:
+  dataset: fundamental2
+  kind: MATRIX
+  family: compustat_item
+  params:
+    table: a
+    item: txc
+  status:
+  - unvalidated
+fnd2_currfrtxexp:
+  dataset: fundamental2
+  kind: MATRIX
+  family: compustat_item
+  params:
+    table: a
+    item: txt
+  status:
+  - unvalidated
+fnd2_currstatelocaltxexp:
+  dataset: fundamental2
+  kind: MATRIX
+  family: compustat_item
+  params:
+    table: a
+    item: txs
+  status:
+  - unvalidated
+fnd2_dbplanactuarialgl:
+  dataset: fundamental2
+  kind: MATRIX
+  family: brain_only
+  params: {}
+  status:
+  - brain_only
+fnd2_dbplanamtsrginblsh:
+  dataset: fundamental2
+  kind: MATRIX
+  family: brain_only
+  params: {}
+  status:
+  - brain_only
+fnd2_dbplanartonplas:
+  dataset: fundamental2
+  kind: MATRIX
+  family: brain_only
+  params: {}
+  status:
+  - brain_only
+fnd2_dbplanbnfol:
+  dataset: fundamental2
+  kind: MATRIX
+  family: brain_only
+  params: {}
+  status:
+  - brain_only
+fnd2_dbplanbnfpaid:
+  dataset: fundamental2
+  kind: MATRIX
+  family: brain_only
+  params: {}
+  status:
+  - brain_only
+fnd2_dbplanbnfpaid_ast:
+  dataset: fundamental2
+  kind: MATRIX
+  family: brain_only
+  params: {}
+  status:
+  - brain_only
+fnd2_dbplanchgbnfolintcst:
+  dataset: fundamental2
+  kind: MATRIX
+  family: brain_only
+  params: {}
+  status:
+  - brain_only
+fnd2_dbplanepdfbnfp5ytherea:
+  dataset: fundamental2
+  kind: MATRIX
+  family: brain_only
+  params: {}
+  status:
+  - brain_only
+fnd2_dbplanepdfbnfpnext12m:
+  dataset: fundamental2
+  kind: MATRIX
+  family: brain_only
+  params: {}
+  status:
+  - brain_only
+fnd2_dbplanepdfbnfpy5:
+  dataset: fundamental2
+  kind: MATRIX
+  family: brain_only
+  params: {}
+  status:
+  - brain_only
+fnd2_dbplanepdfbnfpyfour:
+  dataset: fundamental2
+  kind: MATRIX
+  family: brain_only
+  params: {}
+  status:
+  - brain_only
+fnd2_dbplanepdfbnfpythree:
+  dataset: fundamental2
+  kind: MATRIX
+  family: brain_only
+  params: {}
+  status:
+  - brain_only
+fnd2_dbplanepdfbnfpytwo:
+  dataset: fundamental2
+  kind: MATRIX
+  family: brain_only
+  params: {}
+  status:
+  - brain_only
+fnd2_dbplanfvalpnas:
+  dataset: fundamental2
+  kind: MATRIX
+  family: brain_only
+  params: {}
+  status:
+  - brain_only
+fnd2_dfctrbplancstrg:
+  dataset: fundamental2
+  kind: MATRIX
+  family: brain_only
+  params: {}
+  status:
+  - brain_only
+fnd2_dfdfeditxexp:
+  dataset: fundamental2
+  kind: MATRIX
+  family: compustat_item
+  params:
+    table: a
+    item: txdfed
+  status:
+  - unvalidated
+fnd2_dfdfritxexp:
+  dataset: fundamental2
+  kind: MATRIX
+  family: compustat_item
+  params:
+    table: a
+    item: txdfo
+  status:
+  - unvalidated
+fnd2_dfdlocalitxexp:
+  dataset: fundamental2
+  kind: MATRIX
+  family: compustat_item
+  params:
+    table: a
+    item: txt
+  status:
+  - unvalidated
+fnd2_dfdtxasoprlcarryfwd:
+  dataset: fundamental2
+  kind: MATRIX
+  family: brain_only
+  params: {}
+  status:
+  - brain_only
+fnd2_dfdtxastxcrcarryfwd:
+  dataset: fundamental2
+  kind: MATRIX
+  family: brain_only
+  params: {}
+  status:
+  - brain_only
+fnd2_dfdtxastxdfdexpcompbnf:
+  dataset: fundamental2
+  kind: MATRIX
+  family: brain_only
+  params: {}
+  status:
+  - brain_only
+fnd2_dfdtxastxdfdexprssaccrs:
+  dataset: fundamental2
+  kind: MATRIX
+  family: brain_only
+  params: {}
+  status:
+  - brain_only
+fnd2_dfdtxlbsgwllandintas:
+  dataset: fundamental2
+  kind: MATRIX
+  family: brain_only
+  params: {}
+  status:
+  - brain_only
+fnd2_dfdtxlbspropplteqm:
+  dataset: fundamental2
+  kind: MATRIX
+  family: brain_only
+  params: {}
+  status:
+  - brain_only
+fnd2_ebitdm:
+  dataset: fundamental2
+  kind: MATRIX
+  family: compustat_item
+  params:
+    table: a
+    item: pidom
+  status:
+  - unvalidated
+fnd2_ebitfr:
+  dataset: fundamental2
+  kind: MATRIX
+  family: compustat_item
+  params:
+    table: a
+    item: pifo
+  status:
+  - unvalidated
+fnd2_eixrtreclstatelocalitxes:
+  dataset: fundamental2
+  kind: MATRIX
+  family: brain_only
+  params: {}
+  status:
+  - brain_only
+fnd2_itxreclchgdfdtxava:
+  dataset: fundamental2
+  kind: MATRIX
+  family: brain_only
+  params: {}
+  status:
+  - brain_only
+fnd2_itxreclnondeductibleexp:
+  dataset: fundamental2
+  kind: MATRIX
+  family: brain_only
+  params: {}
+  status:
+  - brain_only
+fnd2_itxreclstatelocalitxes:
+  dataset: fundamental2
+  kind: MATRIX
+  family: brain_only
+  params: {}
+  status:
+  - brain_only
+fnd2_itxreexftfedstyitxrt:
+  dataset: fundamental2
+  kind: MATRIX
+  family: brain_only
+  params: {}
+  status:
+  - brain_only
+fnd2_oprlsfmpdcurr:
+  dataset: fundamental2
+  kind: MATRIX
+  family: compustat_item
+  params:
+    table: a
+    item: mrc1
+  status:
+  - unvalidated
+fnd2_propplteqflublgland:
+  dataset: fundamental2
+  kind: MATRIX
+  family: brain_only
+  params: {}
+  status:
+  - brain_only
+fnd2_propplteqmuflmameqmt:
+  dataset: fundamental2
+  kind: MATRIX
+  family: brain_only
+  params: {}
+  status:
+  - brain_only
+fnd2_propplteqmuflmamfrt:
+  dataset: fundamental2
+  kind: MATRIX
+  family: brain_only
+  params: {}
+  status:
+  - brain_only
+fnd2_propplteqmuflmblgland:
+  dataset: fundamental2
+  kind: MATRIX
+  family: brain_only
+  params: {}
+  status:
+  - brain_only
+fnd2_propplteqmuflmeqmt:
+  dataset: fundamental2
+  kind: MATRIX
+  family: brain_only
+  params: {}
+  status:
+  - brain_only
+fnd2_propplteqmuflmfrt:
+  dataset: fundamental2
+  kind: MATRIX
+  family: brain_only
+  params: {}
+  status:
+  - brain_only
+fnd2_q_atdlsecexfcepsastkos:
+  dataset: fundamental2
+  kind: MATRIX
+  family: brain_only
+  params: {}
+  status:
+  - brain_only
+fnd2_q_bnsacqproformarvn:
+  dataset: fundamental2
+  kind: MATRIX
+  family: compustat_item
+  params:
+    table: q
+    item: revtq
+  status:
+  - unvalidated
+fnd2_q_flintasamt1expy5:
+  dataset: fundamental2
+  kind: MATRIX
+  family: brain_only
+  params: {}
+  status:
+  - brain_only
+fnd2_q_flintasamt1expyfour:
+  dataset: fundamental2
+  kind: MATRIX
+  family: brain_only
+  params: {}
+  status:
+  - brain_only
+fnd2_q_flintasamt1expythree:
+  dataset: fundamental2
+  kind: MATRIX
+  family: brain_only
+  params: {}
+  status:
+  - brain_only
+fnd2_q_flintasamt1expytwo:
+  dataset: fundamental2
+  kind: MATRIX
+  family: brain_only
+  params: {}
+  status:
+  - brain_only
+fnd2_q_inventoryfinishedgoods:
+  dataset: fundamental2
+  kind: MATRIX
+  family: compustat_item
+  params:
+    table: q
+    item: invfgq
+  status:
+  - unvalidated
+fnd2_q_inventoryrawmaterials:
+  dataset: fundamental2
+  kind: MATRIX
+  family: compustat_item
+  params:
+    table: q
+    item: invrmq
+  status:
+  - unvalidated
+fnd2_q_lineofcrfcyrmbrgcap:
+  dataset: fundamental2
+  kind: MATRIX
+  family: brain_only
+  params: {}
+  status:
+  - brain_only
+fnd2_q_ptoacqbnsesg:
+  dataset: fundamental2
+  kind: MATRIX
+  family: compustat_item
+  params:
+    table: q
+    item: aqcy
+  status:
+  - unvalidated
+fnd2_q_seniornotes:
+  dataset: fundamental2
+  kind: MATRIX
+  family: brain_only
+  params: {}
+  status:
+  - brain_only
+fnd2_sbcpnshardpreops:
+  dataset: fundamental2
+  kind: MATRIX
+  family: brain_only
+  params: {}
+  status:
+  - brain_only
+fnd2_unremittedfrer:
+  dataset: fundamental2
+  kind: MATRIX
+  family: brain_only
+  params: {}
+  status:
+  - brain_only
+fnd2_unrgtxbnfdcfpprdtxpss:
+  dataset: fundamental2
+  kind: MATRIX
+  family: compustat_item
+  params:
+    table: a
+    item: txtubposdec
+  status:
+  - unvalidated
+fnd2_unrgtxbnfdecresfsttwtxauth:
+  dataset: fundamental2
+  kind: MATRIX
+  family: compustat_item
+  params:
+    table: a
+    item: txtubsettle
+  status:
+  - unvalidated
+fnd2_unrgtxbnfinregfcrps:
+  dataset: fundamental2
+  kind: MATRIX
+  family: compustat_item
+  params:
+    table: a
+    item: txtubposinc
+  status:
+  - unvalidated
+fnd2_unrgtxbnfinregfprtxps:
+  dataset: fundamental2
+  kind: MATRIX
+  family: compustat_item
+  params:
+    table: a
+    item: txtubpospinc
+  status:
+  - unvalidated
+fnd2_unrgtxbnfrdsrefpstf:
+  dataset: fundamental2
+  kind: MATRIX
+  family: compustat_item
+  params:
+    table: a
+    item: txtubsoflimit
+  status:
+  - unvalidated
+foreign_currency_translation_adjustment_net:
+  dataset: fundamental2
+  kind: MATRIX
+  family: compustat_item
+  params:
+    table: a
+    item: cicurr
+  status:
+  - unvalidated
+foreign_currency_translation_adjustment_net_tax:
+  dataset: fundamental2
+  kind: MATRIX
+  family: compustat_item
+  params:
+    table: a
+    item: cicurr
+  status:
+  - unvalidated
+foreign_currency_translation_oci_net:
+  dataset: fundamental2
+  kind: MATRIX
+  family: compustat_item
+  params:
+    table: a
+    item: recta
+  status:
+  - unvalidated
+foreign_ebit_amount:
+  dataset: fundamental2
+  kind: MATRIX
+  family: brain_only
+  params: {}
+  status:
+  - brain_only
+furniture_fixtures_gross_value:
+  dataset: fundamental2
+  kind: MATRIX
+  family: brain_only
+  params: {}
+  status:
+  - brain_only
+future_benefit_payments_next_12mo:
+  dataset: fundamental2
+  kind: MATRIX
+  family: brain_only
+  params: {}
+  status:
+  - brain_only
+future_benefit_payments_post_year5:
+  dataset: fundamental2
+  kind: MATRIX
+  family: brain_only
+  params: {}
+  status:
+  - brain_only
+future_minimum_capital_lease_payments:
+  dataset: fundamental2
+  kind: MATRIX
+  family: brain_only
+  params: {}
+  status:
+  - brain_only
+future_minimum_operating_lease_payments:
+  dataset: fundamental2
+  kind: MATRIX
+  family: compustat_item
+  params:
+    table: a
+    item: mrc2
+  status:
+  - unvalidated
+future_tax_liabilities:
+  dataset: fundamental2
+  kind: MATRIX
+  family: brain_only
+  params: {}
+  status:
+  - brain_only
+fx_transaction_gain_loss_pre_tax:
+  dataset: fundamental2
+  kind: MATRIX
+  family: brain_only
+  params: {}
+  status:
+  - brain_only
+fx_translation_oci_net_tax:
+  dataset: fundamental2
+  kind: MATRIX
+  family: compustat_item
+  params:
+    table: a
+    item: cicurr
+  status:
+  - unvalidated
+goodwill_accounting_adjustments:
+  dataset: fundamental2
+  kind: MATRIX
+  family: brain_only
+  params: {}
+  status:
+  - brain_only
+goodwill_acquired_current_period:
+  dataset: fundamental2
+  kind: MATRIX
+  family: brain_only
+  params: {}
+  status:
+  - brain_only
+goodwill_acquisition_accounting_adjustment:
+  dataset: fundamental2
+  kind: MATRIX
+  family: brain_only
+  params: {}
+  status:
+  - brain_only
+goodwill_fx_translation_adjustments:
+  dataset: fundamental2
+  kind: MATRIX
+  family: brain_only
+  params: {}
+  status:
+  - brain_only
+goodwill_impairment_loss_amount:
+  dataset: fundamental2
+  kind: MATRIX
+  family: brain_only
+  params: {}
+  status:
+  - brain_only
+gross_construction_in_progress_value:
+  dataset: fundamental2
+  kind: MATRIX
+  family: brain_only
+  params: {}
+  status:
+  - brain_only
+gross_customer_related_intangibles:
+  dataset: fundamental2
+  kind: MATRIX
+  family: brain_only
+  params: {}
+  status:
+  - brain_only
+gross_machinery_equipment_value:
+  dataset: fundamental2
+  kind: MATRIX
+  family: compustat_item
+  params:
+    table: a
+    item: sppe
+  status:
+  - unvalidated
+gross_machinery_equipment_value_2:
+  dataset: fundamental2
+  kind: MATRIX
+  family: compustat_item
+  params:
+    table: a
+    item: sppe
+  status:
+  - unvalidated
+gross_patents_ip_intangible_assets:
+  dataset: fundamental2
+  kind: MATRIX
+  family: brain_only
+  params: {}
+  status:
+  - brain_only
+gross_patents_ip_intangibles:
+  dataset: fundamental2
+  kind: MATRIX
+  family: brain_only
+  params: {}
+  status:
+  - brain_only
+gross_payments_for_acquisitions:
+  dataset: fundamental2
+  kind: MATRIX
+  family: brain_only
+  params: {}
+  status:
+  - brain_only
+gross_value_buildings_improvements:
+  dataset: fundamental2
+  kind: MATRIX
+  family: brain_only
+  params: {}
+  status:
+  - brain_only
+hedge_derivative_oci_net_tax:
+  dataset: fundamental2
+  kind: MATRIX
+  family: brain_only
+  params: {}
+  status:
+  - brain_only
+impairment_loss_goodwill:
+  dataset: fundamental2
+  kind: MATRIX
+  family: brain_only
+  params: {}
+  status:
+  - brain_only
+income_tax_expense_total:
+  dataset: fundamental2
+  kind: MATRIX
+  family: brain_only
+  params: {}
+  status:
+  - brain_only
+income_tax_expense_total_3:
+  dataset: fundamental2
+  kind: MATRIX
+  family: brain_only
+  params: {}
+  status:
+  - brain_only
+income_tax_payments:
+  dataset: fundamental2
+  kind: MATRIX
+  family: compustat_item
+  params:
+    table: a
+    item: intc
+  status:
+  - unvalidated
+income_taxes_paid_total:
+  dataset: fundamental2
+  kind: MATRIX
+  family: brain_only
+  params: {}
+  status:
+  - brain_only
+incremental_shares_sbp_arrangements:
+  dataset: fundamental2
+  kind: MATRIX
+  family: brain_only
+  params: {}
+  status:
+  - brain_only
+incremental_shares_share_award_total:
+  dataset: fundamental2
+  kind: MATRIX
+  family: brain_only
+  params: {}
+  status:
+  - brain_only
+indefinite_intangibles_excl_goodwill:
+  dataset: fundamental2
+  kind: MATRIX
+  family: brain_only
+  params: {}
+  status:
+  - brain_only
+indefinite_lived_intangibles_excl_goodwill:
+  dataset: fundamental2
+  kind: MATRIX
+  family: brain_only
+  params: {}
+  status:
+  - brain_only
+intangible_amortization_expense_after_year5:
+  dataset: fundamental2
+  kind: MATRIX
+  family: brain_only
+  params: {}
+  status:
+  - brain_only
+intangible_amortization_expense_fourth_year:
+  dataset: fundamental2
+  kind: MATRIX
+  family: brain_only
+  params: {}
+  status:
+  - brain_only
+intangible_amortization_expense_second_year:
+  dataset: fundamental2
+  kind: MATRIX
+  family: brain_only
+  params: {}
+  status:
+  - brain_only
+intangible_amortization_expense_year5:
+  dataset: fundamental2
+  kind: MATRIX
+  family: brain_only
+  params: {}
+  status:
+  - brain_only
+intangible_amortization_expense_year_three:
+  dataset: fundamental2
+  kind: MATRIX
+  family: brain_only
+  params: {}
+  status:
+  - brain_only
+intangible_amortization_next_12m:
+  dataset: fundamental2
+  kind: MATRIX
+  family: brain_only
+  params: {}
+  status:
+  - brain_only
+intangible_asset_impairment_excl_goodwill:
+  dataset: fundamental2
+  kind: MATRIX
+  family: brain_only
+  params: {}
+  status:
+  - brain_only
+intangible_assets_amortization:
+  dataset: fundamental2
+  kind: MATRIX
+  family: compustat_item
+  params:
+    table: a
+    item: am
+  status:
+  - unvalidated
+intangible_assets_amortization_total:
+  dataset: fundamental2
+  kind: MATRIX
+  family: brain_only
+  params: {}
+  status:
+  - brain_only
+intangible_assets_gross_value:
+  dataset: fundamental2
+  kind: MATRIX
+  family: brain_only
+  params: {}
+  status:
+  - brain_only
+intangible_assets_net_carrying_value:
+  dataset: fundamental2
+  kind: MATRIX
+  family: brain_only
+  params: {}
+  status:
+  - brain_only
+intangible_assets_total_amortization:
+  dataset: fundamental2
+  kind: MATRIX
+  family: brain_only
+  params: {}
+  status:
+  - brain_only
+interest_due_liabilities:
+  dataset: fundamental2
+  kind: MATRIX
+  family: brain_only
+  params: {}
+  status:
+  - brain_only
+interest_payable_amount_3:
+  dataset: fundamental2
+  kind: MATRIX
+  family: brain_only
+  params: {}
+  status:
+  - brain_only
+inventory_finished_goods_value:
+  dataset: fundamental2
+  kind: MATRIX
+  family: brain_only
+  params: {}
+  status:
+  - brain_only
+inventory_raw_materials_value:
+  dataset: fundamental2
+  kind: MATRIX
+  family: compustat_item
+  params:
+    table: a
+    item: invrm
+  status:
+  - unvalidated
+inventory_valuation_write_down:
+  dataset: fundamental2
+  kind: MATRIX
+  family: compustat_item
+  params:
+    table: a
+    item: invt
+  status:
+  - unvalidated
+inventory_value_finished_goods:
+  dataset: fundamental2
+  kind: MATRIX
+  family: compustat_item
+  params:
+    table: a
+    item: invfg
+  status:
+  - unvalidated
+inventory_wip_amount:
+  dataset: fundamental2
+  kind: MATRIX
+  family: brain_only
+  params: {}
+  status:
+  - brain_only
+inventory_work_in_progress_value:
+  dataset: fundamental2
+  kind: MATRIX
+  family: brain_only
+  params: {}
+  status:
+  - brain_only
+investments_equity_method_value:
+  dataset: fundamental2
+  kind: MATRIX
+  family: brain_only
+  params: {}
+  status:
+  - brain_only
+land_improvements_total_value:
+  dataset: fundamental2
+  kind: MATRIX
+  family: compustat_item
+  params:
+    table: a
+    item: fatp
+  status:
+  - unvalidated
+lease_minimum_payment_due_five_years:
+  dataset: fundamental2
+  kind: MATRIX
+  family: compustat_item
+  params:
+    table: a
+    item: cld5
+  status:
+  - unvalidated
+lease_minimum_payment_due_year4:
+  dataset: fundamental2
+  kind: MATRIX
+  family: compustat_item
+  params:
+    table: a
+    item: cld4
+  status:
+  - unvalidated
+lease_minimum_payments_due_2yr:
+  dataset: fundamental2
+  kind: MATRIX
+  family: compustat_item
+  params:
+    table: a
+    item: cld2
+  status:
+  - unvalidated
+lease_minimum_payments_due_five_years:
+  dataset: fundamental2
+  kind: MATRIX
+  family: compustat_item
+  params:
+    table: a
+    item: cld5
+  status:
+  - unvalidated
+lease_minimum_payments_due_thereafter:
+  dataset: fundamental2
+  kind: MATRIX
+  family: brain_only
+  params: {}
+  status:
+  - brain_only
+lease_minimum_payments_due_total:
+  dataset: fundamental2
+  kind: MATRIX
+  family: compustat_item
+  params:
+    table: a
+    item: mrc2
+  status:
+  - unvalidated
+lease_minimum_payments_due_two_years:
+  dataset: fundamental2
+  kind: MATRIX
+  family: compustat_item
+  params:
+    table: a
+    item: cld2
+  status:
+  - unvalidated
+lease_minimum_payments_remaining_fiscal_year:
+  dataset: fundamental2
+  kind: MATRIX
+  family: compustat_item
+  params:
+    table: a
+    item: mrc1
+  status:
+  - unvalidated
+leasehold_improvements_gross_value:
+  dataset: fundamental2
+  kind: MATRIX
+  family: brain_only
+  params: {}
+  status:
+  - brain_only
+legal_settlement_payment_amount:
+  dataset: fundamental2
+  kind: MATRIX
+  family: brain_only
+  params: {}
+  status:
+  - brain_only
+level1_liabilities_fair_value:
+  dataset: fundamental2
+  kind: MATRIX
+  family: brain_only
+  params: {}
+  status:
+  - brain_only
+liabilities_due_related_entities:
+  dataset: fundamental2
+  kind: MATRIX
+  family: brain_only
+  params: {}
+  status:
+  - brain_only
+liabilities_fair_value_level1_recurring:
+  dataset: fundamental2
+  kind: MATRIX
+  family: brain_only
+  params: {}
+  status:
+  - brain_only
+liabilities_fair_value_level2_recurring:
+  dataset: fundamental2
+  kind: MATRIX
+  family: brain_only
+  params: {}
+  status:
+  - brain_only
+line_of_credit_repayments:
+  dataset: fundamental2
+  kind: MATRIX
+  family: brain_only
+  params: {}
+  status:
+  - brain_only
+long_term_debt_proceeds_total:
+  dataset: fundamental2
+  kind: MATRIX
+  family: brain_only
+  params: {}
+  status:
+  - brain_only
+long_term_debt_proceeds_value:
+  dataset: fundamental2
+  kind: MATRIX
+  family: compustat_item
+  params:
+    table: a
+    item: dltis
+  status:
+  - unvalidated
+long_term_debt_repayments:
+  dataset: fundamental2
+  kind: MATRIX
+  family: compustat_item
+  params:
+    table: a
+    item: dltr
+  status:
+  - unvalidated
+long_term_debt_repayments_2:
+  dataset: fundamental2
+  kind: MATRIX
+  family: brain_only
+  params: {}
+  status:
+  - brain_only
+lt_debt_repayment_after_year_five:
+  dataset: fundamental2
+  kind: MATRIX
+  family: brain_only
+  params: {}
+  status:
+  - brain_only
+lt_debt_repayment_year4_amount:
+  dataset: fundamental2
+  kind: MATRIX
+  family: brain_only
+  params: {}
+  status:
+  - brain_only
+max_furniture_asset_lifespan_years:
+  dataset: fundamental2
+  kind: MATRIX
+  family: brain_only
+  params: {}
+  status:
+  - brain_only
+max_software_useful_life:
+  dataset: fundamental2
+  kind: MATRIX
+  family: brain_only
+  params: {}
+  status:
+  - brain_only
+max_useful_life_buildings_land:
+  dataset: fundamental2
+  kind: MATRIX
+  family: brain_only
+  params: {}
+  status:
+  - brain_only
+min_buildings_land_asset_lifespan_years:
+  dataset: fundamental2
+  kind: MATRIX
+  family: brain_only
+  params: {}
+  status:
+  - brain_only
+min_equipment_useful_life:
+  dataset: fundamental2
+  kind: MATRIX
+  family: brain_only
+  params: {}
+  status:
+  - brain_only
+min_lease_payments_due_three_years:
+  dataset: fundamental2
+  kind: MATRIX
+  family: brain_only
+  params: {}
+  status:
+  - brain_only
+min_useful_life_furniture_fixtures:
+  dataset: fundamental2
+  kind: MATRIX
+  family: brain_only
+  params: {}
+  status:
+  - brain_only
+minimum_useful_life_software_assets:
+  dataset: fundamental2
+  kind: MATRIX
+  family: brain_only
+  params: {}
+  status:
+  - brain_only
+net_customer_intangible_assets:
+  dataset: fundamental2
+  kind: MATRIX
+  family: brain_only
+  params: {}
+  status:
+  - brain_only
+net_customer_related_intangibles:
+  dataset: fundamental2
+  kind: MATRIX
+  family: brain_only
+  params: {}
+  status:
+  - brain_only
+net_deferred_finance_costs:
+  dataset: fundamental2
+  kind: MATRIX
+  family: compustat_item
+  params:
+    table: a
+    item: dc
+  status:
+  - unvalidated
+net_deferred_finance_costs_value:
+  dataset: fundamental2
+  kind: MATRIX
+  family: compustat_item
+  params:
+    table: a
+    item: dc
+  status:
+  - unvalidated
+net_deferred_tax_asset_value:
+  dataset: fundamental2
+  kind: MATRIX
+  family: brain_only
+  params: {}
+  status:
+  - brain_only
+net_deferred_tax_assets_liabilities:
+  dataset: fundamental2
+  kind: MATRIX
+  family: brain_only
+  params: {}
+  status:
+  - brain_only
+net_deferred_tax_assets_liabilities_2:
+  dataset: fundamental2
+  kind: MATRIX
+  family: compustat_item
+  params:
+    table: a
+    item: txndb
+  status:
+  - unvalidated
+net_derivative_gain_loss_pretax:
+  dataset: fundamental2
+  kind: MATRIX
+  family: compustat_item
+  params:
+    table: a
+    item: derhedgl
+  status:
+  - unvalidated
+net_interest_paid:
+  dataset: fundamental2
+  kind: MATRIX
+  family: compustat_item
+  params:
+    table: a
+    item: intc
+  status:
+  - unvalidated
+net_interest_paid_total:
+  dataset: fundamental2
+  kind: MATRIX
+  family: compustat_item
+  params:
+    table: a
+    item: intc
+  status:
+  - unvalidated
+net_operating_lease_rent_expense:
+  dataset: fundamental2
+  kind: MATRIX
+  family: compustat_item
+  params:
+    table: a
+    item: xrent
+  status:
+  - unvalidated
+net_other_comprehensive_income_loss_after_tax:
+  dataset: fundamental2
+  kind: MATRIX
+  family: brain_only
+  params: {}
+  status:
+  - brain_only
+net_patent_ip_intangible_assets:
+  dataset: fundamental2
+  kind: MATRIX
+  family: brain_only
+  params: {}
+  status:
+  - brain_only
+net_payments_for_acquisitions:
+  dataset: fundamental2
+  kind: MATRIX
+  family: compustat_item
+  params:
+    table: a
+    item: aqc
+  status:
+  - unvalidated
+net_periodic_cost_defined_benefit_plan:
+  dataset: fundamental2
+  kind: MATRIX
+  family: brain_only
+  params: {}
+  status:
+  - brain_only
+net_pretax_gain_loss_derivatives:
+  dataset: fundamental2
+  kind: MATRIX
+  family: compustat_item
+  params:
+    table: a
+    item: derhedgl
+  status:
+  - unvalidated
+net_profit_loss:
+  dataset: fundamental2
+  kind: MATRIX
+  family: brain_only
+  params: {}
+  status:
+  - brain_only
+net_profit_or_loss:
+  dataset: fundamental2
+  kind: MATRIX
+  family: compustat_item
+  params:
+    table: a
+    item: ni
+  status:
+  - unvalidated
+net_trademark_intangible_assets:
+  dataset: fundamental2
+  kind: MATRIX
+  family: brain_only
+  params: {}
+  status:
+  - brain_only
+new_issued_shares_count:
+  dataset: fundamental2
+  kind: MATRIX
+  family: brain_only
+  params: {}
+  status:
+  - brain_only
+new_issued_stock_value:
+  dataset: fundamental2
+  kind: MATRIX
+  family: brain_only
+  params: {}
+  status:
+  - brain_only
+new_shares_issued_count:
+  dataset: fundamental2
+  kind: MATRIX
+  family: brain_only
+  params: {}
+  status:
+  - brain_only
+next_year_amortization_expense_intangibles:
+  dataset: fundamental2
+  kind: MATRIX
+  family: brain_only
+  params: {}
+  status:
+  - brain_only
+non_option_equity_award_avg_grant_value:
+  dataset: fundamental2
+  kind: MATRIX
+  family: compustat_item
+  params:
+    table: a
+    item: optfvgr
+  status:
+  - unvalidated
+non_option_equity_awards_forfeited_avg_grant_fair_value:
+  dataset: fundamental2
+  kind: MATRIX
+  family: brain_only
+  params: {}
+  status:
+  - brain_only
+non_option_equity_awards_forfeited_count:
+  dataset: fundamental2
+  kind: MATRIX
+  family: brain_only
+  params: {}
+  status:
+  - brain_only
+non_option_equity_awards_granted_count:
+  dataset: fundamental2
+  kind: MATRIX
+  family: brain_only
+  params: {}
+  status:
+  - brain_only
+noncurrent_pension_postretirement_liabilities:
+  dataset: fundamental2
+  kind: MATRIX
+  family: brain_only
+  params: {}
+  status:
+  - brain_only
+nondeductible_expense_tax_reconciliation:
+  dataset: fundamental2
+  kind: MATRIX
+  family: brain_only
+  params: {}
+  status:
+  - brain_only
+nonoption_equity_award_avg_grant_fair_value:
+  dataset: fundamental2
+  kind: MATRIX
+  family: compustat_item
+  params:
+    table: a
+    item: optfvgr
+  status:
+  - unvalidated
+nonoption_equity_award_vested_avg_grant_fair_value:
+  dataset: fundamental2
+  kind: MATRIX
+  family: brain_only
+  params: {}
+  status:
+  - brain_only
+nonvested_award_unrecognized_cost_period:
+  dataset: fundamental2
+  kind: MATRIX
+  family: brain_only
+  params: {}
+  status:
+  - brain_only
+nonvested_awards_compensation_recognition_period:
+  dataset: fundamental2
+  kind: MATRIX
+  family: compustat_item
+  params:
+    table: a
+    item: epsfx
+  status:
+  - unvalidated
+nonvested_equity_awards_avg_grant_fair_value:
+  dataset: fundamental2
+  kind: MATRIX
+  family: brain_only
+  params: {}
+  status:
+  - brain_only
+nonvested_equity_awards_avg_grant_fair_value_2:
+  dataset: fundamental2
+  kind: MATRIX
+  family: brain_only
+  params: {}
+  status:
+  - brain_only
+nonvested_equity_awards_count:
+  dataset: fundamental2
+  kind: MATRIX
+  family: brain_only
+  params: {}
+  status:
+  - brain_only
+notional_value_derivative_contracts:
+  dataset: fundamental2
+  kind: MATRIX
+  family: brain_only
+  params: {}
+  status:
+  - brain_only
+oci_afs_securities_adjustment_net_tax:
+  dataset: fundamental2
+  kind: MATRIX
+  family: brain_only
+  params: {}
+  status:
+  - brain_only
+oci_derivatives_hedge_net:
+  dataset: fundamental2
+  kind: MATRIX
+  family: brain_only
+  params: {}
+  status:
+  - brain_only
+oci_net_of_tax_value:
+  dataset: fundamental2
+  kind: MATRIX
+  family: brain_only
+  params: {}
+  status:
+  - brain_only
+oci_pension_postretirement_adjustment_net_tax:
+  dataset: fundamental2
+  kind: MATRIX
+  family: brain_only
+  params: {}
+  status:
+  - brain_only
+oci_pension_postretirement_net_tax:
+  dataset: fundamental2
+  kind: MATRIX
+  family: brain_only
+  params: {}
+  status:
+  - brain_only
+operating_lease_minimum_payments_due_five_years:
+  dataset: fundamental2
+  kind: MATRIX
+  family: compustat_item
+  params:
+    table: a
+    item: cld5
+  status:
+  - unvalidated
+operating_leases_min_payments_3y:
+  dataset: fundamental2
+  kind: MATRIX
+  family: compustat_item
+  params:
+    table: a
+    item: mrc3
+  status:
+  - unvalidated
+operating_leases_minimum_payments_due_thereafter:
+  dataset: fundamental2
+  kind: MATRIX
+  family: brain_only
+  params: {}
+  status:
+  - brain_only
+operating_leases_minimum_payments_due_year2:
+  dataset: fundamental2
+  kind: MATRIX
+  family: brain_only
+  params: {}
+  status:
+  - brain_only
+operating_leases_minimum_payments_due_year4:
+  dataset: fundamental2
+  kind: MATRIX
+  family: compustat_item
+  params:
+    table: a
+    item: cld4
+  status:
+  - unvalidated
+option_award_aggregate_intrinsic_value:
+  dataset: fundamental2
+  kind: MATRIX
+  family: brain_only
+  params: {}
+  status:
+  - brain_only
+option_award_avg_grant_value:
+  dataset: fundamental2
+  kind: MATRIX
+  family: compustat_item
+  params:
+    table: a
+    item: optfvgr
+  status:
+  - unvalidated
+option_award_expected_dividend_rate:
+  dataset: fundamental2
+  kind: MATRIX
+  family: brain_only
+  params: {}
+  status:
+  - brain_only
+option_award_forfeitures_avg_exercise_price:
+  dataset: fundamental2
+  kind: MATRIX
+  family: compustat_item
+  params:
+    table: a
+    item: optprcca
+  status:
+  - unvalidated
+option_award_forfeitures_count_period:
+  dataset: fundamental2
+  kind: MATRIX
+  family: brain_only
+  params: {}
+  status:
+  - brain_only
+option_award_forfeitures_expirations_count:
+  dataset: fundamental2
+  kind: MATRIX
+  family: brain_only
+  params: {}
+  status:
+  - brain_only
+option_award_forfeitures_expirations_total:
+  dataset: fundamental2
+  kind: MATRIX
+  family: brain_only
+  params: {}
+  status:
+  - brain_only
+option_award_grants_period_total:
+  dataset: fundamental2
+  kind: MATRIX
+  family: compustat_item
+  params:
+    table: a
+    item: optgr
+  status:
+  - unvalidated
+option_award_outstanding_count:
+  dataset: fundamental2
+  kind: MATRIX
+  family: brain_only
+  params: {}
+  status:
+  - brain_only
+option_award_outstanding_intrinsic_value:
+  dataset: fundamental2
+  kind: MATRIX
+  family: brain_only
+  params: {}
+  status:
+  - brain_only
+option_award_volatility_assumption_avg:
+  dataset: fundamental2
+  kind: MATRIX
+  family: brain_only
+  params: {}
+  status:
+  - brain_only
+option_awards_granted_count:
+  dataset: fundamental2
+  kind: MATRIX
+  family: compustat_item
+  params:
+    table: a
+    item: optgr
+  status:
+  - unvalidated
+option_awards_intrinsic_value:
+  dataset: fundamental2
+  kind: MATRIX
+  family: brain_only
+  params: {}
+  status:
+  - brain_only
+option_exercise_avg_price_period:
+  dataset: fundamental2
+  kind: MATRIX
+  family: brain_only
+  params: {}
+  status:
+  - brain_only
+option_exercise_avg_price_value:
+  dataset: fundamental2
+  kind: MATRIX
+  family: brain_only
+  params: {}
+  status:
+  - brain_only
+option_exercise_total_intrinsic_value:
+  dataset: fundamental2
+  kind: MATRIX
+  family: brain_only
+  params: {}
+  status:
+  - brain_only
+option_forfeiture_expiry_avg_exercise_price:
+  dataset: fundamental2
+  kind: MATRIX
+  family: compustat_item
+  params:
+    table: a
+    item: optprcca
+  status:
+  - unvalidated
+option_grant_avg_exercise_price:
+  dataset: fundamental2
+  kind: MATRIX
+  family: brain_only
+  params: {}
+  status:
+  - brain_only
+option_grants_avg_exercise_price:
+  dataset: fundamental2
+  kind: MATRIX
+  family: brain_only
+  params: {}
+  status:
+  - brain_only
+options_outstanding_avg_exercise_price:
+  dataset: fundamental2
+  kind: MATRIX
+  family: brain_only
+  params: {}
+  status:
+  - brain_only
+other_comprehensive_income_net_tax:
+  dataset: fundamental2
+  kind: MATRIX
+  family: compustat_item
+  params:
+    table: a
+    item: acominc
+  status:
+  - unvalidated
+outstanding_option_awards_count:
+  dataset: fundamental2
+  kind: MATRIX
+  family: brain_only
+  params: {}
+  status:
+  - brain_only
+outstanding_options_avg_exercise_price:
+  dataset: fundamental2
+  kind: MATRIX
+  family: brain_only
+  params: {}
+  status:
+  - brain_only
+outstanding_options_avg_remaining_term:
+  dataset: fundamental2
+  kind: MATRIX
+  family: brain_only
+  params: {}
+  status:
+  - brain_only
+patents_ip_amortization_total:
+  dataset: fundamental2
+  kind: MATRIX
+  family: brain_only
+  params: {}
+  status:
+  - brain_only
+pension_amounts_recognized_balance_sheet:
+  dataset: fundamental2
+  kind: MATRIX
+  family: brain_only
+  params: {}
+  status:
+  - brain_only
+pension_employer_contributions:
+  dataset: fundamental2
+  kind: MATRIX
+  family: brain_only
+  params: {}
+  status:
+  - brain_only
+pension_expected_payment_year_five:
+  dataset: fundamental2
+  kind: MATRIX
+  family: brain_only
+  params: {}
+  status:
+  - brain_only
+pension_interest_cost_amount:
+  dataset: fundamental2
+  kind: MATRIX
+  family: brain_only
+  params: {}
+  status:
+  - brain_only
+pension_oci_net_tax:
+  dataset: fundamental2
+  kind: MATRIX
+  family: brain_only
+  params: {}
+  status:
+  - brain_only
+pension_plan_gains_amortization:
+  dataset: fundamental2
+  kind: MATRIX
+  family: brain_only
+  params: {}
+  status:
+  - brain_only
+pension_postretirement_oci_adjustment_value:
+  dataset: fundamental2
+  kind: MATRIX
+  family: brain_only
+  params: {}
+  status:
+  - brain_only
+pension_service_cost:
+  dataset: fundamental2
+  kind: MATRIX
+  family: brain_only
+  params: {}
+  status:
+  - brain_only
+period_goodwill_acquisition_value:
+  dataset: fundamental2
+  kind: MATRIX
+  family: brain_only
+  params: {}
+  status:
+  - brain_only
+plan_assets_fair_value_lvl3_rollforward:
+  dataset: fundamental2
+  kind: MATRIX
+  family: brain_only
+  params: {}
+  status:
+  - brain_only
+ppande_accumulated_depreciation:
+  dataset: fundamental2
+  kind: MATRIX
+  family: compustat_item
+  params:
+    table: a
+    item: dpact
+  status:
+  - unvalidated
+ppande_gross_value_total:
+  dataset: fundamental2
+  kind: MATRIX
+  family: compustat_item
+  params:
+    table: a
+    item: sppe
+  status:
+  - unvalidated
+ppe_gross_value:
+  dataset: fundamental2
+  kind: MATRIX
+  family: brain_only
+  params: {}
+  status:
+  - brain_only
+prepaid_expense_total:
+  dataset: fundamental2
+  kind: MATRIX
+  family: brain_only
+  params: {}
+  status:
+  - brain_only
+prepaid_expense_total_2:
+  dataset: fundamental2
+  kind: MATRIX
+  family: brain_only
+  params: {}
+  status:
+  - brain_only
+proceeds_from_business_sales:
+  dataset: fundamental2
+  kind: MATRIX
+  family: brain_only
+  params: {}
+  status:
+  - brain_only
+proceeds_from_credit_lines:
+  dataset: fundamental2
+  kind: MATRIX
+  family: brain_only
+  params: {}
+  status:
+  - brain_only
+proforma_revenue_business_acquisition:
+  dataset: fundamental2
+  kind: MATRIX
+  family: compustat_item
+  params:
+    table: a
+    item: nipfc
+  status:
+  - unvalidated
+raw_material_inventory_total:
+  dataset: fundamental2
+  kind: MATRIX
+  family: compustat_item
+  params:
+    table: a
+    item: invrm
+  status:
+  - unvalidated
+receivables_acquired_business_combination:
+  dataset: fundamental2
+  kind: MATRIX
+  family: brain_only
+  params: {}
+  status:
+  - brain_only
+recognized_cost_defined_contribution_plan:
+  dataset: fundamental2
+  kind: MATRIX
+  family: brain_only
+  params: {}
+  status:
+  - brain_only
+recurring_assets_fair_value:
+  dataset: fundamental2
+  kind: MATRIX
+  family: brain_only
+  params: {}
+  status:
+  - brain_only
+recurring_assets_fair_value_2:
+  dataset: fundamental2
+  kind: MATRIX
+  family: brain_only
+  params: {}
+  status:
+  - brain_only
+recurring_assets_fair_value_level3:
+  dataset: fundamental2
+  kind: MATRIX
+  family: brain_only
+  params: {}
+  status:
+  - brain_only
+recurring_assets_fair_value_lvl1:
+  dataset: fundamental2
+  kind: MATRIX
+  family: brain_only
+  params: {}
+  status:
+  - brain_only
+recurring_assets_fair_value_lvl2:
+  dataset: fundamental2
+  kind: MATRIX
+  family: brain_only
+  params: {}
+  status:
+  - brain_only
+recurring_assets_fair_value_lvl3:
+  dataset: fundamental2
+  kind: MATRIX
+  family: brain_only
+  params: {}
+  status:
+  - brain_only
+recurring_liabilities_fair_value:
+  dataset: fundamental2
+  kind: MATRIX
+  family: brain_only
+  params: {}
+  status:
+  - brain_only
+recurring_liabilities_fair_value_2:
+  dataset: fundamental2
+  kind: MATRIX
+  family: brain_only
+  params: {}
+  status:
+  - brain_only
+recurring_liabilities_fair_value_level2:
+  dataset: fundamental2
+  kind: MATRIX
+  family: brain_only
+  params: {}
+  status:
+  - brain_only
+recurring_liabilities_fair_value_level3:
+  dataset: fundamental2
+  kind: MATRIX
+  family: brain_only
+  params: {}
+  status:
+  - brain_only
+repayments_of_credit_lines:
+  dataset: fundamental2
+  kind: MATRIX
+  family: brain_only
+  params: {}
+  status:
+  - brain_only
+restructuring_expense_2:
+  dataset: fundamental2
+  kind: MATRIX
+  family: brain_only
+  params: {}
+  status:
+  - brain_only
+restructuring_expense_total:
+  dataset: fundamental2
+  kind: MATRIX
+  family: brain_only
+  params: {}
+  status:
+  - brain_only
+restructuring_reserve_total:
+  dataset: fundamental2
+  kind: MATRIX
+  family: brain_only
+  params: {}
+  status:
+  - brain_only
+restructuring_reserve_total_value:
+  dataset: fundamental2
+  kind: MATRIX
+  family: brain_only
+  params: {}
+  status:
+  - brain_only
+rsu_award_expense_total:
+  dataset: fundamental2
+  kind: MATRIX
+  family: brain_only
+  params: {}
+  status:
+  - brain_only
+sbp_award_volatility_assumption_avg:
+  dataset: fundamental2
+  kind: MATRIX
+  family: brain_only
+  params: {}
+  status:
+  - brain_only
+sbp_equity_nonvested_count:
+  dataset: fundamental2
+  kind: MATRIX
+  family: brain_only
+  params: {}
+  status:
+  - brain_only
+sbp_equity_vested_period_fair_value:
+  dataset: fundamental2
+  kind: MATRIX
+  family: brain_only
+  params: {}
+  status:
+  - brain_only
+sbp_options_exercisable_avg_term:
+  dataset: fundamental2
+  kind: MATRIX
+  family: brain_only
+  params: {}
+  status:
+  - brain_only
+sbp_options_grant_avg_fair_value:
+  dataset: fundamental2
+  kind: MATRIX
+  family: brain_only
+  params: {}
+  status:
+  - brain_only
+sbp_options_vested_expected_outstanding_count:
+  dataset: fundamental2
+  kind: MATRIX
+  family: compustat_item
+  params:
+    table: a
+    item: optosey
+  status:
+  - unvalidated
+sbp_shares_authorized_count:
+  dataset: fundamental2
+  kind: MATRIX
+  family: brain_only
+  params: {}
+  status:
+  - brain_only
+secured_debt_balance:
+  dataset: fundamental2
+  kind: MATRIX
+  family: brain_only
+  params: {}
+  status:
+  - brain_only
+secured_debt_balance_2:
+  dataset: fundamental2
+  kind: MATRIX
+  family: brain_only
+  params: {}
+  status:
+  - brain_only
+senior_notes_balance:
+  dataset: fundamental2
+  kind: MATRIX
+  family: brain_only
+  params: {}
+  status:
+  - brain_only
+senior_notes_balance_2:
+  dataset: fundamental2
+  kind: MATRIX
+  family: brain_only
+  params: {}
+  status:
+  - brain_only
+share_award_expense_total:
+  dataset: fundamental2
+  kind: MATRIX
+  family: brain_only
+  params: {}
+  status:
+  - brain_only
+share_compensation_expense_sga:
+  dataset: fundamental2
+  kind: MATRIX
+  family: brain_only
+  params: {}
+  status:
+  - brain_only
+share_compensation_expense_sga_2:
+  dataset: fundamental2
+  kind: MATRIX
+  family: brain_only
+  params: {}
+  status:
+  - brain_only
+shares_issued_employee_stock_purchase_plan:
+  dataset: fundamental2
+  kind: MATRIX
+  family: brain_only
+  params: {}
+  status:
+  - brain_only
+shares_issued_for_acquisitions:
+  dataset: fundamental2
+  kind: MATRIX
+  family: compustat_item
+  params:
+    table: a
+    item: acqcshi
+  status:
+  - unvalidated
+shares_issued_option_exercise:
+  dataset: fundamental2
+  kind: MATRIX
+  family: compustat_item
+  params:
+    table: a
+    item: optexd
+  status:
+  - unvalidated
+shares_issued_stock_options_exercised:
+  dataset: fundamental2
+  kind: MATRIX
+  family: compustat_item
+  params:
+    table: a
+    item: optexd
+  status:
+  - unvalidated
+shares_reacquired_during_period:
+  dataset: fundamental2
+  kind: MATRIX
+  family: brain_only
+  params: {}
+  status:
+  - brain_only
+shares_reacquired_period:
+  dataset: fundamental2
+  kind: MATRIX
+  family: brain_only
+  params: {}
+  status:
+  - brain_only
+state_local_tax_reconciliation_value:
+  dataset: fundamental2
+  kind: MATRIX
+  family: compustat_item
+  params:
+    table: a
+    item: itci
+  status:
+  - unvalidated
+stock_issuance_costs_paid:
+  dataset: fundamental2
+  kind: MATRIX
+  family: brain_only
+  params: {}
+  status:
+  - brain_only
+stock_issued_acquisition_value:
+  dataset: fundamental2
+  kind: MATRIX
+  family: brain_only
+  params: {}
+  status:
+  - brain_only
+stock_issued_new_issues_value:
+  dataset: fundamental2
+  kind: MATRIX
+  family: brain_only
+  params: {}
+  status:
+  - brain_only
+stock_option_exercise_proceeds:
+  dataset: fundamental2
+  kind: MATRIX
+  family: brain_only
+  params: {}
+  status:
+  - brain_only
+stock_option_exercise_proceeds_total:
+  dataset: fundamental2
+  kind: MATRIX
+  family: brain_only
+  params: {}
+  status:
+  - brain_only
+tax_benefit_decrease_settlement:
+  dataset: fundamental2
+  kind: MATRIX
+  family: compustat_item
+  params:
+    table: a
+    item: txtubsettle
+  status:
+  - unvalidated
+tax_benefit_from_share_compensation_expense:
+  dataset: fundamental2
+  kind: MATRIX
+  family: brain_only
+  params: {}
+  status:
+  - brain_only
+tax_benefit_increase_prior_period_positions:
+  dataset: fundamental2
+  kind: MATRIX
+  family: compustat_item
+  params:
+    table: a
+    item: txtubpospinc
+  status:
+  - unvalidated
+tax_benefit_reduction_statute_lapse:
+  dataset: fundamental2
+  kind: MATRIX
+  family: compustat_item
+  params:
+    table: a
+    item: txtubsoflimit
+  status:
+  - unvalidated
+tax_credit_reconciliation_amount:
+  dataset: fundamental2
+  kind: MATRIX
+  family: brain_only
+  params: {}
+  status:
+  - brain_only
+tax_rate_diff_foreign_income:
+  dataset: fundamental2
+  kind: MATRIX
+  family: brain_only
+  params: {}
+  status:
+  - brain_only
+tax_rate_recon_nondeductible_expense:
+  dataset: fundamental2
+  kind: MATRIX
+  family: brain_only
+  params: {}
+  status:
+  - brain_only
+tax_rate_reconciliation_valuation_allowance_change:
+  dataset: fundamental2
+  kind: MATRIX
+  family: brain_only
+  params: {}
+  status:
+  - brain_only
+tax_reconciliation_deferred_assets_val_allowance_change:
+  dataset: fundamental2
+  kind: MATRIX
+  family: brain_only
+  params: {}
+  status:
+  - brain_only
+tax_reconciliation_enacted_rate_change:
+  dataset: fundamental2
+  kind: MATRIX
+  family: brain_only
+  params: {}
+  status:
+  - brain_only
+tax_reconciliation_foreign_rate_diff:
+  dataset: fundamental2
+  kind: MATRIX
+  family: brain_only
+  params: {}
+  status:
+  - brain_only
+tax_reconciliation_state_local_taxes:
+  dataset: fundamental2
+  kind: MATRIX
+  family: brain_only
+  params: {}
+  status:
+  - brain_only
+taxes_due_liabilities:
+  dataset: fundamental2
+  kind: MATRIX
+  family: brain_only
+  params: {}
+  status:
+  - brain_only
+taxes_payable_total_value:
+  dataset: fundamental2
+  kind: MATRIX
+  family: brain_only
+  params: {}
+  status:
+  - brain_only
+term_loan_balance:
+  dataset: fundamental2
+  kind: MATRIX
+  family: brain_only
+  params: {}
+  status:
+  - brain_only
+term_loan_balance_2:
+  dataset: fundamental2
+  kind: MATRIX
+  family: brain_only
+  params: {}
+  status:
+  - brain_only
+trademark_intangibles_amortization_total:
+  dataset: fundamental2
+  kind: MATRIX
+  family: brain_only
+  params: {}
+  status:
+  - brain_only
+trademarks_intangibles_gross_value:
+  dataset: fundamental2
+  kind: MATRIX
+  family: brain_only
+  params: {}
+  status:
+  - brain_only
+treasury_stock_share_count:
+  dataset: fundamental2
+  kind: MATRIX
+  family: brain_only
+  params: {}
+  status:
+  - brain_only
+treasury_stock_shares_total:
+  dataset: fundamental2
+  kind: MATRIX
+  family: brain_only
+  params: {}
+  status:
+  - brain_only
+unrecognized_comp_cost_nonoption_awards:
+  dataset: fundamental2
+  kind: MATRIX
+  family: brain_only
+  params: {}
+  status:
+  - brain_only
+unrecognized_comp_cost_nonvested_awards:
+  dataset: fundamental2
+  kind: MATRIX
+  family: brain_only
+  params: {}
+  status:
+  - brain_only
+unrecognized_compensation_cost_nonoption_awards:
+  dataset: fundamental2
+  kind: MATRIX
+  family: brain_only
+  params: {}
+  status:
+  - brain_only
+unrecognized_compensation_cost_nonvested_awards:
+  dataset: fundamental2
+  kind: MATRIX
+  family: brain_only
+  params: {}
+  status:
+  - brain_only
+unrecognized_compensation_cost_nonvested_stock_options:
+  dataset: fundamental2
+  kind: MATRIX
+  family: brain_only
+  params: {}
+  status:
+  - brain_only
+unrecognized_stock_option_comp_cost:
+  dataset: fundamental2
+  kind: MATRIX
+  family: brain_only
+  params: {}
+  status:
+  - brain_only
+unrecognized_tax_benefit_decrease_prior_period:
+  dataset: fundamental2
+  kind: MATRIX
+  family: compustat_item
+  params:
+    table: a
+    item: txtubpospdec
+  status:
+  - unvalidated
+unrecognized_tax_benefit_increase_current_period:
+  dataset: fundamental2
+  kind: MATRIX
+  family: compustat_item
+  params:
+    table: a
+    item: txtubposinc
+  status:
+  - unvalidated
+unrecognized_tax_benefits_affecting_tax_rate:
+  dataset: fundamental2
+  kind: MATRIX
+  family: brain_only
+  params: {}
+  status:
+  - brain_only
+unrecognized_tax_benefits_amount:
+  dataset: fundamental2
+  kind: MATRIX
+  family: brain_only
+  params: {}
+  status:
+  - brain_only
+unrecognized_tax_benefits_penalties_interest:
+  dataset: fundamental2
+  kind: MATRIX
+  family: brain_only
+  params: {}
+  status:
+  - brain_only
+unrecognized_tax_penalties_interest_expense:
+  dataset: fundamental2
+  kind: MATRIX
+  family: compustat_item
+  params:
+    table: a
+    item: txtubxintis
+  status:
+  - unvalidated
+unrecognized_tax_positions:
+  dataset: fundamental2
+  kind: MATRIX
+  family: compustat_item
+  params:
+    table: a
+    item: txtubxintbs
+  status:
+  - unvalidated
+unremitted_foreign_earnings_value:
+  dataset: fundamental2
+  kind: MATRIX
+  family: brain_only
+  params: {}
+  status:
+  - brain_only
+value_of_shares_reacquired_during_period:
+  dataset: fundamental2
+  kind: MATRIX
+  family: brain_only
+  params: {}
+  status:
+  - brain_only
+value_of_shares_reacquired_period:
+  dataset: fundamental2
+  kind: MATRIX
+  family: brain_only
+  params: {}
+  status:
+  - brain_only
+variable_rate_debt_basis_spread:
+  dataset: fundamental2
+  kind: MATRIX
+  family: brain_only
+  params: {}
+  status:
+  - brain_only
+vested_equity_award_total_value:
+  dataset: fundamental2
+  kind: MATRIX
+  family: brain_only
+  params: {}
+  status:
+  - brain_only
+vested_expected_option_awards_avg_exercise_price:
+  dataset: fundamental2
+  kind: MATRIX
+  family: brain_only
+  params: {}
+  status:
+  - brain_only
+year5_intangible_amortization_expense:
+  dataset: fundamental2
+  kind: MATRIX
+  family: brain_only
+  params: {}
+  status:
+  - brain_only
+year_four_amortization_expense_intangibles:
+  dataset: fundamental2
+  kind: MATRIX
+  family: brain_only
+  params: {}
+  status:
+  - brain_only
+year_three_amortization_expense_intangibles:
+  dataset: fundamental2
+  kind: MATRIX
+  family: brain_only
+  params: {}
+  status:
+  - brain_only
 assets:
   dataset: fundamental6
   kind: MATRIX
