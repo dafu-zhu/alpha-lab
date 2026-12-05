@@ -13073,75 +13073,59 @@ fn_antidilutive_securities_excl_from_eps_q:
 fn_assets_fair_val_a:
   dataset: fundamental2
   kind: MATRIX
-  family: compustat_item
-  params:
-    table: a
-    item: tfva
+  family: brain_only
+  params: {}
   status:
-  - unvalidated
+  - brain_only
 fn_assets_fair_val_l1_a:
   dataset: fundamental2
   kind: MATRIX
-  family: compustat_item
-  params:
-    table: a
-    item: aqpl1
+  family: brain_only
+  params: {}
   status:
-  - unvalidated
+  - brain_only
 fn_assets_fair_val_l1_q:
   dataset: fundamental2
   kind: MATRIX
-  family: compustat_item
-  params:
-    table: q
-    item: aqpl1q
+  family: brain_only
+  params: {}
   status:
-  - unvalidated
+  - brain_only
 fn_assets_fair_val_l2_a:
   dataset: fundamental2
   kind: MATRIX
-  family: compustat_item
-  params:
-    table: a
-    item: aol2
+  family: brain_only
+  params: {}
   status:
-  - unvalidated
+  - brain_only
 fn_assets_fair_val_l2_q:
   dataset: fundamental2
   kind: MATRIX
-  family: compustat_item
-  params:
-    table: q
-    item: aol2q
+  family: brain_only
+  params: {}
   status:
-  - unvalidated
+  - brain_only
 fn_assets_fair_val_l3_a:
   dataset: fundamental2
   kind: MATRIX
-  family: compustat_item
-  params:
-    table: a
-    item: aul3
+  family: brain_only
+  params: {}
   status:
-  - unvalidated
+  - brain_only
 fn_assets_fair_val_l3_q:
   dataset: fundamental2
   kind: MATRIX
-  family: compustat_item
-  params:
-    table: q
-    item: aul3q
+  family: brain_only
+  params: {}
   status:
-  - unvalidated
+  - brain_only
 fn_assets_fair_val_q:
   dataset: fundamental2
   kind: MATRIX
-  family: compustat_item
-  params:
-    table: q
-    item: tfvaq
+  family: brain_only
+  params: {}
   status:
-  - unvalidated
+  - brain_only
 fn_avg_diluted_sharesout_adj_a:
   dataset: fundamental2
   kind: MATRIX
@@ -13927,75 +13911,59 @@ fn_interest_payable_q:
 fn_liab_fair_val_a:
   dataset: fundamental2
   kind: MATRIX
-  family: compustat_item
-  params:
-    table: a
-    item: tfvl
+  family: brain_only
+  params: {}
   status:
-  - unvalidated
+  - brain_only
 fn_liab_fair_val_l1_a:
   dataset: fundamental2
   kind: MATRIX
-  family: compustat_item
-  params:
-    table: a
-    item: lqpl1
+  family: brain_only
+  params: {}
   status:
-  - unvalidated
+  - brain_only
 fn_liab_fair_val_l1_q:
   dataset: fundamental2
   kind: MATRIX
-  family: compustat_item
-  params:
-    table: q
-    item: lqpl1q
+  family: brain_only
+  params: {}
   status:
-  - unvalidated
+  - brain_only
 fn_liab_fair_val_l2_a:
   dataset: fundamental2
   kind: MATRIX
-  family: compustat_item
-  params:
-    table: a
-    item: lol2
+  family: brain_only
+  params: {}
   status:
-  - unvalidated
+  - brain_only
 fn_liab_fair_val_l2_q:
   dataset: fundamental2
   kind: MATRIX
-  family: compustat_item
-  params:
-    table: q
-    item: lol2q
+  family: brain_only
+  params: {}
   status:
-  - unvalidated
+  - brain_only
 fn_liab_fair_val_l3_a:
   dataset: fundamental2
   kind: MATRIX
-  family: compustat_item
-  params:
-    table: a
-    item: lul3
+  family: brain_only
+  params: {}
   status:
-  - unvalidated
+  - brain_only
 fn_liab_fair_val_l3_q:
   dataset: fundamental2
   kind: MATRIX
-  family: compustat_item
-  params:
-    table: q
-    item: lul3q
+  family: brain_only
+  params: {}
   status:
-  - unvalidated
+  - brain_only
 fn_liab_fair_val_q:
   dataset: fundamental2
   kind: MATRIX
-  family: compustat_item
-  params:
-    table: q
-    item: tfvlq
+  family: brain_only
+  params: {}
   status:
-  - unvalidated
+  - brain_only
 fn_line_of_credit_facility_amount_out_a:
   dataset: fundamental2
   kind: MATRIX

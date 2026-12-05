@@ -1,6 +1,7 @@
 # fundamental2 (BRAIN 'Report Footnotes', as-reported XBRL) fields that equal a Compustat item.
-# match: value = the item equals the field's us-gaap concept on most firm-years of a 2022 sample (>= 50%);
-#        name  = dimensional concept (fair-value hierarchy levels) matched by name.
+# match: value = the item equals the field's us-gaap concept on most firm-years of a 2022 sample (>= 50%).
+# Name-only matches (fair-value hierarchy levels) were dropped after batch 12: Compustat has them for far fewer
+# names than the as-reported field.
 # Built 2026-12-05 from the local dataset scoping; validated by BRAIN probes like every other recipe.
 accumulated_depreciation_depletion_amortization_ppne:
   item: dpact
@@ -166,38 +167,6 @@ fn_amortization_of_intangible_assets_a:
   item: am
   match: value
   table: a
-fn_assets_fair_val_a:
-  item: tfva
-  match: name
-  table: a
-fn_assets_fair_val_l1_a:
-  item: aqpl1
-  match: name
-  table: a
-fn_assets_fair_val_l1_q:
-  item: aqpl1q
-  match: name
-  table: q
-fn_assets_fair_val_l2_a:
-  item: aol2
-  match: name
-  table: a
-fn_assets_fair_val_l2_q:
-  item: aol2q
-  match: name
-  table: q
-fn_assets_fair_val_l3_a:
-  item: aul3
-  match: name
-  table: a
-fn_assets_fair_val_l3_q:
-  item: aul3q
-  match: name
-  table: q
-fn_assets_fair_val_q:
-  item: tfvaq
-  match: name
-  table: q
 fn_business_acq_ppne_a:
   item: acqppe
   match: value
@@ -362,38 +331,6 @@ fn_interest_paid_net_a:
   item: intpn
   match: value
   table: a
-fn_liab_fair_val_a:
-  item: tfvl
-  match: name
-  table: a
-fn_liab_fair_val_l1_a:
-  item: lqpl1
-  match: name
-  table: a
-fn_liab_fair_val_l1_q:
-  item: lqpl1q
-  match: name
-  table: q
-fn_liab_fair_val_l2_a:
-  item: lol2
-  match: name
-  table: a
-fn_liab_fair_val_l2_q:
-  item: lol2q
-  match: name
-  table: q
-fn_liab_fair_val_l3_a:
-  item: lul3
-  match: name
-  table: a
-fn_liab_fair_val_l3_q:
-  item: lul3q
-  match: name
-  table: q
-fn_liab_fair_val_q:
-  item: tfvlq
-  match: name
-  table: q
 fn_mne_a:
   item: fate
   match: value

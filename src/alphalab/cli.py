@@ -252,10 +252,12 @@ def _cmd_build_fundamentals(args) -> int:
     from alphalab.build.fundamentals_pit import build_fundamentals
     from alphalab.lake.client import LakeClient
 
-    counts, paths = build_fundamentals(LakeClient.from_env())
+    client = LakeClient.from_env()
+    counts, paths = build_fundamentals(client)
     for table, n in counts.items():
         print(f"table={table}: {n:,} rows")
     print(f"{len(paths)} files written")
+    _tidy_cache(client)
     return 0
 
 

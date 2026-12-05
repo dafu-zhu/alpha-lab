@@ -24,6 +24,9 @@ Rules
   calendar's fiscal Q1 = YTD; any other quarter without a same-``fyr`` predecessor is null). A gap, a reset or a
   missing previous quarter gives null (never the raw YTD, which would be a multi-quarter total). A null ``fyr``
   matches only a null ``fyr``.
+* Fields of an as-reported dataset (``ZERO_AS_MISSING``: fundamental2, BRAIN's XBRL footnotes) are null where the
+  Compustat value is 0: Compustat fills a 0 where the filing reports nothing (batch 12: the as-reported field covers
+  only the names with a nonzero item).
 """
 
 from __future__ import annotations
@@ -41,6 +44,7 @@ from alphalab.fields.field_map import FieldSpec
 from alphalab.lake.client import LakeClient
 
 log = logging.getLogger(__name__)
+ZERO_AS_MISSING = ("fundamental2",)
 
 PIT_PREFIX = "alphalab/fundamentals_pit/"
 CALENDAR_KEY = "alphalab/master/calendar.parquet"
@@ -252,6 +256,8 @@ def _field_long(
         asof = asof.join(cap_long, on=["date", "sec_id"], how="left")
     value = expr.cast(pl.Float64)
     value = pl.when(value.is_finite()).then(value)
+    if spec.dataset in ZERO_AS_MISSING:  # as-reported (XBRL) data has no value where Compustat fills a 0
+        value = pl.when(value != 0).then(value)
     stale = (pl.col("date") - pl.col("datadate")).dt.total_days() > STALE_DAYS
     return asof.select(
         "date", "sec_id",
