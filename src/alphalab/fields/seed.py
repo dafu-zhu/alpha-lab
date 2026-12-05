@@ -83,8 +83,9 @@ _RISK_KIND = {"beta": "beta", "correlation": "correlation", "systematic_risk": "
               "unsystematic_risk": "unsystematic"}
 _FY2 = re.compile(r"\bFY2\b", re.I)
 # Compustat views: fnd6_<view>v<n>_<item> (newqv1300, cptnewqv1300 quarterly; newa1v1300, newa2v1300 annual)
-_VIEW = re.compile(r"^fnd6_(newq|cptnewq|newa1|newa2)v\d+_([a-z0-9]+)$")
-_VIEW_TABLE = {"newq": "q", "cptnewq": "q", "newa1": "a", "newa2": "a"}
+_VIEW = re.compile(r"^fnd6_(?:(newq|cptnewq|newa1|newa2)v\d+|(cptmfmq|mfmq|mfma1|mfma2))_([a-z0-9]+)$")
+_VIEW_TABLE = {"newq": "q", "cptnewq": "q", "newa1": "a", "newa2": "a",
+               "cptmfmq": "q", "mfmq": "q", "mfma1": "a", "mfma2": "a"}
 
 
 def _measure(tokens: list[str], ibes_measures: set[str]) -> str | None:
@@ -161,7 +162,7 @@ def _fundamental(fid: str, kind: str, snap: dict[str, set[str]]) -> tuple[str, d
                     return "compustat_events", {"table": t, "item": item}
         return "brain_only", {}
     if mv := _VIEW.match(fid):
-        t, item = _VIEW_TABLE[mv.group(1)], mv.group(2)
+        t, item = _VIEW_TABLE[mv.group(1) or mv.group(2)], mv.group(3)
         return ("compustat_item", {"table": t, "item": item}) if item in snap.get(t, set()) else ("brain_only", {})
     if fid.startswith("fnd6_"):
         x = fid[5:]

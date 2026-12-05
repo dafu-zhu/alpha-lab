@@ -4,6 +4,7 @@ import pytest
 import yaml
 
 from alphalab.fields.field_map import FieldSpec, dump_field_map, load_field_map
+from alphalab.fields.validate import family_key
 from alphalab.fields.seed import IBES_MEASURES, seed_field_map
 
 DESC = "SECRETDESCRIPTION text about the field"
@@ -32,6 +33,10 @@ ROWS = [
     ("fnd6_cptnewqv1300_ibq", "fundamental6", "MATRIX"),
     ("fnd6_newa2v1300_acdo", "fundamental6", "MATRIX"),
     ("fnd6_newa1v1300_zzz", "fundamental6", "MATRIX"),
+    ("fnd6_cptmfmq_atq", "fundamental6", "MATRIX"),
+    ("fnd6_mfmq_ibq", "fundamental6", "MATRIX"),
+    ("fnd6_mfma1_ib", "fundamental6", "MATRIX"),
+    ("fnd6_mfma2_zzz", "fundamental6", "MATRIX"),
     ("fnd6_currencyqv1300_curcd", "fundamental6", "MATRIX"),
     ("cash", "fundamental6", "MATRIX"),
     ("cash_st", "fundamental6", "MATRIX"),
@@ -203,6 +208,15 @@ def test_seed_maps_compustat_views_to_their_table(seeded):
     assert seeded["fnd6_newa2v1300_acdo"].family == "compustat_item"
     assert seeded["fnd6_newa1v1300_zzz"].family == "brain_only"  # item not in the annual table
     assert seeded["fnd6_currencyqv1300_curcd"].family == "brain_only"  # a currency code, not a number
+
+
+def test_seed_maps_mfm_views_to_their_table(seeded):
+    """fnd6_<cptmfmq|mfmq|mfma1|mfma2>_<item> (no version number): quarterly cptmfmq / mfmq, annual mfma1 / mfma2."""
+    assert seeded["fnd6_cptmfmq_atq"].params == {"table": "q", "item": "atq"}
+    assert seeded["fnd6_mfmq_ibq"].params == {"table": "q", "item": "ibq"}
+    assert seeded["fnd6_mfma1_ib"].params == {"table": "a", "item": "ib"}
+    assert seeded["fnd6_mfma2_zzz"].family == "brain_only"  # item not in the annual table
+    assert family_key(seeded["fnd6_cptmfmq_atq"])[-1] == "fnd6_cptmfmq"  # each view validated on its own
 
 
 def test_seed_named_balance_sheet_and_ratio_fields(seeded):
