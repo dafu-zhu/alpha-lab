@@ -45,7 +45,7 @@ def family_key(spec: FieldSpec) -> tuple:
 
     compustat_item: table + ytd/plain (+ the id prefix of a Compustat view, ``fnd6_newqv1300_<item>``);
     compustat_expr: table + ytd/cap/plain; compustat_events: table + the id prefix before the item; ibes_stat: fpi + stat; ibes_actual: pdicity; ibes_guidance: pdicity + stat; ibes_flag:
-    fpi; risk: kind + form. Other families: (dataset, family).
+    fpi; risk: kind + form; xbrl_fact: freq. Other families: (dataset, family).
     """
     p, fam = spec.params, spec.family
     if fam == "compustat_item":
@@ -70,6 +70,18 @@ def family_key(spec: FieldSpec) -> tuple:
         sub = (f"fpi{p.get('fpi')}",)
     elif fam == "risk":
         sub = (p.get("kind"), p.get("form"))
+    elif fam == "option_iv":  # call, put and mean share one source and recipe
+        sub = ()
+    elif fam == "option_hv":
+        sub = (p.get("kind"),)
+    elif fam == "option_pcr":  # the all-expiry ratios (opvold) and the per-tenor ones (opprcd) differ in source
+        sub = (p.get("measure"), "all" if p.get("tenor") == "all" else "tenor")
+    elif fam == "option_breakeven":
+        sub = (p.get("side"),)
+    elif fam == "ravenpack":
+        sub = (p.get("score"),)
+    elif fam == "xbrl_fact":  # annual facts (10-K filing time) and quarterly ones (YTD differencing) differ
+        sub = (p.get("freq"),)
     else:
         sub = ()
     return (spec.dataset, fam, *sub)

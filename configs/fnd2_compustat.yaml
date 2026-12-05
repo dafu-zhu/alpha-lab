@@ -1,0 +1,849 @@
+# fundamental2 (BRAIN 'Report Footnotes', as-reported XBRL) fields that equal a Compustat item.
+# match: value = the item equals the field's us-gaap concept on most firm-years of a 2022 sample (>= 50%).
+# Name-only matches (fair-value hierarchy levels) were dropped after batch 12: Compustat has them for far fewer
+# names than the as-reported field.
+# Built 2026-12-05 from the local dataset scoping; validated by BRAIN probes like every other recipe.
+accumulated_depreciation_depletion_amortization_ppne:
+  item: dpact
+  match: value
+  table: a
+accumulated_oci_net_of_tax_value:
+  item: acominc
+  match: value
+  table: a
+acquisition_proforma_revenue:
+  item: salepfc
+  match: value
+  table: a
+allocated_sbp_expense_total:
+  item: stkco
+  match: value
+  table: a
+available_for_sale_securities_oci_net:
+  item: cisecgl
+  match: value
+  table: a
+business_acquisition_payments_net:
+  item: aqc
+  match: value
+  table: a
+capital_lease_minimum_payment_year_three:
+  item: cld3
+  match: value
+  table: a
+capital_leases_min_payments_4y:
+  item: cld4
+  match: value
+  table: a
+common_stock_buyback_payments:
+  item: prstkc
+  match: value
+  table: a
+common_stock_issuance_proceeds:
+  item: sstk
+  match: value
+  table: a
+common_stock_issuance_proceeds_2:
+  item: sstk
+  match: value
+  table: a
+common_stock_shares_outstanding_count:
+  item: csho
+  match: value
+  table: a
+comprehensive_income_net_tax:
+  item: ciother
+  match: value
+  table: a
+contingent_consideration_liability_acquisition:
+  item: lul3
+  match: value
+  table: a
+contingent_merger_liability:
+  item: lul3
+  match: value
+  table: a
+current_foreign_tax_expense_value:
+  item: txfo
+  match: value
+  table: a
+debt_carrying_amount_total:
+  item: dtep
+  match: value
+  table: a
+debt_issuance_costs_expense:
+  item: dtep
+  match: value
+  table: a
+debt_issuance_proceeds:
+  item: dltis
+  match: value
+  table: a
+debt_issuance_proceeds_2:
+  item: dtep
+  match: value
+  table: a
+debt_maturities_repayments_year2:
+  item: dxd5
+  match: value
+  table: a
+debt_repayments_total_2:
+  item: dltr
+  match: value
+  table: a
+deferred_federal_income_tax_expense:
+  item: txdfed
+  match: value
+  table: a
+deferred_foreign_tax_expense:
+  item: txdfo
+  match: value
+  table: a
+deferred_local_income_tax_expense:
+  item: txds
+  match: value
+  table: a
+doubtful_accounts_reserve_total:
+  item: recd
+  match: value
+  table: a
+doubtful_accounts_write_offs:
+  item: recd
+  match: value
+  table: a
+exchange_rate_effect_cash_equivalents:
+  item: exre
+  match: value
+  table: a
+exchange_rate_effect_on_cash:
+  item: exre
+  match: value
+  table: a
+fair_value_liabilities_level_three:
+  item: aul3
+  match: value
+  table: a
+fn_accum_depr_depletion_and_amortization_ppne_a:
+  item: dpact
+  match: value
+  table: a
+fn_accum_depr_depletion_and_amortization_ppne_q:
+  item: dpactq
+  match: value
+  table: q
+fn_accum_oth_income_loss_fx_adj_net_of_tax_a:
+  item: recta
+  match: value
+  table: a
+fn_accum_oth_income_loss_fx_adj_net_of_tax_q:
+  item: rectaq
+  match: value
+  table: q
+fn_accum_oth_income_loss_net_of_tax_a:
+  item: acominc
+  match: value
+  table: a
+fn_accum_oth_income_loss_net_of_tax_q:
+  item: acomincq
+  match: value
+  table: q
+fn_allocated_share_based_compensation_expense_a:
+  item: stkco
+  match: value
+  table: a
+fn_allocated_share_based_compensation_expense_q:
+  item: stkcoq
+  match: value
+  table: q
+fn_allowance_for_doubtful_accounts_receivable_a:
+  item: recd
+  match: value
+  table: a
+fn_allowance_for_doubtful_accounts_receivable_q:
+  item: recdq
+  match: value
+  table: q
+fn_amortization_of_intangible_assets_a:
+  item: am
+  match: value
+  table: a
+fn_business_acq_ppne_a:
+  item: acqppe
+  match: value
+  table: a
+fn_business_acq_ppne_q:
+  item: capxy
+  match: value
+  table: q
+fn_business_combination_purchase_price_q:
+  item: aqcy
+  match: value
+  table: q
+fn_comp_fair_value_assumptions_weighted_avg_vol_rate_a:
+  item: optvol
+  match: value
+  table: a
+fn_comp_fair_value_assumptions_weighted_avg_vol_rate_q:
+  item: optvolq
+  match: value
+  table: q
+fn_comp_options_exercisable_number_a:
+  item: optex
+  match: value
+  table: a
+fn_comp_options_exercisable_weighted_avg_a:
+  item: optprcwa
+  match: value
+  table: a
+fn_comp_options_exercises_weighted_avg_a:
+  item: optprcex
+  match: value
+  table: a
+fn_comp_options_forfeitures_and_expirations_a:
+  item: optca
+  match: value
+  table: a
+fn_comp_options_grants_a:
+  item: optgr
+  match: value
+  table: a
+fn_comp_options_grants_fair_value_a:
+  item: optfvgr
+  match: value
+  table: a
+fn_comp_options_grants_fair_value_q:
+  item: optfvgrq
+  match: value
+  table: q
+fn_comp_options_grants_weighted_avg_a:
+  item: optprcgr
+  match: value
+  table: a
+fn_comp_options_out_number_a:
+  item: optosey
+  match: value
+  table: a
+fn_comp_options_out_weighted_avg_a:
+  item: optprcey
+  match: value
+  table: a
+fn_comprehensive_income_net_of_tax_a:
+  item: citotal
+  match: value
+  table: a
+fn_comprehensive_income_net_of_tax_q:
+  item: citotalq
+  match: value
+  table: q
+fn_def_income_tax_expense_a:
+  item: txdi
+  match: value
+  table: a
+fn_def_income_tax_expense_q:
+  item: txtq
+  match: value
+  table: q
+fn_def_tax_assets_liab_net_a:
+  item: txndb
+  match: value
+  table: a
+fn_def_tax_assets_liab_net_q:
+  item: txdbaq
+  match: value
+  table: q
+fn_def_tax_assets_net_a:
+  item: txndba
+  match: value
+  table: a
+fn_def_tax_assets_net_q:
+  item: txdbaq
+  match: value
+  table: q
+fn_def_tax_liab_a:
+  item: txdb
+  match: value
+  table: a
+fn_def_tax_liab_q:
+  item: txdbq
+  match: value
+  table: q
+fn_derivative_fair_value_of_derivative_liability_a:
+  item: lol2
+  match: value
+  table: a
+fn_derivative_fair_value_of_derivative_liability_q:
+  item: lol2q
+  match: value
+  table: q
+fn_effect_of_exchange_rate_on_cash_and_equiv_a:
+  item: exre
+  match: value
+  table: a
+fn_effect_of_exchange_rate_on_cash_and_equiv_q:
+  item: exrey
+  match: value
+  table: q
+fn_entity_common_stock_shares_out_a:
+  item: csho
+  match: value
+  table: a
+fn_entity_common_stock_shares_out_q:
+  item: cshoq
+  match: value
+  table: q
+fn_finite_lived_intangible_assets_net_a:
+  item: intano
+  match: value
+  table: a
+fn_finite_lived_intangible_assets_net_q:
+  item: intanoq
+  match: value
+  table: q
+fn_goodwill_acquired_during_period_a:
+  item: acqgdwl
+  match: value
+  table: a
+fn_income_from_equity_investments_a:
+  item: esub
+  match: value
+  table: a
+fn_income_from_equity_investments_q:
+  item: esubq
+  match: value
+  table: q
+fn_income_tax_expense_a:
+  item: txt
+  match: value
+  table: a
+fn_income_tax_expense_q:
+  item: txtq
+  match: value
+  table: q
+fn_income_taxes_paid_a:
+  item: txpd
+  match: value
+  table: a
+fn_income_taxes_paid_q:
+  item: txpdy
+  match: value
+  table: q
+fn_interest_paid_net_a:
+  item: intpn
+  match: value
+  table: a
+fn_mne_a:
+  item: fate
+  match: value
+  table: a
+fn_new_shares_options_a:
+  item: optexd
+  match: value
+  table: a
+fn_op_lease_min_pay_due_after_5y_a:
+  item: mrcta
+  match: value
+  table: a
+fn_op_lease_min_pay_due_in_2y_a:
+  item: mrc2
+  match: value
+  table: a
+fn_op_lease_min_pay_due_in_3y_a:
+  item: mrc3
+  match: value
+  table: a
+fn_op_lease_min_pay_due_in_4y_a:
+  item: mrc4
+  match: value
+  table: a
+fn_op_lease_min_pay_due_in_5y_a:
+  item: mrc5
+  match: value
+  table: a
+fn_op_lease_rent_exp_a:
+  item: xrent
+  match: value
+  table: a
+fn_oth_income_loss_available_for_sale_securities_adj_of_tax_a:
+  item: cisecgl
+  match: value
+  table: a
+fn_oth_income_loss_available_for_sale_securities_adj_of_tax_q:
+  item: cisecglq
+  match: value
+  table: q
+fn_oth_income_loss_fx_transaction_and_tax_translation_adj_a:
+  item: cicurr
+  match: value
+  table: a
+fn_oth_income_loss_fx_transaction_and_tax_translation_adj_q:
+  item: cicurrq
+  match: value
+  table: q
+fn_payments_to_acquire_businesses_net_of_cash_acquired_a:
+  item: aqc
+  match: value
+  table: a
+fn_payments_to_acquire_businesses_net_of_cash_acquired_q:
+  item: aqcy
+  match: value
+  table: q
+fn_prepaid_expense_a:
+  item: xpp
+  match: value
+  table: a
+fn_proceeds_from_issuance_of_common_stock_a:
+  item: sstk
+  match: value
+  table: a
+fn_proceeds_from_issuance_of_common_stock_q:
+  item: sstky
+  match: value
+  table: q
+fn_proceeds_from_issuance_of_debt_a:
+  item: dltis
+  match: value
+  table: a
+fn_proceeds_from_issuance_of_debt_q:
+  item: dltisy
+  match: value
+  table: q
+fn_proceeds_from_lt_debt_a:
+  item: dltis
+  match: value
+  table: a
+fn_proceeds_from_lt_debt_q:
+  item: dltisy
+  match: value
+  table: q
+fn_profit_loss_a:
+  item: cibegni
+  match: value
+  table: a
+fn_profit_loss_q:
+  item: cibegniq
+  match: value
+  table: q
+fn_repayments_of_debt_a:
+  item: dltr
+  match: value
+  table: a
+fn_repayments_of_debt_q:
+  item: dltry
+  match: value
+  table: q
+fn_repayments_of_lt_debt_a:
+  item: dltr
+  match: value
+  table: a
+fn_repayments_of_lt_debt_q:
+  item: dltry
+  match: value
+  table: q
+fn_repurchased_shares_q:
+  item: cshopq
+  match: value
+  table: q
+fn_taxes_payable_a:
+  item: txp
+  match: value
+  table: a
+fn_treasury_stock_shares_a:
+  item: tstkn
+  match: value
+  table: a
+fn_treasury_stock_shares_q:
+  item: tstknq
+  match: value
+  table: q
+fn_unrecognized_tax_benefits_a:
+  item: txtubend
+  match: value
+  table: a
+fnd2_a_blgandiprtsg:
+  item: fatb
+  match: value
+  table: a
+fnd2_a_bnsacqproformarvn:
+  item: salepfc
+  match: value
+  table: a
+fnd2_a_consinprogressg:
+  item: fatc
+  match: value
+  table: a
+fnd2_a_curritxexp:
+  item: txc
+  match: value
+  table: a
+fnd2_a_gsles1xtinguishmentofd:
+  item: dtep
+  match: value
+  table: a
+fnd2_a_inventoryfinishedgoods:
+  item: invfg
+  match: value
+  table: a
+fnd2_a_inventoryrawmaterials:
+  item: invrm
+  match: value
+  table: a
+fnd2_a_landlandiprts:
+  item: fatp
+  match: value
+  table: a
+fnd2_a_ltrmdmrepopliny5:
+  item: dxd5
+  match: value
+  table: a
+fnd2_a_ltrmdmrepoplinyfour:
+  item: dxd4
+  match: value
+  table: a
+fnd2_a_ltrmdmrepoplinythree:
+  item: dxd3
+  match: value
+  table: a
+fnd2_a_ltrmdmrepoplinytwo:
+  item: dxd2
+  match: value
+  table: a
+fnd2_a_ptoacqbnsesg:
+  item: aqc
+  match: value
+  table: a
+fnd2_a_sbcpnargmpmtwopsffesip:
+  item: optca
+  match: value
+  table: a
+fnd2_a_sbcpnargmpmtwstgm:
+  item: optosey
+  match: value
+  table: a
+fnd2_a_sbcpnargmsawpfipwerpr:
+  item: optprcca
+  match: value
+  table: a
+fnd2_a_sbcpnargmtwfsptepddvdrt:
+  item: optdr
+  match: value
+  table: a
+fnd2_a_seniornotes:
+  item: dn
+  match: value
+  table: a
+fnd2_a_unrgtxbnfitxpenlintacd:
+  item: txtubxintbs
+  match: value
+  table: a
+fnd2_currfedtxexp:
+  item: txc
+  match: value
+  table: a
+fnd2_currfrtxexp:
+  item: txt
+  match: value
+  table: a
+fnd2_currstatelocaltxexp:
+  item: txs
+  match: value
+  table: a
+fnd2_dfdfeditxexp:
+  item: txdfed
+  match: value
+  table: a
+fnd2_dfdfritxexp:
+  item: txdfo
+  match: value
+  table: a
+fnd2_dfdlocalitxexp:
+  item: txt
+  match: value
+  table: a
+fnd2_ebitdm:
+  item: pidom
+  match: value
+  table: a
+fnd2_ebitfr:
+  item: pifo
+  match: value
+  table: a
+fnd2_oprlsfmpdcurr:
+  item: mrc1
+  match: value
+  table: a
+fnd2_q_bnsacqproformarvn:
+  item: revtq
+  match: value
+  table: q
+fnd2_q_inventoryfinishedgoods:
+  item: invfgq
+  match: value
+  table: q
+fnd2_q_inventoryrawmaterials:
+  item: invrmq
+  match: value
+  table: q
+fnd2_q_ptoacqbnsesg:
+  item: aqcy
+  match: value
+  table: q
+fnd2_unrgtxbnfdcfpprdtxpss:
+  item: txtubposdec
+  match: value
+  table: a
+fnd2_unrgtxbnfdecresfsttwtxauth:
+  item: txtubsettle
+  match: value
+  table: a
+fnd2_unrgtxbnfinregfcrps:
+  item: txtubposinc
+  match: value
+  table: a
+fnd2_unrgtxbnfinregfprtxps:
+  item: txtubpospinc
+  match: value
+  table: a
+fnd2_unrgtxbnfrdsrefpstf:
+  item: txtubsoflimit
+  match: value
+  table: a
+foreign_currency_translation_adjustment_net:
+  item: cicurr
+  match: value
+  table: a
+foreign_currency_translation_adjustment_net_tax:
+  item: cicurr
+  match: value
+  table: a
+foreign_currency_translation_oci_net:
+  item: recta
+  match: value
+  table: a
+future_minimum_operating_lease_payments:
+  item: mrc2
+  match: value
+  table: a
+fx_translation_oci_net_tax:
+  item: cicurr
+  match: value
+  table: a
+gross_machinery_equipment_value:
+  item: sppe
+  match: value
+  table: a
+gross_machinery_equipment_value_2:
+  item: sppe
+  match: value
+  table: a
+income_tax_payments:
+  item: intc
+  match: value
+  table: a
+intangible_assets_amortization:
+  item: am
+  match: value
+  table: a
+inventory_raw_materials_value:
+  item: invrm
+  match: value
+  table: a
+inventory_valuation_write_down:
+  item: invt
+  match: value
+  table: a
+inventory_value_finished_goods:
+  item: invfg
+  match: value
+  table: a
+land_improvements_total_value:
+  item: fatp
+  match: value
+  table: a
+lease_minimum_payment_due_five_years:
+  item: cld5
+  match: value
+  table: a
+lease_minimum_payment_due_year4:
+  item: cld4
+  match: value
+  table: a
+lease_minimum_payments_due_2yr:
+  item: cld2
+  match: value
+  table: a
+lease_minimum_payments_due_five_years:
+  item: cld5
+  match: value
+  table: a
+lease_minimum_payments_due_total:
+  item: mrc2
+  match: value
+  table: a
+lease_minimum_payments_due_two_years:
+  item: cld2
+  match: value
+  table: a
+lease_minimum_payments_remaining_fiscal_year:
+  item: mrc1
+  match: value
+  table: a
+long_term_debt_proceeds_value:
+  item: dltis
+  match: value
+  table: a
+long_term_debt_repayments:
+  item: dltr
+  match: value
+  table: a
+net_deferred_finance_costs:
+  item: dc
+  match: value
+  table: a
+net_deferred_finance_costs_value:
+  item: dc
+  match: value
+  table: a
+net_deferred_tax_assets_liabilities_2:
+  item: txndb
+  match: value
+  table: a
+net_derivative_gain_loss_pretax:
+  item: derhedgl
+  match: value
+  table: a
+net_interest_paid:
+  item: intc
+  match: value
+  table: a
+net_interest_paid_total:
+  item: intc
+  match: value
+  table: a
+net_operating_lease_rent_expense:
+  item: xrent
+  match: value
+  table: a
+net_payments_for_acquisitions:
+  item: aqc
+  match: value
+  table: a
+net_pretax_gain_loss_derivatives:
+  item: derhedgl
+  match: value
+  table: a
+net_profit_or_loss:
+  item: ni
+  match: value
+  table: a
+non_option_equity_award_avg_grant_value:
+  item: optfvgr
+  match: value
+  table: a
+nonoption_equity_award_avg_grant_fair_value:
+  item: optfvgr
+  match: value
+  table: a
+nonvested_awards_compensation_recognition_period:
+  item: epsfx
+  match: value
+  table: a
+operating_lease_minimum_payments_due_five_years:
+  item: cld5
+  match: value
+  table: a
+operating_leases_min_payments_3y:
+  item: mrc3
+  match: value
+  table: a
+operating_leases_minimum_payments_due_year4:
+  item: cld4
+  match: value
+  table: a
+option_award_avg_grant_value:
+  item: optfvgr
+  match: value
+  table: a
+option_award_forfeitures_avg_exercise_price:
+  item: optprcca
+  match: value
+  table: a
+option_award_grants_period_total:
+  item: optgr
+  match: value
+  table: a
+option_awards_granted_count:
+  item: optgr
+  match: value
+  table: a
+option_forfeiture_expiry_avg_exercise_price:
+  item: optprcca
+  match: value
+  table: a
+other_comprehensive_income_net_tax:
+  item: acominc
+  match: value
+  table: a
+ppande_accumulated_depreciation:
+  item: dpact
+  match: value
+  table: a
+ppande_gross_value_total:
+  item: sppe
+  match: value
+  table: a
+proforma_revenue_business_acquisition:
+  item: nipfc
+  match: value
+  table: a
+raw_material_inventory_total:
+  item: invrm
+  match: value
+  table: a
+sbp_options_vested_expected_outstanding_count:
+  item: optosey
+  match: value
+  table: a
+shares_issued_for_acquisitions:
+  item: acqcshi
+  match: value
+  table: a
+shares_issued_option_exercise:
+  item: optexd
+  match: value
+  table: a
+shares_issued_stock_options_exercised:
+  item: optexd
+  match: value
+  table: a
+state_local_tax_reconciliation_value:
+  item: itci
+  match: value
+  table: a
+tax_benefit_decrease_settlement:
+  item: txtubsettle
+  match: value
+  table: a
+tax_benefit_increase_prior_period_positions:
+  item: txtubpospinc
+  match: value
+  table: a
+tax_benefit_reduction_statute_lapse:
+  item: txtubsoflimit
+  match: value
+  table: a
+unrecognized_tax_benefit_decrease_prior_period:
+  item: txtubpospdec
+  match: value
+  table: a
+unrecognized_tax_benefit_increase_current_period:
+  item: txtubposinc
+  match: value
+  table: a
+unrecognized_tax_penalties_interest_expense:
+  item: txtubxintis
+  match: value
+  table: a
+unrecognized_tax_positions:
+  item: txtubxintbs
+  match: value
+  table: a

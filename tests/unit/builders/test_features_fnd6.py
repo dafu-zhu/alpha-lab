@@ -284,3 +284,15 @@ def test_compustat_recipes_of_any_dataset_are_built_here():
     }
     assert [x.id for x in compustat_specs(specs)] == ["a", "e"]
     assert [x.id for x in compustat_specs(specs, {"e"})] == ["e"]
+
+
+def test_as_reported_dataset_treats_a_compustat_zero_as_missing(tmp_path):
+    from dataclasses import replace
+
+    rows = [row("cicurr", D(2019, 12, 31), 0.0, D(2020, 3, 1), table="a"),
+            row("cicurr", D(2019, 12, 31), 5.0, D(2020, 3, 1), table="a", sec=2)]
+    fnd2 = replace(spec("fn_fx_a", "cicurr", table="a", family="compustat_item"), dataset="fundamental2")
+    fnd6 = spec("fnd6_cicurr", "cicurr", table="a", family="compustat_item")
+    build(tmp_path, rows, [fnd2, fnd6])
+    assert at(read(tmp_path, "fn_fx_a"), D(2020, 3, 3)) is None and at(read(tmp_path, "fn_fx_a"), D(2020, 3, 3), sec=2) == 5.0
+    assert at(read(tmp_path, "fnd6_cicurr"), D(2020, 3, 3)) == 0.0  # fundamental6 keeps Compustat's zero
