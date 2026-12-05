@@ -323,7 +323,7 @@ def build_fnd6(
                         continue
                     long = _field_long(spec, _state(srows, own, table, y0, y1), sessions, cap_long)
                     meta = {
-                        "rule": {"family": spec.family, "params": spec.params}, "kind": "MATRIX", "dataset": DATASET,
+                        "rule": {"family": spec.family, "params": spec.params}, "kind": "MATRIX", "dataset": spec.dataset,
                         "inputs": inputs, "git_commit": commit, "built_at": built_at,
                     }
                     write_wide(long, spec.id, out_root, columns, meta)
@@ -332,15 +332,19 @@ def build_fnd6(
     return [s.id for s in specs if s.id in written]
 
 
+def compustat_specs(specs: dict[str, FieldSpec], fields: set[str] | None = None) -> list[FieldSpec]:
+    """The MATRIX Compustat-recipe fields (``compustat_item`` / ``compustat_expr``) of ANY dataset (fundamental6, and
+    analyst4's actual values), optionally restricted to ``fields``."""
+    return [s for s in specs.values()
+            if s.family in ("compustat_item", "compustat_expr") and (fields is None or s.id in fields)]
+
+
 def build_features_fnd6(client: LakeClient, years: range = DEFAULT_YEARS, fields: set[str] | None = None) -> list[str]:
-    """Build fundamental6 into the local mirror year by year, uploading every file written to the same key."""
+    """Build the Compustat-recipe fields (``compustat_specs``) into the local mirror year by year, uploading every
+    file written to the same key."""
     from alphalab.fields.field_map import load_field_map
 
-    specs = [
-        s for s in load_field_map().values()
-        if s.dataset == DATASET and s.family in ("compustat_item", "compustat_expr")
-        and (fields is None or s.id in fields)
-    ]
+    specs = compustat_specs(load_field_map(), fields)
     pit_dir = Path(client.mirror(PIT_PREFIX))
     pit = pl.scan_parquet(str(pit_dir / "table=*" / "year=*.parquet"), hive_partitioning=False)
     client.mirror(CALENDAR_KEY)

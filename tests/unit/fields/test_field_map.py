@@ -4,6 +4,7 @@ import pytest
 import yaml
 
 from alphalab.fields.field_map import FieldSpec, dump_field_map, load_field_map
+from alphalab.fields.validate import family_key
 from alphalab.fields.seed import IBES_MEASURES, seed_field_map
 
 DESC = "SECRETDESCRIPTION text about the field"
@@ -28,6 +29,26 @@ ROWS = [
     ("systematic_risk_last_90_days", "model51", "MATRIX"),
     ("cashflow_op", "fundamental6", "MATRIX"),
     ("cashflow", "fundamental6", "MATRIX"),
+    ("fnd6_newqv1300_atq", "fundamental6", "MATRIX"),
+    ("fnd6_cptnewqv1300_ibq", "fundamental6", "MATRIX"),
+    ("fnd6_newa2v1300_acdo", "fundamental6", "MATRIX"),
+    ("fnd6_newa1v1300_zzz", "fundamental6", "MATRIX"),
+    ("fnd6_cptmfmq_atq", "fundamental6", "MATRIX"),
+    ("fnd6_mfmq_ibq", "fundamental6", "MATRIX"),
+    ("fnd6_mfma1_ib", "fundamental6", "MATRIX"),
+    ("fnd6_mfma2_zzz", "fundamental6", "MATRIX"),
+    ("fnd6_currencyqv1300_curcd", "fundamental6", "MATRIX"),
+    ("cash", "fundamental6", "MATRIX"),
+    ("cash_st", "fundamental6", "MATRIX"),
+    ("ppent", "fundamental6", "MATRIX"),
+    ("current_ratio", "fundamental6", "MATRIX"),
+    ("inventory_turnover", "fundamental6", "MATRIX"),
+    ("sales_growth", "fundamental6", "MATRIX"),
+    ("anl4_ebit_value", "analyst4", "MATRIX"),
+    ("anl4_cfo_value", "analyst4", "MATRIX"),
+    ("anl4_fs_actuals_advanced_af_nd_ebit_value", "analyst4", "MATRIX"),
+    ("ebit_reported_value", "analyst4", "MATRIX"),
+    ("anl4_af_div_value", "analyst4", "MATRIX"),
 ]
 
 
@@ -37,7 +58,7 @@ def seeded(tmp_path):
     lines = ["id,description,dataset.id,type,alphaCount"]
     lines += [f"{i},{DESC},{d},{t},7" for i, d, t in ROWS]
     csv.write_text("\n".join(lines), encoding="utf-8")
-    items = {"q": {"ibq", "atq"}, "a": {"acdo", "ib"}}
+    items = {"q": {"ibq", "atq", "oiadpq", "oancfy"}, "a": {"acdo", "ib", "oiadp"}}
     return seed_field_map(csv, IBES_MEASURES, items)
 
 
@@ -177,3 +198,67 @@ def test_seed_fy2_from_description(tmp_path):
     assert s["anl4_eps_median"].params == {"measure": "EPS", "fpi": 2, "stat": "median"}
     assert s["anl4_capex_low"].params == {"measure": "CPX", "fpi": 1, "stat": "low"}
     assert s["est_sales"].params == {"measure": "SAL", "fpi": 2, "stat": "mean"}
+
+
+def test_seed_maps_compustat_views_to_their_table(seeded):
+    """fnd6_<view>v<n>_<item>: the item of the view's table (newq / cptnewq quarterly, newa1 / newa2 annual)."""
+    assert seeded["fnd6_newqv1300_atq"].params == {"table": "q", "item": "atq"}
+    assert seeded["fnd6_cptnewqv1300_ibq"].params == {"table": "q", "item": "ibq"}
+    assert seeded["fnd6_newa2v1300_acdo"].params == {"table": "a", "item": "acdo"}
+    assert seeded["fnd6_newa2v1300_acdo"].family == "compustat_item"
+    assert seeded["fnd6_newa1v1300_zzz"].family == "brain_only"  # item not in the annual table
+    assert seeded["fnd6_currencyqv1300_curcd"].family == "brain_only"  # a currency code, not a number
+
+
+def test_seed_maps_mfm_views_to_their_table(seeded):
+    """fnd6_<cptmfmq|mfmq|mfma1|mfma2>_<item> (no version number): quarterly cptmfmq / mfmq, annual mfma1 / mfma2."""
+    assert seeded["fnd6_cptmfmq_atq"].params == {"table": "q", "item": "atq"}
+    assert seeded["fnd6_mfmq_ibq"].params == {"table": "q", "item": "ibq"}
+    assert seeded["fnd6_mfma1_ib"].params == {"table": "a", "item": "ib"}
+    assert seeded["fnd6_mfma2_zzz"].family == "brain_only"  # item not in the annual table
+    assert family_key(seeded["fnd6_cptmfmq_atq"])[-1] == "fnd6_cptmfmq"  # each view validated on its own
+
+
+def test_seed_named_balance_sheet_and_ratio_fields(seeded):
+    assert seeded["cash"].params == {"table": "q", "expr": "chq"}  # Cash; cash_st is cash and short-term investments
+    assert seeded["cash_st"].params == {"table": "q", "expr": "cheq"}
+    assert seeded["ppent"].params == {"table": "q", "expr": "ppentq"}
+    assert seeded["current_ratio"].params == {"table": "q", "expr": "actq / lctq"}
+    assert seeded["inventory_turnover"].params == {"table": "q", "expr": "saleq / invtq"}  # batch 8
+    assert seeded["sales_growth"].family == "brain_only"  # needs a prior period: no recipe yet
+
+
+def test_seed_keeps_statuses_of_unchanged_recipes():
+    from alphalab.fields.seed import keep_statuses
+
+    old = {"a": FieldSpec("a", "fundamental6", "MATRIX", "compustat_expr", {"table": "q", "expr": "atq"},
+                          ("replicated",)),
+           "c": FieldSpec("c", "fundamental6", "MATRIX", "compustat_expr", {"table": "q", "expr": "cheq"},
+                          ("replicated",)),
+           "x": FieldSpec("x", "analyst4", "MATRIX", "ibes_stat", {"measure": "EPS", "fpi": 1, "stat": "high"},
+                          ("brain_only", "history_only"))}
+    new = {"a": FieldSpec("a", "fundamental6", "MATRIX", "compustat_expr", {"table": "q", "expr": "atq"},
+                          ("unvalidated",)),
+           "c": FieldSpec("c", "fundamental6", "MATRIX", "compustat_expr", {"table": "q", "expr": "chq"},
+                          ("unvalidated",)),
+           "x": FieldSpec("x", "analyst4", "MATRIX", "ibes_stat", {"measure": "EPS", "fpi": 1, "stat": "high"},
+                          ("unvalidated", "history_only")),
+           "n": FieldSpec("n", "fundamental6", "MATRIX", "compustat_item", {"table": "q", "item": "invtq"},
+                          ("unvalidated",))}
+    got = keep_statuses(new, old)
+    assert got["a"].status == ("replicated",) and got["x"].status == ("brain_only", "history_only")
+    assert got["c"].status == ("unvalidated",)  # the recipe changed: its old status no longer holds
+    assert got["n"].status == ("unvalidated",)
+
+
+def test_seed_analyst4_actuals_come_from_compustat(seeded):
+    """BRAIN's "announced financial value" fields track the latest reported quarter (batch 6: Compustat quarterly
+    EBIT, not the IBES annual actual): Compustat recipes, quarterly unless the id is annual (af)."""
+    e = seeded["anl4_ebit_value"]
+    assert (e.family, e.params, e.status) == ("compustat_expr", {"table": "q", "expr": "oiadpq"}, ("unvalidated",))
+    assert seeded["anl4_cfo_value"].params == {"table": "q", "expr": "oancfy"}  # differenced within the year
+    assert seeded["anl4_fs_actuals_advanced_af_nd_ebit_value"].params == {"table": "a", "expr": "oiadp"}
+    assert seeded["ebit_reported_value"].params == {"table": "q", "expr": "oiadpq"}
+    # no Compustat item for the measure here: back to the IBES actual (or brain_only), history_only kept
+    assert seeded["anl4_af_div_value"].status[-1] == "history_only"
+    assert seeded["anl4_eps_quarterly_value"].family == "ibes_actual"  # epspxq not among this fixture's items
