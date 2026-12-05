@@ -11,7 +11,7 @@ Commands:
     alab build master           Build alphalab master from lake + CRSP, upload to alphalab/master/
     alab build equity-daily     Build equity_daily panel (CRSP CIZ + TAQ vwap), upload to alphalab/panel/
     alab build universe         Build TOPN universes from equity_daily, upload to alphalab/universe/
-    alab build features         Build BRAIN pv1 wide features (--dataset pv1 [--years 2009-2026]), upload to alphalab/features/
+    alab build features         Build BRAIN pv1 wide features (--dataset pv1|fundamental6 (+ its VECTOR fields)|analyst4|model51 [--years 2009-2026]), upload to alphalab/features/
     alab pool add|today|show|record  Private factor pool: evaluate and admit, daily BRAIN-UI export, inspect, record feedback
     alab sim calibrate         Grid-search simulator conventions against BRAIN ([--grid-size smoke] [--dry-run] [--resume]); exit 1 on FAIL
     alab sim alpha101           Simulate the 101 Formulaic Alphas, write/upload alphalab/reports/alpha101_baseline_<date>.parquet ([--smoke]); exit 1 unless all run and trade
@@ -200,7 +200,7 @@ def _parse_years(text: str) -> range:
 
 
 def _configure_build_features(parser) -> None:
-    parser.add_argument("--dataset", required=True, choices=["pv1"], help="Feature dataset to build")
+    parser.add_argument("--dataset", required=True, choices=["pv1", "fundamental6", "analyst4", "model51"], help="Feature dataset to build")
     parser.add_argument("--years", default="2009-2026", help="Year or inclusive range, e.g. 2009-2026")
     parser.add_argument("--fields", help="Comma-separated subset of fields to rebuild (default: all)")
 
@@ -209,11 +209,69 @@ def _cmd_build_features(args) -> int:
     import logging
 
     logging.basicConfig(level=logging.INFO, format="%(message)s")
-    from alphalab.build.features_pv1 import build_features_pv1
     from alphalab.lake.client import LakeClient
 
-    names = build_features_pv1(LakeClient.from_env(), _parse_years(args.years), set(args.fields.split(",")) if args.fields else None)
+    if args.dataset == "fundamental6":
+        from alphalab.build.features_fnd6 import build_features_fnd6 as build
+    elif args.dataset == "analyst4":
+        from alphalab.build.features_anl4 import build_features_anl4 as build
+    elif args.dataset == "model51":
+        from alphalab.build.features_model51 import build_features_model51 as build
+    else:
+        from alphalab.build.features_pv1 import build_features_pv1 as build
+
+    client, years = LakeClient.from_env(), _parse_years(args.years)
+    fields = set(args.fields.split(",")) if args.fields else None
+    names = build(client, years, fields)
+    if args.dataset == "fundamental6":  # the VECTOR (compustat_events) fields follow the MATRIX ones
+        from alphalab.build.features_vector import build_features_vector
+
+        names += build_features_vector(client, years, fields)
     print(f"{len(names)} fields written: {', '.join(names)}")
+    return 0
+
+
+def _cmd_build_fundamentals(args) -> int:
+    import logging
+
+    logging.basicConfig(level=logging.INFO, format="%(message)s")
+    from alphalab.build.fundamentals_pit import build_fundamentals
+    from alphalab.lake.client import LakeClient
+
+    counts, paths = build_fundamentals(LakeClient.from_env())
+    for table, n in counts.items():
+        print(f"table={table}: {n:,} rows")
+    print(f"{len(paths)} files written")
+    return 0
+
+
+def _estimates_tables(text: str) -> list[str]:
+    from alphalab.build.estimates import TABLES
+
+    names = [t.strip() for t in text.split(",") if t.strip()]
+    bad = [t for t in names if t not in TABLES]
+    if not names or bad:
+        raise argparse.ArgumentTypeError(f"unknown table(s) {', '.join(bad) or text!r}; valid: {', '.join(TABLES)}")
+    return names
+
+
+def _configure_build_estimates(parser) -> None:
+    parser.add_argument("--tables", type=_estimates_tables, default=None,
+                        help="Comma-separated tables to build (default: all), e.g. to resume a failed run: "
+                             "consensus,detail,actuals,guidance,recs,targets,surprise")
+
+
+def _cmd_build_estimates(args) -> int:
+    import logging
+
+    logging.basicConfig(level=logging.INFO, format="%(message)s")
+    from alphalab.build.estimates import build_estimates_lake
+    from alphalab.lake.client import LakeClient
+
+    counts, paths = build_estimates_lake(LakeClient.from_env(), getattr(args, "tables", None))
+    for name, n in counts.items():
+        print(f"{name}: {n:,} rows")
+    print(f"{len(paths)} files written")
     return 0
 
 
@@ -246,6 +304,82 @@ def _cmd_sim_alpha101(args) -> int:
     from alphalab.sim.alpha101 import run
 
     return run(smoke=args.smoke)
+
+
+def _configure_fields_probes(parser) -> None:
+    parser.add_argument("--per-family", type=int, default=3,
+                        help="Built fields probed per family (top by alphaCount); fewer (2, then 1) when the batch "
+                             "would exceed 120 probes")
+    parser.add_argument("--batch", default="batch6", help="Batch name: writes <name>.csv/.md (default batch6)")
+    parser.add_argument("--fields", default=None,
+                        help="Follow-up batch: probe exactly these comma-separated built fields")
+    parser.add_argument("--prefix", default="F", help="Probe id prefix (default F; use another for a follow-up)")
+    parser.add_argument("--supersedes", default=None,
+                        help="Comma-separated probe ids this batch replaces when scored together with theirs")
+    parser.add_argument("--force", action="store_true",
+                        help="Rewrite an existing batch (its BRAIN results would no longer match its expressions)")
+
+
+def _configure_fields_score(parser) -> None:
+    parser.add_argument("--batch", action="append", default=None,
+                        help="Manifest batch to score; repeat to score several together (default batch6)")
+    parser.add_argument("--final", action="store_true",
+                        help="Fix round over: a family that still fails becomes brain_only")
+
+
+def _cmd_fields_probes(args) -> int:
+    from alphalab.fields.field_map import load_field_map
+    from alphalab.fields.validate import probe_manifest, probe_sheet
+    from alphalab.sim.calibrate import CALIB_DIR
+
+    catalog = CALIB_DIR.parent / "brain_fields" / "usa_d1_top3000_fields.csv"
+    out = CALIB_DIR / f"{args.batch}.csv"
+    if (out.exists() or (CALIB_DIR / args.batch).exists()) and not args.force:
+        print(f"{out} (or its results folder) exists: BRAIN results are matched to a manifest's expressions, so it "
+              "is never rewritten; choose another --batch, or --force")
+        return 1
+    if args.fields and args.prefix == "F":
+        print("a follow-up batch (--fields) needs its own --prefix (F is batch 6's): ids must not collide")
+        return 1
+    only = [f.strip() for f in args.fields.split(",") if f.strip()] if args.fields else None
+    manifest = probe_manifest(load_field_map(), catalog, per_family=args.per_family, only=only, prefix=args.prefix,
+                              supersedes=args.supersedes)
+    manifest.write_csv(CALIB_DIR / f"{args.batch}.csv")
+    (CALIB_DIR / f"{args.batch}.md").write_text(probe_sheet(manifest, args.batch), encoding="utf-8", newline="\n")
+    print(f"{manifest.height} probes over {manifest['field'].n_unique()} fields -> {CALIB_DIR / f'{args.batch}.csv'}")
+    return 0
+
+
+def _cmd_fields_score(args) -> int:
+    from datetime import date
+
+    import polars as pl
+
+    from alphalab.fields.field_map import FIELD_MAP_PATH
+    from alphalab.fields.validate import combine_manifests, score_batch
+    from alphalab.sim.calibrate import CALIB_DIR, _fit, load_brain
+    from alphalab.sim.settings import Conventions
+    from alphalab.sim.store import FeatureStore
+
+    batches = tuple(getattr(args, "batch", None) or ["batch6"])
+    manifests = []
+    for name in batches:
+        path = CALIB_DIR / f"{name}.csv"
+        if not path.exists():
+            print(f"{path} not found: run `alab fields probes` and simulate the batch on BRAIN first")
+            return 1
+        manifests.append(pl.read_csv(path))
+    manifest = combine_manifests(manifests)
+    conv, store = Conventions.load(), FeatureStore.from_env()
+    dropped: list[str] = []
+    # the trading calendar, so a market holiday is not a missing session for the post-gap check
+    loaded = load_brain(CALIB_DIR, store.sessions(date.min, date.max), batches=batches, strict=False,
+                        dropped=dropped)
+    ids = set(manifest["id"])
+    brain = {k: v for k, v in loaded.items() if k in ids}
+    report = CALIB_DIR / (f"{batches[0]}_scores.csv" if len(batches) == 1 else "fields_scores.csv")
+    return score_batch(manifest, brain, lambda b: _fit(b, conv, store), FIELD_MAP_PATH, report,
+                       gap_dropped={d for d in dropped if d in ids}, final=bool(getattr(args, "final", False)))
 
 
 def _pool_cli():
@@ -295,10 +429,18 @@ SUBCOMMANDS = {
         "equity-daily": ("Build equity_daily panel (CRSP CIZ + TAQ vwap)", _cmd_build_equity_daily),
         "universe": ("Build TOP3000/2000/1000/500/200 universes", _cmd_build_universe),
         "features": ("Build BRAIN pv1 wide features", _cmd_build_features, _configure_build_features),
+        "fundamentals": ("Build fundamentals_pit (Compustat Snapshot PIT long table)", _cmd_build_fundamentals),
+        "estimates": ("Build normalized IBES estimates tables", _cmd_build_estimates, _configure_build_estimates),
     },
     "sim": {
         "calibrate": ("Grid-search simulator conventions against BRAIN", _cmd_sim_calibrate, _configure_sim_calibrate),
         "alpha101": ("Baseline simulation of the 101 Formulaic Alphas", _cmd_sim_alpha101, _configure_sim_alpha101),
+    },
+    "fields": {
+        "probes": ("Write the BRAIN probe batch (batch6.csv/.md) for built fields", _cmd_fields_probes,
+                   _configure_fields_probes),
+        "score": ("Score probe batches' BRAIN results into field-map statuses", _cmd_fields_score,
+                  _configure_fields_score),
     },
     "pool": {
         "add": ("Evaluate an expression BRAIN-style and admit it to the factor pool", _cmd_pool_add,

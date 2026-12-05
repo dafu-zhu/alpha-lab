@@ -38,6 +38,7 @@ from __future__ import annotations
 import hashlib
 import itertools
 import json
+import logging
 import math
 import multiprocessing
 import os
@@ -60,6 +61,8 @@ from alphalab.sim.expr import referenced_fields, variable_names
 from alphalab.sim.metrics import metrics, yearly
 from alphalab.sim.settings import CONFIG_DIR, CONVENTIONS_PATH, Conventions, SimSettings
 from alphalab.sim.store import FeatureStore
+
+log = logging.getLogger(__name__)
 
 CALIB_DIR = CONFIG_DIR / "brain_calibration"
 REPORT_PREFIX = "alphalab/reports/calibration/"
@@ -169,6 +172,8 @@ def _daily(aid: str, cum: pl.DataFrame, sessions: Sequence[date] | np.ndarray | 
     """BRAIN's cumulative PnL recordset -> daily dollars, after the post-gap check."""
     cum = cum.select(pl.col("date").cast(pl.Date), pl.col("pnl").cast(pl.Float64)).sort("date")
     daily = cum.select("date", pnl=pl.col("pnl").diff().fill_null(pl.col("pnl")))  # gap step = one day's PnL
+    if daily.is_empty():  # an empty BRAIN result (no positions): nothing to check
+        return daily
     if sessions is None:
         span = np.arange(np.datetime64(daily["date"].min(), "D"), np.datetime64(daily["date"].max(), "D") + 1)
         cal = span[np.is_busday(span)]
@@ -184,7 +189,8 @@ ACCEPTANCE_BATCHES = ("batch2",)
 
 
 def load_brain(calib_dir: Path = CALIB_DIR, sessions: Sequence[date] | np.ndarray | None = None,
-               batches: Sequence[str] | None = None) -> dict[str, BrainAlpha]:
+               batches: Sequence[str] | None = None, strict: bool = True,
+               dropped: list[str] | None = None) -> dict[str, BrainAlpha]:
     """The calibration alphas by id (sorted): expression, BRAIN settings, overall/yearly stats and daily PnL.
 
     Batch 1 is ``summary.csv`` + ``yearly.csv`` + ``matched.csv`` + ``pnl/``. Every later batch is a manifest
@@ -194,7 +200,9 @@ def load_brain(calib_dir: Path = CALIB_DIR, sessions: Sequence[date] | np.ndarra
 
     ``sessions``: the trading calendar for the post-gap check (``_check_gap_steps``); default weekdays, so rows
     after a holiday are checked too. ``batches``: the manifest batch names to load (``None`` = every one found);
-    calibration runs pass ``ACCEPTANCE_BATCHES``.
+    calibration runs pass ``ACCEPTANCE_BATCHES``. ``strict=False``: an alpha whose series fails the gap check is
+    logged (one warning) and left out instead of raising; its id is appended to ``dropped`` when given. Sparse
+    probe alphas have naturally spiky PnL; calibration and acceptance keep ``strict=True``.
     """
     calib_dir = Path(calib_dir)
     summary = pl.read_csv(calib_dir / "summary.csv")
@@ -208,7 +216,15 @@ def load_brain(calib_dir: Path = CALIB_DIR, sessions: Sequence[date] | np.ndarra
             raise ValueError(f"{aid}: {m.height} rows in matched.csv, expected 1")
         brain_settings = {k.removeprefix("settings."): v for k, v in m.row(0, named=True).items()
                           if k.startswith("settings.")}
-        daily = _daily(aid, pl.read_csv(calib_dir / "pnl" / f"{aid}.csv", try_parse_dates=True), sessions)
+        try:
+            daily = _daily(aid, pl.read_csv(calib_dir / "pnl" / f"{aid}.csv", try_parse_dates=True), sessions)
+        except ValueError as e:
+            if strict:
+                raise
+            log.warning("dropping %s: %s", aid, e)
+            if dropped is not None:
+                dropped.append(aid)
+            continue
         y = by_year.filter(pl.col("id") == aid)
         out[aid] = BrainAlpha(
             id=aid, expression=s["expression"], settings=SimSettings.from_brain(brain_settings),
@@ -228,11 +244,20 @@ def load_brain(calib_dir: Path = CALIB_DIR, sessions: Sequence[date] | np.ndarra
             settings = SimSettings.from_brain(_typed_settings(
                 {k.removeprefix("settings."): v for k, v in r.items() if k.startswith("settings.") and v is not None}))
             y = pl.read_csv(d / "yearly-stats" / f"{aid}.csv")
+            try:
+                daily = _daily(aid, pl.read_csv(d / "pnl" / f"{aid}.csv", try_parse_dates=True), sessions)
+            except ValueError as e:
+                if strict:
+                    raise
+                log.warning("dropping %s: %s", aid, e)
+                if dropped is not None:
+                    dropped.append(aid)
+                continue
             out[aid] = BrainAlpha(
                 id=aid, expression=exprs[aid], settings=settings, sharpe=float(r["is.sharpe"]),
                 turnover=float(r["is.turnover"]), fitness=float(r["is.fitness"]),
                 yearly_sharpe=dict(zip(y["year"].to_list(), y["sharpe"].cast(pl.Float64).to_list(), strict=True)),
-                pnl=_daily(aid, pl.read_csv(d / "pnl" / f"{aid}.csv", try_parse_dates=True), sessions),
+                pnl=daily,
             )
     return dict(sorted(out.items()))
 
@@ -260,13 +285,17 @@ def _sim_window(store: FeatureStore, s: SimSettings) -> tuple[date, date]:
 
 def _missing_fields(b: BrainAlpha, conv: Conventions, store: FeatureStore) -> tuple[str, ...]:
     """Referenced fields the store lacks (e.g. fundamentals before M3), then fields with no value in
-    [startDate, endDate], read as the engine reads them (cache-friendly)."""
+    [startDate, endDate], read as the engine reads them (cache-friendly). A VECTOR field is read with
+    ``load_vector`` and has no value when every list is null."""
     lo, _ = _sim_window(store, b.settings)
     start, end = date.fromisoformat(b.settings.startDate), date.fromisoformat(b.settings.endDate)
     out = sorted(variable_names(b.expression) - store.fields())
     for f in sorted(referenced_fields(b.expression, store.fields())):
-        src = "_vwap_all" if f == "vwap" and conv.vwap_source == "all" else f
-        body = store.load(src, lo, end, adjust=conv.price_adjustment).filter(pl.col("date") >= start).drop("date")
+        if store.kind(f) == "VECTOR":
+            body = store.load_vector(f, lo, end).filter(pl.col("date") >= start).drop("date")
+        else:
+            src = "_vwap_all" if f == "vwap" and conv.vwap_source == "all" else f
+            body = store.load(src, lo, end, adjust=conv.price_adjustment).filter(pl.col("date") >= start).drop("date")
         if body.width == 0 or not any(body.select(pl.all().is_not_null().any()).row(0)):
             out.append(f)
     return tuple(out)

@@ -85,6 +85,7 @@ class FeatureStore:
         self._meta = _LRU(32)  # (start, end) -> (sessions, sec_ids)
         self._calendar: np.ndarray | None = None
         self._memory: dict[str, pl.DataFrame] = {}  # universe name -> long (date, sec_id); see with_universes
+        self._kinds: dict[str, str] = {}  # field -> "MATRIX" | "VECTOR" (from the year meta JSON)
         self._urules: dict[tuple[str, int], dict | None] = {}  # (name, year) -> meta "rule" of the universe file
 
     @classmethod
@@ -108,6 +109,7 @@ class FeatureStore:
             memory[key] = df.select(pl.col("date").cast(pl.Date), pl.col("sec_id").cast(pl.Int64))
         view = FeatureStore(self.root)
         view._years, view._calendar, view._memory = self._years, self._calendar, memory
+        view._kinds = self._kinds
         return view
 
     def fields(self) -> set[str]:
@@ -250,6 +252,40 @@ class FeatureStore:
     def columns(self, start: date, end: date) -> list[str]:
         return [str(c) for c in self._window(start, end)[1]]
 
+    def kind(self, field: str) -> Literal["MATRIX", "VECTOR"]:
+        """``kind`` recorded in the field's year meta JSON (first year file found); MATRIX when absent."""
+        if field not in self._kinds:
+            kind = "MATRIX"
+            for meta in sorted((self.root / "features" / field).glob("year=*.meta.json")):
+                kind = json.loads(meta.read_text()).get("kind", "MATRIX")
+                break
+            self._kinds[field] = kind
+        return self._kinds[field]  # type: ignore[return-value]
+
+    def load_vector(self, field: str, start: date, end: date) -> pl.DataFrame:
+        """A VECTOR field on the window: ``load``'s rows and columns, each cell a ``List(Float64)`` (null where the
+        year file, session or security is missing). Read per call, not cached."""
+        if field not in self.fields():
+            raise KeyError(f"unknown field {field!r}")
+        sessions, cols = self._window(start, end)
+        names = [str(c) for c in cols]
+        lst = pl.List(pl.Float64)
+        parts = []
+        for y in range(start.year, end.year + 1):
+            path = self.root / "features" / field / f"year={y}.parquet"
+            if not path.exists():
+                continue
+            have = set(pl.read_parquet_schema(path))
+            df = pl.read_parquet(path, columns=["date", *[n for n in names if n in have]])
+            df = df.filter(pl.col("date").is_in(sessions.tolist()))
+            parts.append(df.select(
+                "date", *[pl.col(n).cast(lst) if n in have else pl.lit(None, dtype=lst).alias(n) for n in names]
+            ))
+        base = pl.DataFrame({"date": sessions})
+        if not parts:
+            return base.with_columns(*[pl.lit(None, dtype=lst).alias(n) for n in names])
+        return base.join(pl.concat(parts), on="date", how="left").select("date", *names)
+
     def load(
         self,
         field: str,
@@ -261,6 +297,8 @@ class FeatureStore:
             raise ValueError(f"adjust must be 'raw' or 'backadjusted', got {adjust!r}")
         if field not in self.fields():
             raise KeyError(f"unknown field {field!r}")
+        if self.kind(field) == "VECTOR":
+            raise TypeError(f"{field!r} is a VECTOR field: use load_vector (or wrap it in vec_avg / vec_sum)")
         if field not in PRICE_FIELDS and field not in VOLUME_FIELDS:
             adjust = "raw"
 

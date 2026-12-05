@@ -1,0 +1,179 @@
+from __future__ import annotations
+
+import pytest
+import yaml
+
+from alphalab.fields.field_map import FieldSpec, dump_field_map, load_field_map
+from alphalab.fields.seed import IBES_MEASURES, seed_field_map
+
+DESC = "SECRETDESCRIPTION text about the field"
+ROWS = [
+    ("fnd6_acdo", "fundamental6", "MATRIX"),
+    ("fnd6_zzz", "fundamental6", "MATRIX"),
+    ("assets", "fundamental6", "MATRIX"),
+    ("mystery", "fundamental6", "MATRIX"),
+    ("fnd6_newqevent_ibq", "fundamental6", "VECTOR"),
+    ("fnd6_other", "fundamental6", "VECTOR"),
+    ("est_eps", "analyst4", "MATRIX"),
+    ("est_unknownm", "analyst4", "MATRIX"),
+    ("anl4_capex_high", "analyst4", "MATRIX"),
+    ("anl4_totassets_flag", "analyst4", "MATRIX"),
+    ("anl4_eps_quarterly_value", "analyst4", "MATRIX"),
+    ("anl4_netprofit_minguidance", "analyst4", "MATRIX"),
+    ("anl4_vec_thing", "analyst4", "VECTOR"),
+    ("country", "pv1", "GROUP"),
+    ("close", "pv1", "MATRIX"),
+    ("beta_last_30_days_spy", "model51", "MATRIX"),
+    ("unsystematic_risk_last_360_days", "model51", "MATRIX"),
+    ("systematic_risk_last_90_days", "model51", "MATRIX"),
+    ("cashflow_op", "fundamental6", "MATRIX"),
+    ("cashflow", "fundamental6", "MATRIX"),
+]
+
+
+@pytest.fixture
+def seeded(tmp_path):
+    csv = tmp_path / "cat.csv"
+    lines = ["id,description,dataset.id,type,alphaCount"]
+    lines += [f"{i},{DESC},{d},{t},7" for i, d, t in ROWS]
+    csv.write_text("\n".join(lines), encoding="utf-8")
+    items = {"q": {"ibq", "atq"}, "a": {"acdo", "ib"}}
+    return seed_field_map(csv, IBES_MEASURES, items)
+
+
+def _spec(**kw):
+    base = dict(id="x", dataset="d", kind="MATRIX", family="compustat_item",
+                params={"table": "q", "item": "atq"}, status=("unvalidated",))
+    base.update(kw)
+    return FieldSpec(**base)
+
+
+def test_load_rejects_unknown_family_and_bad_status(tmp_path):
+    p = tmp_path / "m.yaml"
+    dump_field_map({"x": _spec()}, p)
+    assert "x" in load_field_map(p)
+    for bad in (_spec(family="nope"), _spec(status=("weird",)), _spec(params={"table": "q"})):
+        p.write_text(yaml.safe_dump({"x": {"dataset": bad.dataset, "kind": bad.kind, "family": bad.family,
+                                           "params": bad.params, "status": list(bad.status)}}))
+        with pytest.raises(ValueError, match="x"):
+            load_field_map(p)
+
+
+def test_roundtrip_is_stable(tmp_path, seeded):
+    a, b = tmp_path / "a.yaml", tmp_path / "b.yaml"
+    dump_field_map(seeded, a)
+    dump_field_map(load_field_map(a), b)
+    assert a.read_bytes() == b.read_bytes()
+    assert load_field_map(a) == seeded
+
+
+def test_seed_assigns_compustat_item_by_table_columns(seeded):
+    s = seeded["fnd6_acdo"]
+    assert (s.family, s.params) == ("compustat_item", {"table": "a", "item": "acdo"})
+    assert seeded["fnd6_zzz"].family == "brain_only"
+    assert seeded["assets"].params == {"table": "q", "expr": "atq"}
+    assert seeded["mystery"].family == "brain_only"
+    e = seeded["fnd6_newqevent_ibq"]
+    assert (e.family, e.params) == ("compustat_events", {"table": "q", "item": "ibq"})
+    assert seeded["fnd6_other"].family == "brain_only"
+
+
+def test_seed_maps_ibes_tokens_and_horizons(seeded):
+    assert seeded["est_eps"].params == {"measure": "EPS", "fpi": 1, "stat": "mean"}
+    assert seeded["est_eps"].status == ("unvalidated", "history_only")
+    assert seeded["anl4_capex_high"].params == {"measure": "CPX", "fpi": 1, "stat": "high"}
+    assert seeded["anl4_totassets_flag"].family == "brain_only"
+    assert seeded["anl4_totassets_flag"].status == ("brain_only", "history_only")
+    assert seeded["est_unknownm"].family == "brain_only"
+    v = seeded["anl4_eps_quarterly_value"]
+    assert (v.family, v.params) == ("ibes_actual", {"measure": "EPS", "pdicity": "QTR"})
+    g = seeded["anl4_netprofit_minguidance"]
+    assert g.params == {"measure": "NET", "pdicity": "ANN", "stat": "min"}
+
+
+def test_seed_risk(seeded):
+    assert seeded["beta_last_30_days_spy"].params == {"kind": "beta", "window": 30, "form": "share"}
+    assert seeded["unsystematic_risk_last_360_days"].params["kind"] == "unsystematic"
+    # batch 6: BRAIN's systematic / unsystematic risk rank as variances, not the described R^2 shares
+    assert seeded["systematic_risk_last_90_days"].params == {"kind": "systematic", "window": 90, "form": "variance"}
+    assert seeded["unsystematic_risk_last_360_days"].params["form"] == "variance"
+
+
+def test_seed_cash_flow_fields_are_annual(seeded):
+    """batch 6: cashflow_op is annual oancf and cashflow is chech (change in cash), both annual."""
+    assert seeded["cashflow_op"].params == {"table": "a", "expr": "oancf"}
+    assert seeded["cashflow"].params == {"table": "a", "expr": "chech"}
+
+
+def test_seed_writes_no_descriptions(tmp_path, seeded):
+    p = tmp_path / "m.yaml"
+    dump_field_map(seeded, p)
+    text = p.read_text()
+    assert "SECRET" not in text and "alphaCount" not in text
+    assert yaml.safe_load(text)
+
+
+def test_analyst4_vector_brain_only_keeps_history_only(seeded):
+    assert seeded["anl4_vec_thing"].family == "brain_only"
+    assert seeded["anl4_vec_thing"].status == ("brain_only", "history_only")
+
+
+def test_plan_statuses(tmp_path):
+    p = tmp_path / "m.yaml"
+    ok = {"x": _spec(status=("replicated", "history_only")), "y": _spec(id="y", status=("approximated",))}
+    dump_field_map(ok, p)
+    assert load_field_map(p) == ok
+    p.write_text(yaml.safe_dump({"x": {"dataset": "d", "kind": "MATRIX", "family": "compustat_item",
+                                       "params": {"table": "q", "item": "atq"}, "status": ["validated"]}}))
+    with pytest.raises(ValueError, match="x"):
+        load_field_map(p)
+
+
+def test_seed_skips_non_m3_datasets(seeded):
+    assert "country" not in seeded and "close" not in seeded
+    assert {s.dataset for s in seeded.values()} == {"fundamental6", "analyst4", "model51"}
+
+
+def _seed_rows(tmp_path, rows):
+    """rows: (id, dataset, type, description); a synthetic catalog (descriptions with commas are quoted)."""
+    import csv as _csv
+
+    p = tmp_path / "cat2.csv"
+    with open(p, "w", newline="", encoding="utf-8") as fh:
+        w = _csv.writer(fh)
+        w.writerow(["id", "description", "dataset.id", "type", "alphaCount"])
+        w.writerows([(i, desc, d, t, 1) for i, d, t, desc in rows])
+    return seed_field_map(p, IBES_MEASURES, {"q": set(), "a": set()})
+
+
+def test_seed_quarterly_marker_is_a_substring_and_guidance_values_are_guidance(tmp_path):
+    s = _seed_rows(tmp_path, [
+        ("anl4_qfv4_eps_mean", "analyst4", "MATRIX", "x"),
+        ("anl4_fs_actual_1qf_v4_nd_ptp_value", "analyst4", "MATRIX", "x"),
+        ("anl4_qfd1_netprofit_high", "analyst4", "MATRIX", "x"),
+        ("anl4_fs_guidances_x_eps_value", "analyst4", "MATRIX", "x"),
+        ("anl4_fs_guidances_basic_qf_nd_sales_value", "analyst4", "MATRIX", "x"),
+        ("anl4_afv4_eps_mean", "analyst4", "MATRIX", "x"),
+    ])
+    # qf inside a token (qfv4, 1qf, qfd1) is quarterly: fpi 6 / QTR, not the FY1 / ANN of an unmarked id
+    assert s["anl4_qfv4_eps_mean"].params == {"measure": "EPS", "fpi": 6, "stat": "mean"}
+    assert (s["anl4_fs_actual_1qf_v4_nd_ptp_value"].family,
+            s["anl4_fs_actual_1qf_v4_nd_ptp_value"].params) == ("ibes_actual", {"measure": "PRE", "pdicity": "QTR"})
+    assert s["anl4_qfd1_netprofit_high"].params == {"measure": "NET", "fpi": 6, "stat": "high"}
+    # a guidance id with the value stat is the guidance midpoint, not an actual
+    g = s["anl4_fs_guidances_x_eps_value"]
+    assert (g.family, g.params) == ("ibes_guidance", {"measure": "EPS", "pdicity": "ANN", "stat": "mid"})
+    gq = s["anl4_fs_guidances_basic_qf_nd_sales_value"]
+    assert (gq.family, gq.params) == ("ibes_guidance", {"measure": "SAL", "pdicity": "QTR", "stat": "mid"})
+    assert s["anl4_afv4_eps_mean"].params == {"measure": "EPS", "fpi": 1, "stat": "mean"}  # annual marker: FY1
+
+
+def test_seed_fy2_from_description(tmp_path):
+    s = _seed_rows(tmp_path, [
+        ("anl4_eps_median", "analyst4", "MATRIX", "Median estimate, FY2, of a synthetic measure"),
+        ("anl4_capex_low", "analyst4", "MATRIX", "Lowest estimate for the next fiscal year"),
+        ("est_sales", "analyst4", "MATRIX", "Sales consensus (fy2)"),
+    ])
+    assert s["anl4_eps_median"].params == {"measure": "EPS", "fpi": 2, "stat": "median"}
+    assert s["anl4_capex_low"].params == {"measure": "CPX", "fpi": 1, "stat": "low"}
+    assert s["est_sales"].params == {"measure": "SAL", "fpi": 2, "stat": "mean"}
