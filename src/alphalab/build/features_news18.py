@@ -28,6 +28,7 @@ Rules (defaults; each knob is a parameter of ``build_features_news18`` and recor
 from __future__ import annotations
 
 import datetime as dt
+import gc
 import logging
 from itertools import groupby
 from pathlib import Path
@@ -115,21 +116,22 @@ def _norm_ticker(e: pl.Expr) -> pl.Expr:
     return e.str.to_uppercase().str.replace_all(r"[^A-Z0-9]", "")
 
 
-def map_entities(pairs: pl.DataFrame, entity_map: pl.DataFrame, id_map: pl.DataFrame,
-                 us_mics: tuple[str, ...] = US_MICS) -> pl.DataFrame:
-    """``pairs`` (``rp_entity_id``, ``date``) -> rows ``rp_entity_id, date, sec_id, how`` (point in time; see the
-    module doc). A pair may reach several sec_ids (share classes); pairs without a link are absent."""
+def entity_links(entity_map: pl.DataFrame, id_map: pl.DataFrame, us_mics: tuple[str, ...] = US_MICS) -> pl.DataFrame:
+    """Date intervals ``rp_entity_id, sec_id, start, end`` (``end`` exclusive), ``how`` in {cusip8, ticker}: the
+    overlap of a RavenPack CUSIP / US LISTING range with the ``id_map`` row of that cusip8 / ticker."""
     em = entity_map.select("rp_entity_id", "data_type", "data_value", "range_start", "range_end")
-    in_range = ((pl.col("date") >= pl.col("range_start").fill_null(dt.date(1900, 1, 1)))
-                & (pl.col("date") < pl.col("range_end").fill_null(FAR)))
-    valid = (pl.col("date") >= pl.col("valid_from")) & (pl.col("date") <= pl.col("valid_to").fill_null(FAR))
 
     def link(ranges: pl.DataFrame, id_type: str, norm=lambda e: e) -> pl.DataFrame:
         ids = id_map.filter(pl.col("id_type") == id_type).select(
-            "sec_id", norm(pl.col("id_value")).alias("k"), "valid_from", "valid_to")
-        return (pairs.join(ranges, on="rp_entity_id", how="inner").filter(in_range)
-                .join(ids, on="k", how="inner").filter(valid)
-                .select("rp_entity_id", "date", "sec_id").unique())
+            "sec_id", norm(pl.col("id_value")).alias("k"), "valid_from",
+            (pl.col("valid_to").fill_null(FAR) + pl.duration(days=1)).alias("valid_end"))
+        return (ranges.join(ids, on="k", how="inner")
+                .select("rp_entity_id", "sec_id",
+                        pl.max_horizontal(pl.col("range_start").fill_null(dt.date(1900, 1, 1)), "valid_from")
+                        .alias("start"),
+                        pl.min_horizontal(pl.col("range_end").fill_null(FAR), "valid_end").alias("end"))
+                .filter(pl.col("start") < pl.col("end")).unique()
+                .with_columns(pl.lit(id_type).alias("how")))
 
     cusip = em.filter(pl.col("data_type") == "CUSIP").select(
         "rp_entity_id", pl.col("data_value").str.slice(0, 8).alias("k"), "range_start", "range_end")
@@ -137,11 +139,25 @@ def map_entities(pairs: pl.DataFrame, entity_map: pl.DataFrame, id_map: pl.DataF
     mic, tick = split.struct.field("field_0"), split.struct.field("field_1")
     listing = em.filter((pl.col("data_type") == "LISTING") & mic.is_in(list(us_mics))).select(
         "rp_entity_id", _norm_ticker(tick).alias("k"), "range_start", "range_end")
-    by_cusip = link(cusip, "cusip8")
-    by_ticker = link(listing, "ticker", _norm_ticker).join(
-        by_cusip.select("rp_entity_id", "date").unique(), on=["rp_entity_id", "date"], how="anti")
-    return pl.concat([by_cusip.with_columns(pl.lit("cusip8").alias("how")),
-                      by_ticker.with_columns(pl.lit("ticker").alias("how"))])
+    return pl.concat([link(cusip, "cusip8"), link(listing, "ticker", _norm_ticker)])
+
+
+def link_pairs(pairs: pl.DataFrame, links: pl.DataFrame) -> pl.DataFrame:
+    """``pairs`` (``rp_entity_id``, ``date``) -> rows ``rp_entity_id, date, sec_id, how`` through ``entity_links``
+    intervals; the ticker links serve only pairs without a cusip8 link. A pair may reach several sec_ids (share
+    classes); pairs without a link are absent."""
+    hit = (pairs.join(links, on="rp_entity_id", how="inner")
+           .filter((pl.col("date") >= pl.col("start")) & (pl.col("date") < pl.col("end")))
+           .select("rp_entity_id", "date", "sec_id", "how").unique())
+    by_cusip = hit.filter(pl.col("how") == "cusip8")
+    by_ticker = hit.filter(pl.col("how") == "ticker").join(by_cusip, on=["rp_entity_id", "date"], how="anti")
+    return pl.concat([by_cusip, by_ticker])
+
+
+def map_entities(pairs: pl.DataFrame, entity_map: pl.DataFrame, id_map: pl.DataFrame,
+                 us_mics: tuple[str, ...] = US_MICS) -> pl.DataFrame:
+    """``pairs`` (``rp_entity_id``, ``date``) -> ``rp_entity_id, date, sec_id, how``, point in time (module doc)."""
+    return link_pairs(pairs, entity_links(entity_map, id_map, us_mics))
 
 
 def _mean(col: str, drop_zero: bool) -> pl.Expr:
@@ -235,6 +251,8 @@ def build_features_news18(
     entity_map = (pl.scan_parquet(sorted(client.local_path(ENTITY_MAP_PREFIX).glob("*.parquet")))
                   .select("rp_entity_id", "data_type", "data_value", "range_start", "range_end")
                   .filter(pl.col("data_type").is_in(["CUSIP", "LISTING"])).unique().collect())
+    links = entity_links(entity_map, id_map)  # small: the intervals, not entity-days
+    del entity_map, id_map
     calendar = pl.read_parquet(client.local_path(CALENDAR_KEY), columns=["date"])["date"].unique().sort().to_list()
     out_root = client.local_path(UPLOAD_PREFIX.rstrip("/"))
     knobs = {"cutoff": cutoff.isoformat() if cutoff else None, "tz": tz, "min_relevance": min_relevance,
@@ -266,16 +284,19 @@ def build_features_news18(
             continue
         i0 = calendar.index(sessions[0])
         frame = calendar[max(i0 - (ffill or 0), 0):i0 + len(sessions)]  # warm-up + the year
-        pairs = scan(files, frame[0], frame[-1]).select("rp_entity_id", "date").unique().collect(engine="streaming")
-        links = map_entities(pairs, entity_map, id_map).select("rp_entity_id", "date", "sec_id")
-        log.info("%d: %d entity-days, %d linked", year, pairs.height, links.select("rp_entity_id", "date").n_unique())
-        del pairs
         parts: dict[str, list[pl.DataFrame]] = {f: [] for f in want}
-        for _, block in groupby(frame, key=lambda d: (d.year, d.month)):  # bounded group-by state per query
+        n_pairs = n_linked = 0
+        for _, block in groupby(frame, key=lambda d: (d.year, d.month)):  # bounded state per query
             block = list(block)
-            mapped = scan(files, block[0], block[-1]).join(links.lazy(), on=["rp_entity_id", "date"], how="inner")
+            ev = scan(files, block[0], block[-1])
+            pairs = ev.select("rp_entity_id", "date").unique().collect(engine="streaming")
+            hit = link_pairs(pairs, links).select("rp_entity_id", "date", "sec_id")
+            n_pairs, n_linked = n_pairs + pairs.height, n_linked + hit.select("rp_entity_id", "date").n_unique()
+            mapped = ev.join(hit.lazy(), on=["rp_entity_id", "date"], how="inner")
             for f, long in daily_fields(mapped, want, unit, drop_zero).items():
                 parts[f].append(long)
+            del pairs, hit, mapped
+        log.info("%d: %d entity-days, %d linked", year, n_pairs, n_linked)
         for f in want:
             long = pl.concat(parts.pop(f)) if parts.get(f) else None
             if long is None or long.is_empty():
@@ -291,5 +312,7 @@ def build_features_news18(
                 path = out_root / f / f"year={year}.{suffix}"
                 client.put_file(path, f"{UPLOAD_PREFIX}{f}/{path.name}")
             written[f] = None
+            del long, wide
+        gc.collect()
         log.info("%d: %d fields written so far", year, len(written))
     return [f for f in want if f in written]
