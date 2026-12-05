@@ -5,6 +5,11 @@ Raw lake files are mirrored byte-for-byte to ``$LOCAL_STORAGE_PATH/lake/<key>``;
 file records the S3 ETag it matches (``mirror`` skips files whose sidecar and size match the listing). Uploading
 the mirror file itself records the new object's ETag; a builder about to rewrite a mirror file drops its sidecar
 first (``clear_etag``), so an interrupted build is downloaded again rather than trusted.
+
+The mirror is a cache, not a store (user decision 2026-12-05: data lives in S3): a file with an ETag sidecar equals
+an S3 object and may be deleted at any time (``evict``, ``prune``); a file without one may be local-only and is never
+deleted by them. ``prune`` keeps the mirror under ``ALPHALAB_CACHE_GB`` (default 20) by dropping the least recently
+used files first; ``PINNED`` prefixes (master tables, universes) are never pruned.
 """
 
 from __future__ import annotations
@@ -22,6 +27,8 @@ DEFAULT_BUCKET = "qr-data-2026"
 DEFAULT_PROFILE = "hetzner-fsn1"
 DEFAULT_ENDPOINT = "https://fsn1.your-objectstorage.com"
 WRITE_PREFIX = "alphalab/"
+PINNED = ("alphalab/master/", "alphalab/universe/")
+DEFAULT_CACHE_GB = 20.0
 
 
 def _sidecar(path: Path) -> Path:
@@ -61,6 +68,7 @@ class LakeClient:
                 raise ValueError("LOCAL_STORAGE_PATH environment variable required")
             mirror_root = Path(os.path.expanduser(base)) / "lake"
         self.mirror_root = Path(mirror_root)
+        self.mirrored: set[str] = set()  # prefixes mirrored by this process (``evict_mirrored``)
         self._s3 = boto3.Session(profile_name=self.profile).client(
             "s3", endpoint_url=self.endpoint
         )
@@ -79,6 +87,61 @@ class LakeClient:
             for obj in page.get("Contents", []):
                 out.append(KeyInfo(obj["Key"], obj["Size"], obj["ETag"].strip('"')))
         return out
+
+    def list_dirs(self, prefix: str) -> list[str]:
+        """Names of the immediate sub-"directories" of ``prefix`` (S3 common prefixes, without the slash)."""
+        out: list[str] = []
+        pages = self._s3.get_paginator("list_objects_v2").paginate(Bucket=self.bucket, Prefix=prefix, Delimiter="/")
+        for page in pages:
+            out += [c["Prefix"][len(prefix):].rstrip("/") for c in page.get("CommonPrefixes", [])]
+        return out
+
+    def _cached(self, under: Path) -> list[Path]:
+        """Mirror data files below ``under`` that have an ETag sidecar (equal to an S3 object)."""
+        if not under.exists():
+            return []
+        return [f for f in under.rglob("*") if f.is_file() and not f.name.endswith(".etag") and _sidecar(f).exists()]
+
+    def evict(self, prefix: str) -> tuple[int, int]:
+        """Delete the local mirror files under ``prefix`` that equal an S3 object (sidecar present), with their
+        sidecars. Local-only files are kept. Returns (files deleted, bytes freed)."""
+        n = freed = 0
+        for f in self._cached(self.local_path(prefix.rstrip("/"))):
+            freed += f.stat().st_size
+            f.unlink()
+            _sidecar(f).unlink(missing_ok=True)
+            n += 1
+        return n, freed
+
+    def evict_mirrored(self, under: str = "data/") -> tuple[int, int]:
+        """``evict`` every prefix below ``under`` that this process mirrored (another process's inputs stay)."""
+        n = freed = 0
+        for prefix in sorted(p for p in self.mirrored if p.startswith(under)):
+            a, b = self.evict(prefix)
+            n, freed = n + a, freed + b
+        return n, freed
+
+    def prune(self, max_gb: float | None = None) -> tuple[int, int, int]:
+        """Keep the mirror under ``max_gb`` (default ``ALPHALAB_CACHE_GB`` or 20): delete the least recently used
+        (oldest modification time; readers touch what they read) S3-backed files first, never ``PINNED`` ones.
+        Returns (files deleted, bytes freed, bytes still held)."""
+        cap = int((max_gb if max_gb is not None else float(os.getenv("ALPHALAB_CACHE_GB", DEFAULT_CACHE_GB))) * 1024 ** 3)
+        root = self.mirror_root.resolve()
+        files = [f for f in self.mirror_root.rglob("*") if f.is_file() and not f.name.endswith(".etag")]
+        held = sum(f.stat().st_size for f in files)
+        pinned = tuple(str(root / p) for p in PINNED)
+        victims = sorted((f for f in files if _sidecar(f).exists() and not str(f.resolve()).startswith(pinned)),
+                         key=lambda f: f.stat().st_mtime)
+        n = freed = 0
+        for f in victims:
+            if held - freed <= cap:
+                break
+            size = f.stat().st_size
+            f.unlink()
+            _sidecar(f).unlink(missing_ok=True)
+            freed += size
+            n += 1
+        return n, freed, held - freed
 
     def get_bytes(self, key: str) -> bytes | None:
         try:
@@ -100,6 +163,7 @@ class LakeClient:
         return self.mirror_root / key
 
     def mirror(self, prefix: str, suffixes: tuple[str, ...] = (".parquet", ".json")) -> Path:
+        self.mirrored.add(prefix)
         for info in self.list_keys(prefix):
             if not info.key.endswith(suffixes):
                 continue

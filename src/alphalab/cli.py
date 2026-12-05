@@ -8,6 +8,7 @@ Commands:
     alab --top-3000             Download top 3000 universe only
     alab --features             Build feature wide tables only
     alab lake verify            Check raw data pulls in the lake (exit 1 on FAIL)
+    alab cache prune            Shrink the local mirror (an S3 cache) under ALPHALAB_CACHE_GB (default 20) ([--max-gb N] [--raw])
     alab build master           Build alphalab master from lake + CRSP, upload to alphalab/master/
     alab build equity-daily     Build equity_daily panel (CRSP CIZ + TAQ vwap), upload to alphalab/panel/
     alab build universe         Build TOPN universes from equity_daily, upload to alphalab/universe/
@@ -230,7 +231,16 @@ def _cmd_build_features(args) -> int:
 
         names += build_features_vector(client, years, fields)
     print(f"{len(names)} fields written: {', '.join(names)}")
+    _tidy_cache(client)
     return 0
+
+
+def _tidy_cache(client) -> None:
+    """After a build: drop the raw source copies (``data/``, all in S3) and keep the mirror under the cache cap."""
+    n, freed = client.evict_mirrored("data/")
+    m, freed2, held = client.prune()
+    print(f"cache: evicted {n} raw source file(s) ({freed / 1024 ** 3:.1f} GB), pruned {m} ({freed2 / 1024 ** 3:.1f} GB); "
+          f"{held / 1024 ** 3:.1f} GB held locally")
 
 
 def _cmd_build_fundamentals(args) -> int:
@@ -422,10 +432,30 @@ def _cmd_pool_record(args) -> int:
     return _pool_cli().cmd_record(args)
 
 
+def _configure_cache_prune(parser) -> None:
+    parser.add_argument("--max-gb", type=float, default=None,
+                        help="Cache cap in GB (default ALPHALAB_CACHE_GB or 20)")
+    parser.add_argument("--raw", action="store_true", help="Also drop every raw source copy under data/ first")
+
+
+def _cmd_cache_prune(args) -> int:
+    from alphalab.lake.client import LakeClient
+
+    client = LakeClient.from_env()
+    if args.raw:
+        n, freed = client.evict("data/")
+        print(f"raw: evicted {n} file(s), {freed / 1024 ** 3:.1f} GB")
+    m, freed, held = client.prune(args.max_gb)
+    print(f"pruned {m} file(s), {freed / 1024 ** 3:.1f} GB; {held / 1024 ** 3:.1f} GB held locally")
+    return 0
+
+
 # Subcommand groups. To add `alab <group> <name>`: add a handler above and one entry here:
 # {group: {name: (help, handler(args) -> int | None)}} or (help, handler, configure(parser)) to add arguments.
 SUBCOMMANDS = {
     "lake": {"verify": ("Check raw data pulls in the lake", _cmd_lake_verify)},
+    "cache": {"prune": ("Shrink the local lake mirror (a cache of S3) under the cap", _cmd_cache_prune,
+                        _configure_cache_prune)},
     "build": {
         "master": ("Build alphalab security master + calendar", _cmd_build_master),
         "equity-daily": ("Build equity_daily panel (CRSP CIZ + TAQ vwap)", _cmd_build_equity_daily),

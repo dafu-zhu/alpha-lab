@@ -169,3 +169,46 @@ def test_clear_etag_drops_sidecar(tmp_path):
     clear_etag(p)
     assert not (tmp_path / "x.parquet.etag").exists()
     clear_etag(p)  # missing: no error
+
+
+def _put(root, key, data=b"x", etag=True):
+    f = root / key
+    f.parent.mkdir(parents=True, exist_ok=True)
+    f.write_bytes(data)
+    if etag:
+        f.with_name(f.name + ".etag").write_text("e")
+    return f
+
+
+def test_list_dirs_returns_common_prefix_names(lake, s3):
+    s3.get_paginator.return_value.paginate.return_value = [
+        {"CommonPrefixes": [{"Prefix": "alphalab/features/close/"}, {"Prefix": "alphalab/features/open/"}]}]
+    assert lake.list_dirs("alphalab/features/") == ["close", "open"]
+    assert s3.get_paginator.return_value.paginate.call_args.kwargs["Delimiter"] == "/"
+
+
+def test_evict_deletes_only_s3_backed_files(lake, tmp_path):
+    a = _put(tmp_path, "data/t/part-0.parquet")
+    b = _put(tmp_path, "data/t/local-only.parquet", etag=False)
+    n, freed = lake.evict("data/t/")
+    assert (n, freed) == (1, 1) and not a.exists() and not a.with_name(a.name + ".etag").exists() and b.exists()
+
+
+def test_evict_mirrored_leaves_other_processes_inputs(lake, s3, tmp_path):
+    s3.get_paginator.return_value.paginate.return_value = [{"Contents": []}]
+    lake.mirror("data/mine/")
+    mine, theirs = _put(tmp_path, "data/mine/p.parquet"), _put(tmp_path, "data/theirs/p.parquet")
+    lake.evict_mirrored("data/")
+    assert not mine.exists() and theirs.exists()
+
+
+def test_prune_drops_least_recently_used_first_and_keeps_pinned_and_local_only(lake, tmp_path):
+    import os
+    old = _put(tmp_path, "alphalab/features/a/year=2020.parquet", b"x" * 400)
+    new = _put(tmp_path, "alphalab/features/b/year=2020.parquet", b"x" * 400)
+    pin = _put(tmp_path, "alphalab/master/calendar.parquet", b"x" * 400)
+    loc = _put(tmp_path, "alphalab/features/c/year=2020.parquet", b"x" * 400, etag=False)
+    os.utime(old, (1_000, 1_000)); os.utime(pin, (1, 1)); os.utime(loc, (1, 1))
+    n, freed, held = lake.prune(max_gb=1000 / 1024 ** 3)  # cap 1000 bytes, 1600 held
+    assert (n, freed, held) == (2, 800, 800)  # the pinned and local-only files are not candidates
+    assert not old.exists() and not new.exists() and pin.exists() and loc.exists()

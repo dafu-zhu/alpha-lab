@@ -19,6 +19,7 @@ within the security: forward-filled across the window, then leading nulls take t
 from __future__ import annotations
 
 import json
+import os
 from collections import OrderedDict
 from datetime import date
 from pathlib import Path
@@ -75,9 +76,21 @@ def _fill_factor(f: np.ndarray) -> np.ndarray:
     return _ffill(_ffill(f)[::-1])[::-1]
 
 
+def _touch(path: Path) -> None:
+    """Mark a mirror file as just used (``LakeClient.prune`` drops the least recently used first)."""
+    try:
+        os.utime(path)
+    except OSError:
+        pass
+
+
 class FeatureStore:
-    def __init__(self, root: Path):
+    def __init__(self, root: Path, client=None):
+        """``root``: the ``alphalab`` directory of the local mirror. ``client`` (a ``LakeClient``, optional): a
+        feature year file missing locally is downloaded on first use, and ``fields()`` includes the fields in S3."""
         self.root = Path(root)
+        self._client = client
+        self._s3_fields: set[str] | None = None
         self._years = _LRU(_YEAR_CACHE)  # (field, year) -> (dates, sec_ids, values, dtype) | None
         self._uyears = _LRU(32)  # (name, year) -> (dates, sec_ids) | None
         self._arrays = _LRU(_WINDOW_CACHE)  # (field, start, end) -> (ndarray, dtype)
@@ -92,7 +105,8 @@ class FeatureStore:
     def from_env(cls) -> FeatureStore:
         from alphalab.lake.client import LakeClient
 
-        return cls(LakeClient.from_env().local_path("alphalab"))
+        client = LakeClient.from_env()
+        return cls(client.local_path("alphalab"), client)
 
     def with_universes(self, universes: dict[str, pl.DataFrame]) -> FeatureStore:
         """A view of this store whose universes ``universes`` (name -> long ``date``, ``sec_id`` membership) are
@@ -107,14 +121,28 @@ class FeatureStore:
             if key not in UNIVERSES:
                 raise KeyError(f"unknown universe {name!r}; valid: {', '.join(UNIVERSES)}")
             memory[key] = df.select(pl.col("date").cast(pl.Date), pl.col("sec_id").cast(pl.Int64))
-        view = FeatureStore(self.root)
+        view = FeatureStore(self.root, self._client)
+        view._s3_fields = self._s3_fields
         view._years, view._calendar, view._memory = self._years, self._calendar, memory
         view._kinds = self._kinds
         return view
 
     def fields(self) -> set[str]:
         d = self.root / "features"
-        return {p.name for p in d.iterdir() if p.is_dir()} if d.exists() else set()
+        local = {p.name for p in d.iterdir() if p.is_dir()} if d.exists() else set()
+        if self._client is not None and self._s3_fields is None:
+            self._s3_fields = set(self._client.list_dirs("alphalab/features/"))
+        return local | (self._s3_fields or set())
+
+    def _file(self, field: str, name: str) -> Path:
+        """Local path of ``features/<field>/<name>``, downloaded (with its year meta) when missing and a client is
+        set; touched as used."""
+        path = self.root / "features" / field / name
+        if not path.exists() and self._client is not None:
+            self._client.mirror(f"alphalab/features/{field}/{name.split('.', 1)[0]}.")
+        if path.exists():
+            _touch(path)
+        return path
 
     # --- internals ---
     def _cal(self) -> np.ndarray:
@@ -129,7 +157,7 @@ class FeatureStore:
 
     def _year(self, field: str, year: int):
         def make():
-            path = self.root / "features" / field / f"year={year}.parquet"
+            path = self._file(field, f"year={year}.parquet")
             if not path.exists():
                 return None
             df = pl.read_parquet(path)
@@ -256,7 +284,14 @@ class FeatureStore:
         """``kind`` recorded in the field's year meta JSON (first year file found); MATRIX when absent."""
         if field not in self._kinds:
             kind = "MATRIX"
-            for meta in sorted((self.root / "features" / field).glob("year=*.meta.json")):
+            metas = sorted((self.root / "features" / field).glob("year=*.meta.json"))
+            if not metas and self._client is not None:
+                keys = sorted(k.key for k in self._client.list_keys(f"alphalab/features/{field}/")
+                              if k.key.endswith(".meta.json"))
+                if keys:
+                    self._client.mirror(keys[0])
+                    metas = [self._client.local_path(keys[0])]
+            for meta in metas:
                 kind = json.loads(meta.read_text()).get("kind", "MATRIX")
                 break
             self._kinds[field] = kind
@@ -272,7 +307,7 @@ class FeatureStore:
         lst = pl.List(pl.Float64)
         parts = []
         for y in range(start.year, end.year + 1):
-            path = self.root / "features" / field / f"year={y}.parquet"
+            path = self._file(field, f"year={y}.parquet")
             if not path.exists():
                 continue
             have = set(pl.read_parquet_schema(path))
