@@ -12967,7 +12967,7 @@ fn_accum_depr_depletion_and_amortization_ppne_q:
     table: q
     item: dpactq
   status:
-  - unvalidated
+  - approximated
 fn_accum_oth_income_loss_fx_adj_net_of_tax_a:
   dataset: fundamental2
   kind: MATRIX
@@ -12985,7 +12985,7 @@ fn_accum_oth_income_loss_fx_adj_net_of_tax_q:
     table: q
     item: rectaq
   status:
-  - unvalidated
+  - approximated
 fn_accum_oth_income_loss_net_of_tax_a:
   dataset: fundamental2
   kind: MATRIX
@@ -13003,7 +13003,7 @@ fn_accum_oth_income_loss_net_of_tax_q:
     table: q
     item: acomincq
   status:
-  - unvalidated
+  - approximated
 fn_allocated_share_based_compensation_expense_a:
   dataset: fundamental2
   kind: MATRIX
@@ -13021,7 +13021,7 @@ fn_allocated_share_based_compensation_expense_q:
     table: q
     item: stkcoq
   status:
-  - unvalidated
+  - approximated
 fn_allowance_for_doubtful_accounts_receivable_a:
   dataset: fundamental2
   kind: MATRIX
@@ -13039,7 +13039,7 @@ fn_allowance_for_doubtful_accounts_receivable_q:
     table: q
     item: recdq
   status:
-  - unvalidated
+  - approximated
 fn_amortization_of_intangible_assets_a:
   dataset: fundamental2
   kind: MATRIX
@@ -13205,7 +13205,7 @@ fn_comp_fair_value_assumptions_weighted_avg_vol_rate_q:
     table: q
     item: optvolq
   status:
-  - unvalidated
+  - approximated
 fn_comp_non_opt_forfeited_a:
   dataset: fundamental2
   kind: MATRIX
@@ -13394,7 +13394,7 @@ fn_comp_options_grants_fair_value_q:
     table: q
     item: optfvgrq
   status:
-  - unvalidated
+  - approximated
 fn_comp_options_grants_q:
   dataset: fundamental2
   kind: MATRIX
@@ -13481,7 +13481,7 @@ fn_comprehensive_income_net_of_tax_q:
     table: q
     item: citotalq
   status:
-  - unvalidated
+  - approximated
 fn_debt_instrument_carrying_amount_a:
   dataset: fundamental2
   kind: MATRIX
@@ -13555,7 +13555,7 @@ fn_def_income_tax_expense_q:
     table: q
     item: txtq
   status:
-  - unvalidated
+  - approximated
 fn_def_tax_assets_liab_net_a:
   dataset: fundamental2
   kind: MATRIX
@@ -13573,7 +13573,7 @@ fn_def_tax_assets_liab_net_q:
     table: q
     item: txdbaq
   status:
-  - unvalidated
+  - approximated
 fn_def_tax_assets_net_a:
   dataset: fundamental2
   kind: MATRIX
@@ -13591,7 +13591,7 @@ fn_def_tax_assets_net_q:
     table: q
     item: txdbaq
   status:
-  - unvalidated
+  - approximated
 fn_def_tax_liab_a:
   dataset: fundamental2
   kind: MATRIX
@@ -13609,7 +13609,7 @@ fn_def_tax_liab_q:
     table: q
     item: txdbq
   status:
-  - unvalidated
+  - approximated
 fn_derivative_fair_value_of_derivative_asset_a:
   dataset: fundamental2
   kind: MATRIX
@@ -13641,7 +13641,7 @@ fn_derivative_fair_value_of_derivative_liability_q:
     table: q
     item: lol2q
   status:
-  - unvalidated
+  - approximated
 fn_derivative_notional_amount_a:
   dataset: fundamental2
   kind: MATRIX
@@ -13719,7 +13719,7 @@ fn_entity_common_stock_shares_out_q:
     table: q
     item: cshoq
   status:
-  - unvalidated
+  - approximated
 fn_excess_tax_benefit_from_share_based_comp_fin_activities_a:
   dataset: fundamental2
   kind: MATRIX
@@ -13779,7 +13779,7 @@ fn_finite_lived_intangible_assets_net_q:
     table: q
     item: intanoq
   status:
-  - unvalidated
+  - approximated
 fn_goodwill_acquired_during_period_a:
   dataset: fundamental2
   kind: MATRIX
@@ -13813,7 +13813,7 @@ fn_income_from_equity_investments_q:
     table: q
     item: esubq
   status:
-  - unvalidated
+  - approximated
 fn_income_tax_expense_a:
   dataset: fundamental2
   kind: MATRIX
@@ -13831,7 +13831,7 @@ fn_income_tax_expense_q:
     table: q
     item: txtq
   status:
-  - unvalidated
+  - approximated
 fn_income_taxes_paid_a:
   dataset: fundamental2
   kind: MATRIX
@@ -14130,7 +14130,7 @@ fn_oth_income_loss_available_for_sale_securities_adj_of_tax_q:
     table: q
     item: cisecglq
   status:
-  - unvalidated
+  - approximated
 fn_oth_income_loss_derivatives_qualifying_as_hedges_of_tax_a:
   dataset: fundamental2
   kind: MATRIX
@@ -14162,7 +14162,7 @@ fn_oth_income_loss_fx_transaction_and_tax_translation_adj_q:
     table: q
     item: cicurrq
   status:
-  - unvalidated
+  - approximated
 fn_oth_income_loss_net_of_tax_a:
   dataset: fundamental2
   kind: MATRIX
@@ -14324,7 +14324,7 @@ fn_profit_loss_q:
     table: q
     item: cibegniq
   status:
-  - unvalidated
+  - approximated
 fn_repayments_of_debt_a:
   dataset: fundamental2
   kind: MATRIX
@@ -14390,7 +14390,7 @@ fn_repurchased_shares_q:
     table: q
     item: cshopq
   status:
-  - unvalidated
+  - approximated
 fn_repurchased_shares_value_a:
   dataset: fundamental2
   kind: MATRIX
@@ -14438,7 +14438,7 @@ fn_treasury_stock_shares_q:
     table: q
     item: tstknq
   status:
-  - unvalidated
+  - approximated
 fn_unrecognized_tax_benefits_a:
   dataset: fundamental2
   kind: MATRIX
@@ -15261,7 +15261,7 @@ fnd2_q_bnsacqproformarvn:
     table: q
     item: revtq
   status:
-  - unvalidated
+  - approximated
 fnd2_q_flintasamt1expy5:
   dataset: fundamental2
   kind: MATRIX
@@ -15298,7 +15298,7 @@ fnd2_q_inventoryfinishedgoods:
     table: q
     item: invfgq
   status:
-  - unvalidated
+  - approximated
 fnd2_q_inventoryrawmaterials:
   dataset: fundamental2
   kind: MATRIX
@@ -15307,7 +15307,7 @@ fnd2_q_inventoryrawmaterials:
     table: q
     item: invrmq
   status:
-  - unvalidated
+  - approximated
 fnd2_q_lineofcrfcyrmbrgcap:
   dataset: fundamental2
   kind: MATRIX
@@ -26404,7 +26404,7 @@ historical_volatility_10:
     kind: historical
     window: 10
   status:
-  - unvalidated
+  - replicated
 historical_volatility_120:
   dataset: option8
   kind: MATRIX
@@ -26413,7 +26413,7 @@ historical_volatility_120:
     kind: historical
     window: 120
   status:
-  - unvalidated
+  - replicated
 historical_volatility_150:
   dataset: option8
   kind: MATRIX
@@ -26422,7 +26422,7 @@ historical_volatility_150:
     kind: historical
     window: 150
   status:
-  - unvalidated
+  - replicated
 historical_volatility_180:
   dataset: option8
   kind: MATRIX
@@ -26431,7 +26431,7 @@ historical_volatility_180:
     kind: historical
     window: 180
   status:
-  - unvalidated
+  - replicated
 historical_volatility_20:
   dataset: option8
   kind: MATRIX
@@ -26440,7 +26440,7 @@ historical_volatility_20:
     kind: historical
     window: 20
   status:
-  - unvalidated
+  - replicated
 historical_volatility_30:
   dataset: option8
   kind: MATRIX
@@ -26449,7 +26449,7 @@ historical_volatility_30:
     kind: historical
     window: 30
   status:
-  - unvalidated
+  - replicated
 historical_volatility_60:
   dataset: option8
   kind: MATRIX
@@ -26458,7 +26458,7 @@ historical_volatility_60:
     kind: historical
     window: 60
   status:
-  - unvalidated
+  - replicated
 historical_volatility_90:
   dataset: option8
   kind: MATRIX
@@ -26467,7 +26467,7 @@ historical_volatility_90:
     kind: historical
     window: 90
   status:
-  - unvalidated
+  - replicated
 implied_volatility_call_10:
   dataset: option8
   kind: MATRIX
@@ -26476,7 +26476,7 @@ implied_volatility_call_10:
     side: call
     tenor: 10
   status:
-  - unvalidated
+  - replicated
 implied_volatility_call_1080:
   dataset: option8
   kind: MATRIX
@@ -26485,7 +26485,7 @@ implied_volatility_call_1080:
     side: call
     tenor: 1080
   status:
-  - unvalidated
+  - replicated
 implied_volatility_call_120:
   dataset: option8
   kind: MATRIX
@@ -26494,7 +26494,7 @@ implied_volatility_call_120:
     side: call
     tenor: 120
   status:
-  - unvalidated
+  - replicated
 implied_volatility_call_150:
   dataset: option8
   kind: MATRIX
@@ -26503,7 +26503,7 @@ implied_volatility_call_150:
     side: call
     tenor: 150
   status:
-  - unvalidated
+  - replicated
 implied_volatility_call_180:
   dataset: option8
   kind: MATRIX
@@ -26512,7 +26512,7 @@ implied_volatility_call_180:
     side: call
     tenor: 180
   status:
-  - unvalidated
+  - replicated
 implied_volatility_call_20:
   dataset: option8
   kind: MATRIX
@@ -26521,7 +26521,7 @@ implied_volatility_call_20:
     side: call
     tenor: 20
   status:
-  - unvalidated
+  - replicated
 implied_volatility_call_270:
   dataset: option8
   kind: MATRIX
@@ -26530,7 +26530,7 @@ implied_volatility_call_270:
     side: call
     tenor: 270
   status:
-  - unvalidated
+  - replicated
 implied_volatility_call_30:
   dataset: option8
   kind: MATRIX
@@ -26539,7 +26539,7 @@ implied_volatility_call_30:
     side: call
     tenor: 30
   status:
-  - unvalidated
+  - replicated
 implied_volatility_call_360:
   dataset: option8
   kind: MATRIX
@@ -26548,7 +26548,7 @@ implied_volatility_call_360:
     side: call
     tenor: 360
   status:
-  - unvalidated
+  - replicated
 implied_volatility_call_60:
   dataset: option8
   kind: MATRIX
@@ -26557,7 +26557,7 @@ implied_volatility_call_60:
     side: call
     tenor: 60
   status:
-  - unvalidated
+  - replicated
 implied_volatility_call_720:
   dataset: option8
   kind: MATRIX
@@ -26566,7 +26566,7 @@ implied_volatility_call_720:
     side: call
     tenor: 720
   status:
-  - unvalidated
+  - replicated
 implied_volatility_call_90:
   dataset: option8
   kind: MATRIX
@@ -26575,7 +26575,7 @@ implied_volatility_call_90:
     side: call
     tenor: 90
   status:
-  - unvalidated
+  - replicated
 implied_volatility_mean_10:
   dataset: option8
   kind: MATRIX
@@ -26584,7 +26584,7 @@ implied_volatility_mean_10:
     side: mean
     tenor: 10
   status:
-  - unvalidated
+  - replicated
 implied_volatility_mean_1080:
   dataset: option8
   kind: MATRIX
@@ -26593,7 +26593,7 @@ implied_volatility_mean_1080:
     side: mean
     tenor: 1080
   status:
-  - unvalidated
+  - replicated
 implied_volatility_mean_120:
   dataset: option8
   kind: MATRIX
@@ -26602,7 +26602,7 @@ implied_volatility_mean_120:
     side: mean
     tenor: 120
   status:
-  - unvalidated
+  - replicated
 implied_volatility_mean_150:
   dataset: option8
   kind: MATRIX
@@ -26611,7 +26611,7 @@ implied_volatility_mean_150:
     side: mean
     tenor: 150
   status:
-  - unvalidated
+  - replicated
 implied_volatility_mean_180:
   dataset: option8
   kind: MATRIX
@@ -26620,7 +26620,7 @@ implied_volatility_mean_180:
     side: mean
     tenor: 180
   status:
-  - unvalidated
+  - replicated
 implied_volatility_mean_20:
   dataset: option8
   kind: MATRIX
@@ -26629,7 +26629,7 @@ implied_volatility_mean_20:
     side: mean
     tenor: 20
   status:
-  - unvalidated
+  - replicated
 implied_volatility_mean_270:
   dataset: option8
   kind: MATRIX
@@ -26638,7 +26638,7 @@ implied_volatility_mean_270:
     side: mean
     tenor: 270
   status:
-  - unvalidated
+  - replicated
 implied_volatility_mean_30:
   dataset: option8
   kind: MATRIX
@@ -26647,7 +26647,7 @@ implied_volatility_mean_30:
     side: mean
     tenor: 30
   status:
-  - unvalidated
+  - replicated
 implied_volatility_mean_360:
   dataset: option8
   kind: MATRIX
@@ -26656,7 +26656,7 @@ implied_volatility_mean_360:
     side: mean
     tenor: 360
   status:
-  - unvalidated
+  - replicated
 implied_volatility_mean_60:
   dataset: option8
   kind: MATRIX
@@ -26665,7 +26665,7 @@ implied_volatility_mean_60:
     side: mean
     tenor: 60
   status:
-  - unvalidated
+  - replicated
 implied_volatility_mean_720:
   dataset: option8
   kind: MATRIX
@@ -26674,7 +26674,7 @@ implied_volatility_mean_720:
     side: mean
     tenor: 720
   status:
-  - unvalidated
+  - replicated
 implied_volatility_mean_90:
   dataset: option8
   kind: MATRIX
@@ -26683,7 +26683,7 @@ implied_volatility_mean_90:
     side: mean
     tenor: 90
   status:
-  - unvalidated
+  - replicated
 implied_volatility_mean_skew_10:
   dataset: option8
   kind: MATRIX
@@ -26776,7 +26776,7 @@ implied_volatility_put_10:
     side: put
     tenor: 10
   status:
-  - unvalidated
+  - replicated
 implied_volatility_put_1080:
   dataset: option8
   kind: MATRIX
@@ -26785,7 +26785,7 @@ implied_volatility_put_1080:
     side: put
     tenor: 1080
   status:
-  - unvalidated
+  - replicated
 implied_volatility_put_120:
   dataset: option8
   kind: MATRIX
@@ -26794,7 +26794,7 @@ implied_volatility_put_120:
     side: put
     tenor: 120
   status:
-  - unvalidated
+  - replicated
 implied_volatility_put_150:
   dataset: option8
   kind: MATRIX
@@ -26803,7 +26803,7 @@ implied_volatility_put_150:
     side: put
     tenor: 150
   status:
-  - unvalidated
+  - replicated
 implied_volatility_put_180:
   dataset: option8
   kind: MATRIX
@@ -26812,7 +26812,7 @@ implied_volatility_put_180:
     side: put
     tenor: 180
   status:
-  - unvalidated
+  - replicated
 implied_volatility_put_20:
   dataset: option8
   kind: MATRIX
@@ -26821,7 +26821,7 @@ implied_volatility_put_20:
     side: put
     tenor: 20
   status:
-  - unvalidated
+  - replicated
 implied_volatility_put_270:
   dataset: option8
   kind: MATRIX
@@ -26830,7 +26830,7 @@ implied_volatility_put_270:
     side: put
     tenor: 270
   status:
-  - unvalidated
+  - replicated
 implied_volatility_put_30:
   dataset: option8
   kind: MATRIX
@@ -26839,7 +26839,7 @@ implied_volatility_put_30:
     side: put
     tenor: 30
   status:
-  - unvalidated
+  - replicated
 implied_volatility_put_360:
   dataset: option8
   kind: MATRIX
@@ -26848,7 +26848,7 @@ implied_volatility_put_360:
     side: put
     tenor: 360
   status:
-  - unvalidated
+  - replicated
 implied_volatility_put_60:
   dataset: option8
   kind: MATRIX
@@ -26857,7 +26857,7 @@ implied_volatility_put_60:
     side: put
     tenor: 60
   status:
-  - unvalidated
+  - replicated
 implied_volatility_put_720:
   dataset: option8
   kind: MATRIX
@@ -26866,7 +26866,7 @@ implied_volatility_put_720:
     side: put
     tenor: 720
   status:
-  - unvalidated
+  - replicated
 implied_volatility_put_90:
   dataset: option8
   kind: MATRIX
@@ -26875,7 +26875,7 @@ implied_volatility_put_90:
     side: put
     tenor: 90
   status:
-  - unvalidated
+  - replicated
 parkinson_volatility_10:
   dataset: option8
   kind: MATRIX
@@ -26884,7 +26884,7 @@ parkinson_volatility_10:
     kind: parkinson
     window: 10
   status:
-  - unvalidated
+  - replicated
 parkinson_volatility_120:
   dataset: option8
   kind: MATRIX
@@ -26893,7 +26893,7 @@ parkinson_volatility_120:
     kind: parkinson
     window: 120
   status:
-  - unvalidated
+  - replicated
 parkinson_volatility_150:
   dataset: option8
   kind: MATRIX
@@ -26902,7 +26902,7 @@ parkinson_volatility_150:
     kind: parkinson
     window: 150
   status:
-  - unvalidated
+  - replicated
 parkinson_volatility_180:
   dataset: option8
   kind: MATRIX
@@ -26911,7 +26911,7 @@ parkinson_volatility_180:
     kind: parkinson
     window: 180
   status:
-  - unvalidated
+  - replicated
 parkinson_volatility_20:
   dataset: option8
   kind: MATRIX
@@ -26920,7 +26920,7 @@ parkinson_volatility_20:
     kind: parkinson
     window: 20
   status:
-  - unvalidated
+  - replicated
 parkinson_volatility_30:
   dataset: option8
   kind: MATRIX
@@ -26929,7 +26929,7 @@ parkinson_volatility_30:
     kind: parkinson
     window: 30
   status:
-  - unvalidated
+  - replicated
 parkinson_volatility_60:
   dataset: option8
   kind: MATRIX
@@ -26938,7 +26938,7 @@ parkinson_volatility_60:
     kind: parkinson
     window: 60
   status:
-  - unvalidated
+  - replicated
 parkinson_volatility_90:
   dataset: option8
   kind: MATRIX
@@ -26947,7 +26947,7 @@ parkinson_volatility_90:
     kind: parkinson
     window: 90
   status:
-  - unvalidated
+  - replicated
 call_breakeven_10:
   dataset: option9
   kind: MATRIX
