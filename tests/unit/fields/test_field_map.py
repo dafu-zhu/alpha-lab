@@ -37,6 +37,7 @@ ROWS = [
     ("cash_st", "fundamental6", "MATRIX"),
     ("ppent", "fundamental6", "MATRIX"),
     ("current_ratio", "fundamental6", "MATRIX"),
+    ("inventory_turnover", "fundamental6", "MATRIX"),
     ("sales_growth", "fundamental6", "MATRIX"),
     ("anl4_ebit_value", "analyst4", "MATRIX"),
     ("anl4_cfo_value", "analyst4", "MATRIX"),
@@ -209,6 +210,7 @@ def test_seed_named_balance_sheet_and_ratio_fields(seeded):
     assert seeded["cash_st"].params == {"table": "q", "expr": "cheq"}
     assert seeded["ppent"].params == {"table": "q", "expr": "ppentq"}
     assert seeded["current_ratio"].params == {"table": "q", "expr": "actq / lctq"}
+    assert seeded["inventory_turnover"].params == {"table": "q", "expr": "saleq / invtq"}  # batch 8
     assert seeded["sales_growth"].family == "brain_only"  # needs a prior period: no recipe yet
 
 

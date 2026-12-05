@@ -42,7 +42,8 @@ NAMED_EXPR = {
     "interest_expense": ("q", "xintq"), "employee": ("a", "emp"), "bookvalue_ps": ("a", "bkvlps"),
     # ratios on one quarter (first reading; probes decide)
     "return_equity": ("q", "niq / ceqq"), "return_assets": ("q", "niq / atq"), "current_ratio": ("q", "actq / lctq"),
-    "inventory_turnover": ("q", "cogsq / invtq"), "sales_ps": ("q", "saleq / cshoq"),
+    "inventory_turnover": ("q", "saleq / invtq"),  # batch 8: sales over inventory, not cogs over inventory
+    "sales_ps": ("q", "saleq / cshoq"),
     "enterprise_value": ("q", "cap_mm + dlttq + dlcq - cheq"),
 }
 

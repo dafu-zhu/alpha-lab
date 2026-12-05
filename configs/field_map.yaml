@@ -19174,7 +19174,7 @@ inventory_turnover:
   family: compustat_expr
   params:
     table: q
-    expr: cogsq / invtq
+    expr: saleq / invtq
   status:
   - unvalidated
 invested_capital:
