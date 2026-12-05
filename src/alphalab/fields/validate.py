@@ -70,6 +70,14 @@ def family_key(spec: FieldSpec) -> tuple:
         sub = (f"fpi{p.get('fpi')}",)
     elif fam == "risk":
         sub = (p.get("kind"), p.get("form"))
+    elif fam == "option_iv":  # call, put and mean share one source and recipe
+        sub = ()
+    elif fam == "option_hv":
+        sub = (p.get("kind"),)
+    elif fam == "option_pcr":
+        sub = (p.get("measure"),)
+    elif fam == "ravenpack":
+        sub = (p.get("score"),)
     else:
         sub = ()
     return (spec.dataset, fam, *sub)

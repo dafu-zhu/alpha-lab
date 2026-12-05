@@ -37,6 +37,11 @@ ROWS = [
     ("fn_liab_fair_val_l1_a", "fundamental2", "MATRIX"),
     ("fn_comp_opt_q", "fundamental2", "MATRIX"),
     ("fn_unmapped_a", "fundamental2", "MATRIX"),
+    ("implied_volatility_call_120", "option8", "MATRIX"),
+    ("parkinson_volatility_30", "option8", "MATRIX"),
+    ("pcr_oi_all", "option9", "MATRIX"),
+    ("call_breakeven_10", "option9", "MATRIX"),
+    ("rp_ess_earnings", "news18", "MATRIX"),
     ("fnd6_mfmq_ibq", "fundamental6", "MATRIX"),
     ("fnd6_mfma1_ib", "fundamental6", "MATRIX"),
     ("fnd6_mfma2_zzz", "fundamental6", "MATRIX"),
@@ -157,7 +162,8 @@ def test_plan_statuses(tmp_path):
 
 def test_seed_skips_non_m3_datasets(seeded):
     assert "country" not in seeded and "close" not in seeded
-    assert {s.dataset for s in seeded.values()} == {"fundamental6", "analyst4", "model51", "fundamental2"}
+    assert {s.dataset for s in seeded.values()} == {"fundamental6", "analyst4", "model51", "fundamental2", "option8",
+                                                     "option9", "news18"}
 
 
 def _seed_rows(tmp_path, rows):
@@ -283,3 +289,15 @@ def test_fnd2_crosswalk_config_loads():
 
     m = load_fnd2_map()
     assert m and all(v["table"] in ("a", "q") and v["item"] for v in m.values())
+
+
+def test_seed_maps_built_option_and_news_fields(seeded):
+    iv = seeded["implied_volatility_call_120"]
+    assert (iv.family, iv.params) == ("option_iv", {"side": "call", "tenor": 120})
+    assert family_key(iv) == ("option8", "option_iv")  # call, put, mean: one family
+    assert seeded["parkinson_volatility_30"].params == {"kind": "parkinson", "window": 30}
+    assert seeded["pcr_oi_all"].params == {"measure": "oi", "tenor": "all"}
+    assert seeded["call_breakeven_10"].family == "brain_only"  # not built yet
+    rp = seeded["rp_ess_earnings"]
+    assert (rp.family, rp.params, rp.status) == ("ravenpack", {"score": "ess", "group": "earnings"},
+                                                ("unvalidated", "history_only"))

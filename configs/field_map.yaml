@@ -25371,3 +25371,2134 @@ unsystematic_risk_last_90_days:
     form: variance
   status:
   - brain_only
+composite_sentiment_score_2:
+  dataset: news18
+  kind: VECTOR
+  family: brain_only
+  params: {}
+  status:
+  - brain_only
+corporate_action_sentiment:
+  dataset: news18
+  kind: VECTOR
+  family: brain_only
+  params: {}
+  status:
+  - brain_only
+earnings_evaluation_sentiment:
+  dataset: news18
+  kind: VECTOR
+  family: brain_only
+  params: {}
+  status:
+  - brain_only
+editorial_commentary_sentiment_2:
+  dataset: news18
+  kind: VECTOR
+  family: brain_only
+  params: {}
+  status:
+  - brain_only
+entity_country_iso_code_4:
+  dataset: news18
+  kind: VECTOR
+  family: brain_only
+  params: {}
+  status:
+  - brain_only
+equity_sentiment_score:
+  dataset: news18
+  kind: VECTOR
+  family: brain_only
+  params: {}
+  status:
+  - brain_only
+event_end_date_utc:
+  dataset: news18
+  kind: VECTOR
+  family: brain_only
+  params: {}
+  status:
+  - brain_only
+event_end_date_utc_fast_d1:
+  dataset: news18
+  kind: VECTOR
+  family: brain_only
+  params: {}
+  status:
+  - brain_only
+event_end_time_utc:
+  dataset: news18
+  kind: VECTOR
+  family: brain_only
+  params: {}
+  status:
+  - brain_only
+event_novelty_score_2:
+  dataset: news18
+  kind: VECTOR
+  family: brain_only
+  params: {}
+  status:
+  - brain_only
+event_sentiment_score:
+  dataset: news18
+  kind: VECTOR
+  family: brain_only
+  params: {}
+  status:
+  - brain_only
+event_start_date_utc:
+  dataset: news18
+  kind: VECTOR
+  family: brain_only
+  params: {}
+  status:
+  - brain_only
+event_start_time_utc:
+  dataset: news18
+  kind: VECTOR
+  family: brain_only
+  params: {}
+  status:
+  - brain_only
+event_start_time_utc_fast_d1:
+  dataset: news18
+  kind: VECTOR
+  family: brain_only
+  params: {}
+  status:
+  - brain_only
+global_event_novelty_score_2:
+  dataset: news18
+  kind: VECTOR
+  family: brain_only
+  params: {}
+  status:
+  - brain_only
+global_novelty_chain_elapsed_ms:
+  dataset: news18
+  kind: VECTOR
+  family: brain_only
+  params: {}
+  status:
+  - brain_only
+mean_composite_sentiment_score:
+  dataset: news18
+  kind: MATRIX
+  family: ravenpack
+  params:
+    score: mean
+    group: mean_composite_sentiment_score
+  status:
+  - unvalidated
+  - history_only
+mean_corporate_action_sentiment:
+  dataset: news18
+  kind: MATRIX
+  family: ravenpack
+  params:
+    score: mean
+    group: mean_corporate_action_sentiment
+  status:
+  - unvalidated
+  - history_only
+mean_earnings_evaluation_sentiment:
+  dataset: news18
+  kind: MATRIX
+  family: ravenpack
+  params:
+    score: mean
+    group: mean_earnings_evaluation_sentiment
+  status:
+  - unvalidated
+  - history_only
+mean_editorial_commentary_sentiment:
+  dataset: news18
+  kind: MATRIX
+  family: ravenpack
+  params:
+    score: mean
+    group: mean_editorial_commentary_sentiment
+  status:
+  - unvalidated
+  - history_only
+mean_entity_relevance_score:
+  dataset: news18
+  kind: MATRIX
+  family: ravenpack
+  params:
+    score: mean
+    group: mean_entity_relevance_score
+  status:
+  - unvalidated
+  - history_only
+mean_equity_sentiment_score:
+  dataset: news18
+  kind: MATRIX
+  family: ravenpack
+  params:
+    score: mean
+    group: mean_equity_sentiment_score
+  status:
+  - unvalidated
+  - history_only
+mean_event_novelty_score:
+  dataset: news18
+  kind: MATRIX
+  family: brain_only
+  params: {}
+  status:
+  - brain_only
+mean_event_sentiment_score:
+  dataset: news18
+  kind: MATRIX
+  family: ravenpack
+  params:
+    score: mean
+    group: mean_event_sentiment_score
+  status:
+  - unvalidated
+  - history_only
+mean_merger_acquisition_sentiment:
+  dataset: news18
+  kind: MATRIX
+  family: ravenpack
+  params:
+    score: mean
+    group: mean_merger_acquisition_sentiment
+  status:
+  - unvalidated
+  - history_only
+mean_news_impact_projection:
+  dataset: news18
+  kind: MATRIX
+  family: ravenpack
+  params:
+    score: mean
+    group: mean_news_impact_projection
+  status:
+  - unvalidated
+  - history_only
+merger_acquisition_sentiment:
+  dataset: news18
+  kind: VECTOR
+  family: brain_only
+  params: {}
+  status:
+  - brain_only
+news_impact_projection_score:
+  dataset: news18
+  kind: VECTOR
+  family: brain_only
+  params: {}
+  status:
+  - brain_only
+novelty_chain_elapsed_ms:
+  dataset: news18
+  kind: VECTOR
+  family: brain_only
+  params: {}
+  status:
+  - brain_only
+nws18_acb:
+  dataset: news18
+  kind: VECTOR
+  family: brain_only
+  params: {}
+  status:
+  - brain_only
+nws18_bam:
+  dataset: news18
+  kind: VECTOR
+  family: brain_only
+  params: {}
+  status:
+  - brain_only
+nws18_bam_fast_d1:
+  dataset: news18
+  kind: VECTOR
+  family: brain_only
+  params: {}
+  status:
+  - brain_only
+nws18_bee:
+  dataset: news18
+  kind: VECTOR
+  family: brain_only
+  params: {}
+  status:
+  - brain_only
+nws18_bee_fast_d1:
+  dataset: news18
+  kind: VECTOR
+  family: brain_only
+  params: {}
+  status:
+  - brain_only
+nws18_ber:
+  dataset: news18
+  kind: VECTOR
+  family: brain_only
+  params: {}
+  status:
+  - brain_only
+nws18_ber_fast_d1:
+  dataset: news18
+  kind: VECTOR
+  family: brain_only
+  params: {}
+  status:
+  - brain_only
+nws18_event_relevance:
+  dataset: news18
+  kind: VECTOR
+  family: brain_only
+  params: {}
+  status:
+  - brain_only
+nws18_event_relevance_fast_d1:
+  dataset: news18
+  kind: VECTOR
+  family: brain_only
+  params: {}
+  status:
+  - brain_only
+nws18_event_similarity_days:
+  dataset: news18
+  kind: VECTOR
+  family: brain_only
+  params: {}
+  status:
+  - brain_only
+nws18_ghc_lna:
+  dataset: news18
+  kind: VECTOR
+  family: brain_only
+  params: {}
+  status:
+  - brain_only
+nws18_nip:
+  dataset: news18
+  kind: VECTOR
+  family: brain_only
+  params: {}
+  status:
+  - brain_only
+nws18_qcm:
+  dataset: news18
+  kind: VECTOR
+  family: brain_only
+  params: {}
+  status:
+  - brain_only
+nws18_qep:
+  dataset: news18
+  kind: VECTOR
+  family: brain_only
+  params: {}
+  status:
+  - brain_only
+nws18_qep_fast_d1:
+  dataset: news18
+  kind: VECTOR
+  family: brain_only
+  params: {}
+  status:
+  - brain_only
+nws18_qmb:
+  dataset: news18
+  kind: VECTOR
+  family: brain_only
+  params: {}
+  status:
+  - brain_only
+nws18_qmb_fast_d1:
+  dataset: news18
+  kind: VECTOR
+  family: brain_only
+  params: {}
+  status:
+  - brain_only
+nws18_relevance:
+  dataset: news18
+  kind: VECTOR
+  family: brain_only
+  params: {}
+  status:
+  - brain_only
+nws18_relevance_fast_d1:
+  dataset: news18
+  kind: VECTOR
+  family: brain_only
+  params: {}
+  status:
+  - brain_only
+nws18_ssc:
+  dataset: news18
+  kind: VECTOR
+  family: brain_only
+  params: {}
+  status:
+  - brain_only
+nws18_ssc_fast_d1:
+  dataset: news18
+  kind: VECTOR
+  family: brain_only
+  params: {}
+  status:
+  - brain_only
+nws18_sse:
+  dataset: news18
+  kind: VECTOR
+  family: brain_only
+  params: {}
+  status:
+  - brain_only
+reporting_period_end_date_utc:
+  dataset: news18
+  kind: VECTOR
+  family: brain_only
+  params: {}
+  status:
+  - brain_only
+reporting_period_end_date_utc_fast_d1:
+  dataset: news18
+  kind: VECTOR
+  family: brain_only
+  params: {}
+  status:
+  - brain_only
+reporting_period_end_time_utc:
+  dataset: news18
+  kind: VECTOR
+  family: brain_only
+  params: {}
+  status:
+  - brain_only
+reporting_period_end_time_utc_fast_d1:
+  dataset: news18
+  kind: VECTOR
+  family: brain_only
+  params: {}
+  status:
+  - brain_only
+reporting_period_start_date_utc:
+  dataset: news18
+  kind: VECTOR
+  family: brain_only
+  params: {}
+  status:
+  - brain_only
+reporting_period_start_time_utc:
+  dataset: news18
+  kind: VECTOR
+  family: brain_only
+  params: {}
+  status:
+  - brain_only
+reporting_period_start_time_utc_fast_d1:
+  dataset: news18
+  kind: VECTOR
+  family: brain_only
+  params: {}
+  status:
+  - brain_only
+rp_css_assets:
+  dataset: news18
+  kind: MATRIX
+  family: ravenpack
+  params:
+    score: css
+    group: assets
+  status:
+  - unvalidated
+  - history_only
+rp_css_business:
+  dataset: news18
+  kind: MATRIX
+  family: ravenpack
+  params:
+    score: css
+    group: business
+  status:
+  - unvalidated
+  - history_only
+rp_css_credit:
+  dataset: news18
+  kind: MATRIX
+  family: ravenpack
+  params:
+    score: css
+    group: credit
+  status:
+  - unvalidated
+  - history_only
+rp_css_credit_ratings:
+  dataset: news18
+  kind: MATRIX
+  family: ravenpack
+  params:
+    score: css
+    group: credit_ratings
+  status:
+  - unvalidated
+  - history_only
+rp_css_dividends:
+  dataset: news18
+  kind: MATRIX
+  family: ravenpack
+  params:
+    score: css
+    group: dividends
+  status:
+  - unvalidated
+  - history_only
+rp_css_earnings:
+  dataset: news18
+  kind: MATRIX
+  family: ravenpack
+  params:
+    score: css
+    group: earnings
+  status:
+  - unvalidated
+  - history_only
+rp_css_equity:
+  dataset: news18
+  kind: MATRIX
+  family: ravenpack
+  params:
+    score: css
+    group: equity
+  status:
+  - unvalidated
+  - history_only
+rp_css_insider:
+  dataset: news18
+  kind: MATRIX
+  family: ravenpack
+  params:
+    score: css
+    group: insider
+  status:
+  - unvalidated
+  - history_only
+rp_css_inverstor:
+  dataset: news18
+  kind: MATRIX
+  family: ravenpack
+  params:
+    score: css
+    group: inverstor
+  status:
+  - unvalidated
+  - history_only
+rp_css_labor:
+  dataset: news18
+  kind: MATRIX
+  family: ravenpack
+  params:
+    score: css
+    group: labor
+  status:
+  - unvalidated
+  - history_only
+rp_css_legal:
+  dataset: news18
+  kind: MATRIX
+  family: ravenpack
+  params:
+    score: css
+    group: legal
+  status:
+  - unvalidated
+  - history_only
+rp_css_marketing:
+  dataset: news18
+  kind: MATRIX
+  family: ravenpack
+  params:
+    score: css
+    group: marketing
+  status:
+  - unvalidated
+  - history_only
+rp_css_mna:
+  dataset: news18
+  kind: MATRIX
+  family: ravenpack
+  params:
+    score: css
+    group: mna
+  status:
+  - unvalidated
+  - history_only
+rp_css_partner:
+  dataset: news18
+  kind: MATRIX
+  family: ravenpack
+  params:
+    score: css
+    group: partner
+  status:
+  - unvalidated
+  - history_only
+rp_css_price:
+  dataset: news18
+  kind: MATRIX
+  family: ravenpack
+  params:
+    score: css
+    group: price
+  status:
+  - unvalidated
+  - history_only
+rp_css_product:
+  dataset: news18
+  kind: MATRIX
+  family: ravenpack
+  params:
+    score: css
+    group: product
+  status:
+  - unvalidated
+  - history_only
+rp_css_ptg:
+  dataset: news18
+  kind: MATRIX
+  family: ravenpack
+  params:
+    score: css
+    group: ptg
+  status:
+  - unvalidated
+  - history_only
+rp_css_ratings:
+  dataset: news18
+  kind: MATRIX
+  family: ravenpack
+  params:
+    score: css
+    group: ratings
+  status:
+  - unvalidated
+  - history_only
+rp_css_revenue:
+  dataset: news18
+  kind: MATRIX
+  family: ravenpack
+  params:
+    score: css
+    group: revenue
+  status:
+  - unvalidated
+  - history_only
+rp_css_society:
+  dataset: news18
+  kind: MATRIX
+  family: ravenpack
+  params:
+    score: css
+    group: society
+  status:
+  - unvalidated
+  - history_only
+rp_css_technical:
+  dataset: news18
+  kind: MATRIX
+  family: ravenpack
+  params:
+    score: css
+    group: technical
+  status:
+  - unvalidated
+  - history_only
+rp_ess_assets:
+  dataset: news18
+  kind: MATRIX
+  family: ravenpack
+  params:
+    score: ess
+    group: assets
+  status:
+  - unvalidated
+  - history_only
+rp_ess_business:
+  dataset: news18
+  kind: MATRIX
+  family: ravenpack
+  params:
+    score: ess
+    group: business
+  status:
+  - unvalidated
+  - history_only
+rp_ess_credit:
+  dataset: news18
+  kind: MATRIX
+  family: ravenpack
+  params:
+    score: ess
+    group: credit
+  status:
+  - unvalidated
+  - history_only
+rp_ess_credit_ratings:
+  dataset: news18
+  kind: MATRIX
+  family: ravenpack
+  params:
+    score: ess
+    group: credit_ratings
+  status:
+  - unvalidated
+  - history_only
+rp_ess_dividends:
+  dataset: news18
+  kind: MATRIX
+  family: ravenpack
+  params:
+    score: ess
+    group: dividends
+  status:
+  - unvalidated
+  - history_only
+rp_ess_earnings:
+  dataset: news18
+  kind: MATRIX
+  family: ravenpack
+  params:
+    score: ess
+    group: earnings
+  status:
+  - unvalidated
+  - history_only
+rp_ess_equity:
+  dataset: news18
+  kind: MATRIX
+  family: ravenpack
+  params:
+    score: ess
+    group: equity
+  status:
+  - unvalidated
+  - history_only
+rp_ess_insider:
+  dataset: news18
+  kind: MATRIX
+  family: ravenpack
+  params:
+    score: ess
+    group: insider
+  status:
+  - unvalidated
+  - history_only
+rp_ess_labor:
+  dataset: news18
+  kind: MATRIX
+  family: ravenpack
+  params:
+    score: ess
+    group: labor
+  status:
+  - unvalidated
+  - history_only
+rp_ess_legal:
+  dataset: news18
+  kind: MATRIX
+  family: ravenpack
+  params:
+    score: ess
+    group: legal
+  status:
+  - unvalidated
+  - history_only
+rp_ess_mna:
+  dataset: news18
+  kind: MATRIX
+  family: ravenpack
+  params:
+    score: ess
+    group: mna
+  status:
+  - unvalidated
+  - history_only
+rp_ess_partner:
+  dataset: news18
+  kind: MATRIX
+  family: ravenpack
+  params:
+    score: ess
+    group: partner
+  status:
+  - unvalidated
+  - history_only
+rp_ess_price:
+  dataset: news18
+  kind: MATRIX
+  family: ravenpack
+  params:
+    score: ess
+    group: price
+  status:
+  - unvalidated
+  - history_only
+rp_ess_product:
+  dataset: news18
+  kind: MATRIX
+  family: ravenpack
+  params:
+    score: ess
+    group: product
+  status:
+  - unvalidated
+  - history_only
+rp_ess_ptg:
+  dataset: news18
+  kind: MATRIX
+  family: ravenpack
+  params:
+    score: ess
+    group: ptg
+  status:
+  - unvalidated
+  - history_only
+rp_ess_ratings:
+  dataset: news18
+  kind: MATRIX
+  family: ravenpack
+  params:
+    score: ess
+    group: ratings
+  status:
+  - unvalidated
+  - history_only
+rp_ess_revenue:
+  dataset: news18
+  kind: MATRIX
+  family: ravenpack
+  params:
+    score: ess
+    group: revenue
+  status:
+  - unvalidated
+  - history_only
+rp_ess_society:
+  dataset: news18
+  kind: MATRIX
+  family: ravenpack
+  params:
+    score: ess
+    group: society
+  status:
+  - unvalidated
+  - history_only
+rp_ess_technical:
+  dataset: news18
+  kind: MATRIX
+  family: ravenpack
+  params:
+    score: ess
+    group: technical
+  status:
+  - unvalidated
+  - history_only
+rp_nip_assets:
+  dataset: news18
+  kind: MATRIX
+  family: ravenpack
+  params:
+    score: nip
+    group: assets
+  status:
+  - unvalidated
+  - history_only
+rp_nip_business:
+  dataset: news18
+  kind: MATRIX
+  family: ravenpack
+  params:
+    score: nip
+    group: business
+  status:
+  - unvalidated
+  - history_only
+rp_nip_credit:
+  dataset: news18
+  kind: MATRIX
+  family: ravenpack
+  params:
+    score: nip
+    group: credit
+  status:
+  - unvalidated
+  - history_only
+rp_nip_credit_ratings:
+  dataset: news18
+  kind: MATRIX
+  family: ravenpack
+  params:
+    score: nip
+    group: credit_ratings
+  status:
+  - unvalidated
+  - history_only
+rp_nip_dividends:
+  dataset: news18
+  kind: MATRIX
+  family: ravenpack
+  params:
+    score: nip
+    group: dividends
+  status:
+  - unvalidated
+  - history_only
+rp_nip_earnings:
+  dataset: news18
+  kind: MATRIX
+  family: ravenpack
+  params:
+    score: nip
+    group: earnings
+  status:
+  - unvalidated
+  - history_only
+rp_nip_equity:
+  dataset: news18
+  kind: MATRIX
+  family: ravenpack
+  params:
+    score: nip
+    group: equity
+  status:
+  - unvalidated
+  - history_only
+rp_nip_insider:
+  dataset: news18
+  kind: MATRIX
+  family: ravenpack
+  params:
+    score: nip
+    group: insider
+  status:
+  - unvalidated
+  - history_only
+rp_nip_inverstor:
+  dataset: news18
+  kind: MATRIX
+  family: ravenpack
+  params:
+    score: nip
+    group: inverstor
+  status:
+  - unvalidated
+  - history_only
+rp_nip_labor:
+  dataset: news18
+  kind: MATRIX
+  family: ravenpack
+  params:
+    score: nip
+    group: labor
+  status:
+  - unvalidated
+  - history_only
+rp_nip_legal:
+  dataset: news18
+  kind: MATRIX
+  family: ravenpack
+  params:
+    score: nip
+    group: legal
+  status:
+  - unvalidated
+  - history_only
+rp_nip_marketing:
+  dataset: news18
+  kind: MATRIX
+  family: ravenpack
+  params:
+    score: nip
+    group: marketing
+  status:
+  - unvalidated
+  - history_only
+rp_nip_mna:
+  dataset: news18
+  kind: MATRIX
+  family: ravenpack
+  params:
+    score: nip
+    group: mna
+  status:
+  - unvalidated
+  - history_only
+rp_nip_partner:
+  dataset: news18
+  kind: MATRIX
+  family: ravenpack
+  params:
+    score: nip
+    group: partner
+  status:
+  - unvalidated
+  - history_only
+rp_nip_price:
+  dataset: news18
+  kind: MATRIX
+  family: ravenpack
+  params:
+    score: nip
+    group: price
+  status:
+  - unvalidated
+  - history_only
+rp_nip_product:
+  dataset: news18
+  kind: MATRIX
+  family: ravenpack
+  params:
+    score: nip
+    group: product
+  status:
+  - unvalidated
+  - history_only
+rp_nip_ptg:
+  dataset: news18
+  kind: MATRIX
+  family: ravenpack
+  params:
+    score: nip
+    group: ptg
+  status:
+  - unvalidated
+  - history_only
+rp_nip_ratings:
+  dataset: news18
+  kind: MATRIX
+  family: ravenpack
+  params:
+    score: nip
+    group: ratings
+  status:
+  - unvalidated
+  - history_only
+rp_nip_revenue:
+  dataset: news18
+  kind: MATRIX
+  family: ravenpack
+  params:
+    score: nip
+    group: revenue
+  status:
+  - unvalidated
+  - history_only
+rp_nip_society:
+  dataset: news18
+  kind: MATRIX
+  family: ravenpack
+  params:
+    score: nip
+    group: society
+  status:
+  - unvalidated
+  - history_only
+rp_nip_technical:
+  dataset: news18
+  kind: MATRIX
+  family: ravenpack
+  params:
+    score: nip
+    group: technical
+  status:
+  - unvalidated
+  - history_only
+story_event_record_count:
+  dataset: news18
+  kind: VECTOR
+  family: brain_only
+  params: {}
+  status:
+  - brain_only
+story_event_record_count_fast_d1:
+  dataset: news18
+  kind: VECTOR
+  family: brain_only
+  params: {}
+  status:
+  - brain_only
+historical_volatility_10:
+  dataset: option8
+  kind: MATRIX
+  family: option_hv
+  params:
+    kind: historical
+    window: 10
+  status:
+  - unvalidated
+historical_volatility_120:
+  dataset: option8
+  kind: MATRIX
+  family: option_hv
+  params:
+    kind: historical
+    window: 120
+  status:
+  - unvalidated
+historical_volatility_150:
+  dataset: option8
+  kind: MATRIX
+  family: option_hv
+  params:
+    kind: historical
+    window: 150
+  status:
+  - unvalidated
+historical_volatility_180:
+  dataset: option8
+  kind: MATRIX
+  family: option_hv
+  params:
+    kind: historical
+    window: 180
+  status:
+  - unvalidated
+historical_volatility_20:
+  dataset: option8
+  kind: MATRIX
+  family: option_hv
+  params:
+    kind: historical
+    window: 20
+  status:
+  - unvalidated
+historical_volatility_30:
+  dataset: option8
+  kind: MATRIX
+  family: option_hv
+  params:
+    kind: historical
+    window: 30
+  status:
+  - unvalidated
+historical_volatility_60:
+  dataset: option8
+  kind: MATRIX
+  family: option_hv
+  params:
+    kind: historical
+    window: 60
+  status:
+  - unvalidated
+historical_volatility_90:
+  dataset: option8
+  kind: MATRIX
+  family: option_hv
+  params:
+    kind: historical
+    window: 90
+  status:
+  - unvalidated
+implied_volatility_call_10:
+  dataset: option8
+  kind: MATRIX
+  family: option_iv
+  params:
+    side: call
+    tenor: 10
+  status:
+  - unvalidated
+implied_volatility_call_1080:
+  dataset: option8
+  kind: MATRIX
+  family: option_iv
+  params:
+    side: call
+    tenor: 1080
+  status:
+  - unvalidated
+implied_volatility_call_120:
+  dataset: option8
+  kind: MATRIX
+  family: option_iv
+  params:
+    side: call
+    tenor: 120
+  status:
+  - unvalidated
+implied_volatility_call_150:
+  dataset: option8
+  kind: MATRIX
+  family: option_iv
+  params:
+    side: call
+    tenor: 150
+  status:
+  - unvalidated
+implied_volatility_call_180:
+  dataset: option8
+  kind: MATRIX
+  family: option_iv
+  params:
+    side: call
+    tenor: 180
+  status:
+  - unvalidated
+implied_volatility_call_20:
+  dataset: option8
+  kind: MATRIX
+  family: option_iv
+  params:
+    side: call
+    tenor: 20
+  status:
+  - unvalidated
+implied_volatility_call_270:
+  dataset: option8
+  kind: MATRIX
+  family: option_iv
+  params:
+    side: call
+    tenor: 270
+  status:
+  - unvalidated
+implied_volatility_call_30:
+  dataset: option8
+  kind: MATRIX
+  family: option_iv
+  params:
+    side: call
+    tenor: 30
+  status:
+  - unvalidated
+implied_volatility_call_360:
+  dataset: option8
+  kind: MATRIX
+  family: option_iv
+  params:
+    side: call
+    tenor: 360
+  status:
+  - unvalidated
+implied_volatility_call_60:
+  dataset: option8
+  kind: MATRIX
+  family: option_iv
+  params:
+    side: call
+    tenor: 60
+  status:
+  - unvalidated
+implied_volatility_call_720:
+  dataset: option8
+  kind: MATRIX
+  family: option_iv
+  params:
+    side: call
+    tenor: 720
+  status:
+  - unvalidated
+implied_volatility_call_90:
+  dataset: option8
+  kind: MATRIX
+  family: option_iv
+  params:
+    side: call
+    tenor: 90
+  status:
+  - unvalidated
+implied_volatility_mean_10:
+  dataset: option8
+  kind: MATRIX
+  family: option_iv
+  params:
+    side: mean
+    tenor: 10
+  status:
+  - unvalidated
+implied_volatility_mean_1080:
+  dataset: option8
+  kind: MATRIX
+  family: option_iv
+  params:
+    side: mean
+    tenor: 1080
+  status:
+  - unvalidated
+implied_volatility_mean_120:
+  dataset: option8
+  kind: MATRIX
+  family: option_iv
+  params:
+    side: mean
+    tenor: 120
+  status:
+  - unvalidated
+implied_volatility_mean_150:
+  dataset: option8
+  kind: MATRIX
+  family: option_iv
+  params:
+    side: mean
+    tenor: 150
+  status:
+  - unvalidated
+implied_volatility_mean_180:
+  dataset: option8
+  kind: MATRIX
+  family: option_iv
+  params:
+    side: mean
+    tenor: 180
+  status:
+  - unvalidated
+implied_volatility_mean_20:
+  dataset: option8
+  kind: MATRIX
+  family: option_iv
+  params:
+    side: mean
+    tenor: 20
+  status:
+  - unvalidated
+implied_volatility_mean_270:
+  dataset: option8
+  kind: MATRIX
+  family: option_iv
+  params:
+    side: mean
+    tenor: 270
+  status:
+  - unvalidated
+implied_volatility_mean_30:
+  dataset: option8
+  kind: MATRIX
+  family: option_iv
+  params:
+    side: mean
+    tenor: 30
+  status:
+  - unvalidated
+implied_volatility_mean_360:
+  dataset: option8
+  kind: MATRIX
+  family: option_iv
+  params:
+    side: mean
+    tenor: 360
+  status:
+  - unvalidated
+implied_volatility_mean_60:
+  dataset: option8
+  kind: MATRIX
+  family: option_iv
+  params:
+    side: mean
+    tenor: 60
+  status:
+  - unvalidated
+implied_volatility_mean_720:
+  dataset: option8
+  kind: MATRIX
+  family: option_iv
+  params:
+    side: mean
+    tenor: 720
+  status:
+  - unvalidated
+implied_volatility_mean_90:
+  dataset: option8
+  kind: MATRIX
+  family: option_iv
+  params:
+    side: mean
+    tenor: 90
+  status:
+  - unvalidated
+implied_volatility_mean_skew_10:
+  dataset: option8
+  kind: MATRIX
+  family: brain_only
+  params: {}
+  status:
+  - brain_only
+implied_volatility_mean_skew_1080:
+  dataset: option8
+  kind: MATRIX
+  family: brain_only
+  params: {}
+  status:
+  - brain_only
+implied_volatility_mean_skew_120:
+  dataset: option8
+  kind: MATRIX
+  family: brain_only
+  params: {}
+  status:
+  - brain_only
+implied_volatility_mean_skew_150:
+  dataset: option8
+  kind: MATRIX
+  family: brain_only
+  params: {}
+  status:
+  - brain_only
+implied_volatility_mean_skew_180:
+  dataset: option8
+  kind: MATRIX
+  family: brain_only
+  params: {}
+  status:
+  - brain_only
+implied_volatility_mean_skew_20:
+  dataset: option8
+  kind: MATRIX
+  family: brain_only
+  params: {}
+  status:
+  - brain_only
+implied_volatility_mean_skew_270:
+  dataset: option8
+  kind: MATRIX
+  family: brain_only
+  params: {}
+  status:
+  - brain_only
+implied_volatility_mean_skew_30:
+  dataset: option8
+  kind: MATRIX
+  family: brain_only
+  params: {}
+  status:
+  - brain_only
+implied_volatility_mean_skew_360:
+  dataset: option8
+  kind: MATRIX
+  family: brain_only
+  params: {}
+  status:
+  - brain_only
+implied_volatility_mean_skew_60:
+  dataset: option8
+  kind: MATRIX
+  family: brain_only
+  params: {}
+  status:
+  - brain_only
+implied_volatility_mean_skew_720:
+  dataset: option8
+  kind: MATRIX
+  family: brain_only
+  params: {}
+  status:
+  - brain_only
+implied_volatility_mean_skew_90:
+  dataset: option8
+  kind: MATRIX
+  family: brain_only
+  params: {}
+  status:
+  - brain_only
+implied_volatility_put_10:
+  dataset: option8
+  kind: MATRIX
+  family: option_iv
+  params:
+    side: put
+    tenor: 10
+  status:
+  - unvalidated
+implied_volatility_put_1080:
+  dataset: option8
+  kind: MATRIX
+  family: option_iv
+  params:
+    side: put
+    tenor: 1080
+  status:
+  - unvalidated
+implied_volatility_put_120:
+  dataset: option8
+  kind: MATRIX
+  family: option_iv
+  params:
+    side: put
+    tenor: 120
+  status:
+  - unvalidated
+implied_volatility_put_150:
+  dataset: option8
+  kind: MATRIX
+  family: option_iv
+  params:
+    side: put
+    tenor: 150
+  status:
+  - unvalidated
+implied_volatility_put_180:
+  dataset: option8
+  kind: MATRIX
+  family: option_iv
+  params:
+    side: put
+    tenor: 180
+  status:
+  - unvalidated
+implied_volatility_put_20:
+  dataset: option8
+  kind: MATRIX
+  family: option_iv
+  params:
+    side: put
+    tenor: 20
+  status:
+  - unvalidated
+implied_volatility_put_270:
+  dataset: option8
+  kind: MATRIX
+  family: option_iv
+  params:
+    side: put
+    tenor: 270
+  status:
+  - unvalidated
+implied_volatility_put_30:
+  dataset: option8
+  kind: MATRIX
+  family: option_iv
+  params:
+    side: put
+    tenor: 30
+  status:
+  - unvalidated
+implied_volatility_put_360:
+  dataset: option8
+  kind: MATRIX
+  family: option_iv
+  params:
+    side: put
+    tenor: 360
+  status:
+  - unvalidated
+implied_volatility_put_60:
+  dataset: option8
+  kind: MATRIX
+  family: option_iv
+  params:
+    side: put
+    tenor: 60
+  status:
+  - unvalidated
+implied_volatility_put_720:
+  dataset: option8
+  kind: MATRIX
+  family: option_iv
+  params:
+    side: put
+    tenor: 720
+  status:
+  - unvalidated
+implied_volatility_put_90:
+  dataset: option8
+  kind: MATRIX
+  family: option_iv
+  params:
+    side: put
+    tenor: 90
+  status:
+  - unvalidated
+parkinson_volatility_10:
+  dataset: option8
+  kind: MATRIX
+  family: option_hv
+  params:
+    kind: parkinson
+    window: 10
+  status:
+  - unvalidated
+parkinson_volatility_120:
+  dataset: option8
+  kind: MATRIX
+  family: option_hv
+  params:
+    kind: parkinson
+    window: 120
+  status:
+  - unvalidated
+parkinson_volatility_150:
+  dataset: option8
+  kind: MATRIX
+  family: option_hv
+  params:
+    kind: parkinson
+    window: 150
+  status:
+  - unvalidated
+parkinson_volatility_180:
+  dataset: option8
+  kind: MATRIX
+  family: option_hv
+  params:
+    kind: parkinson
+    window: 180
+  status:
+  - unvalidated
+parkinson_volatility_20:
+  dataset: option8
+  kind: MATRIX
+  family: option_hv
+  params:
+    kind: parkinson
+    window: 20
+  status:
+  - unvalidated
+parkinson_volatility_30:
+  dataset: option8
+  kind: MATRIX
+  family: option_hv
+  params:
+    kind: parkinson
+    window: 30
+  status:
+  - unvalidated
+parkinson_volatility_60:
+  dataset: option8
+  kind: MATRIX
+  family: option_hv
+  params:
+    kind: parkinson
+    window: 60
+  status:
+  - unvalidated
+parkinson_volatility_90:
+  dataset: option8
+  kind: MATRIX
+  family: option_hv
+  params:
+    kind: parkinson
+    window: 90
+  status:
+  - unvalidated
+call_breakeven_10:
+  dataset: option9
+  kind: MATRIX
+  family: brain_only
+  params: {}
+  status:
+  - brain_only
+call_breakeven_1080:
+  dataset: option9
+  kind: MATRIX
+  family: brain_only
+  params: {}
+  status:
+  - brain_only
+call_breakeven_120:
+  dataset: option9
+  kind: MATRIX
+  family: brain_only
+  params: {}
+  status:
+  - brain_only
+call_breakeven_150:
+  dataset: option9
+  kind: MATRIX
+  family: brain_only
+  params: {}
+  status:
+  - brain_only
+call_breakeven_180:
+  dataset: option9
+  kind: MATRIX
+  family: brain_only
+  params: {}
+  status:
+  - brain_only
+call_breakeven_20:
+  dataset: option9
+  kind: MATRIX
+  family: brain_only
+  params: {}
+  status:
+  - brain_only
+call_breakeven_270:
+  dataset: option9
+  kind: MATRIX
+  family: brain_only
+  params: {}
+  status:
+  - brain_only
+call_breakeven_30:
+  dataset: option9
+  kind: MATRIX
+  family: brain_only
+  params: {}
+  status:
+  - brain_only
+call_breakeven_360:
+  dataset: option9
+  kind: MATRIX
+  family: brain_only
+  params: {}
+  status:
+  - brain_only
+call_breakeven_60:
+  dataset: option9
+  kind: MATRIX
+  family: brain_only
+  params: {}
+  status:
+  - brain_only
+call_breakeven_720:
+  dataset: option9
+  kind: MATRIX
+  family: brain_only
+  params: {}
+  status:
+  - brain_only
+call_breakeven_90:
+  dataset: option9
+  kind: MATRIX
+  family: brain_only
+  params: {}
+  status:
+  - brain_only
+forward_price_10:
+  dataset: option9
+  kind: MATRIX
+  family: brain_only
+  params: {}
+  status:
+  - brain_only
+forward_price_1080:
+  dataset: option9
+  kind: MATRIX
+  family: brain_only
+  params: {}
+  status:
+  - brain_only
+forward_price_120:
+  dataset: option9
+  kind: MATRIX
+  family: brain_only
+  params: {}
+  status:
+  - brain_only
+forward_price_150:
+  dataset: option9
+  kind: MATRIX
+  family: brain_only
+  params: {}
+  status:
+  - brain_only
+forward_price_180:
+  dataset: option9
+  kind: MATRIX
+  family: brain_only
+  params: {}
+  status:
+  - brain_only
+forward_price_20:
+  dataset: option9
+  kind: MATRIX
+  family: brain_only
+  params: {}
+  status:
+  - brain_only
+forward_price_270:
+  dataset: option9
+  kind: MATRIX
+  family: brain_only
+  params: {}
+  status:
+  - brain_only
+forward_price_30:
+  dataset: option9
+  kind: MATRIX
+  family: brain_only
+  params: {}
+  status:
+  - brain_only
+forward_price_360:
+  dataset: option9
+  kind: MATRIX
+  family: brain_only
+  params: {}
+  status:
+  - brain_only
+forward_price_60:
+  dataset: option9
+  kind: MATRIX
+  family: brain_only
+  params: {}
+  status:
+  - brain_only
+forward_price_720:
+  dataset: option9
+  kind: MATRIX
+  family: brain_only
+  params: {}
+  status:
+  - brain_only
+forward_price_90:
+  dataset: option9
+  kind: MATRIX
+  family: brain_only
+  params: {}
+  status:
+  - brain_only
+option_breakeven_10:
+  dataset: option9
+  kind: MATRIX
+  family: brain_only
+  params: {}
+  status:
+  - brain_only
+option_breakeven_1080:
+  dataset: option9
+  kind: MATRIX
+  family: brain_only
+  params: {}
+  status:
+  - brain_only
+option_breakeven_120:
+  dataset: option9
+  kind: MATRIX
+  family: brain_only
+  params: {}
+  status:
+  - brain_only
+option_breakeven_150:
+  dataset: option9
+  kind: MATRIX
+  family: brain_only
+  params: {}
+  status:
+  - brain_only
+option_breakeven_180:
+  dataset: option9
+  kind: MATRIX
+  family: brain_only
+  params: {}
+  status:
+  - brain_only
+option_breakeven_20:
+  dataset: option9
+  kind: MATRIX
+  family: brain_only
+  params: {}
+  status:
+  - brain_only
+option_breakeven_270:
+  dataset: option9
+  kind: MATRIX
+  family: brain_only
+  params: {}
+  status:
+  - brain_only
+option_breakeven_30:
+  dataset: option9
+  kind: MATRIX
+  family: brain_only
+  params: {}
+  status:
+  - brain_only
+option_breakeven_360:
+  dataset: option9
+  kind: MATRIX
+  family: brain_only
+  params: {}
+  status:
+  - brain_only
+option_breakeven_60:
+  dataset: option9
+  kind: MATRIX
+  family: brain_only
+  params: {}
+  status:
+  - brain_only
+option_breakeven_720:
+  dataset: option9
+  kind: MATRIX
+  family: brain_only
+  params: {}
+  status:
+  - brain_only
+option_breakeven_90:
+  dataset: option9
+  kind: MATRIX
+  family: brain_only
+  params: {}
+  status:
+  - brain_only
+pcr_oi_10:
+  dataset: option9
+  kind: MATRIX
+  family: brain_only
+  params: {}
+  status:
+  - brain_only
+pcr_oi_1080:
+  dataset: option9
+  kind: MATRIX
+  family: brain_only
+  params: {}
+  status:
+  - brain_only
+pcr_oi_120:
+  dataset: option9
+  kind: MATRIX
+  family: brain_only
+  params: {}
+  status:
+  - brain_only
+pcr_oi_150:
+  dataset: option9
+  kind: MATRIX
+  family: brain_only
+  params: {}
+  status:
+  - brain_only
+pcr_oi_180:
+  dataset: option9
+  kind: MATRIX
+  family: brain_only
+  params: {}
+  status:
+  - brain_only
+pcr_oi_20:
+  dataset: option9
+  kind: MATRIX
+  family: brain_only
+  params: {}
+  status:
+  - brain_only
+pcr_oi_270:
+  dataset: option9
+  kind: MATRIX
+  family: brain_only
+  params: {}
+  status:
+  - brain_only
+pcr_oi_30:
+  dataset: option9
+  kind: MATRIX
+  family: brain_only
+  params: {}
+  status:
+  - brain_only
+pcr_oi_360:
+  dataset: option9
+  kind: MATRIX
+  family: brain_only
+  params: {}
+  status:
+  - brain_only
+pcr_oi_60:
+  dataset: option9
+  kind: MATRIX
+  family: brain_only
+  params: {}
+  status:
+  - brain_only
+pcr_oi_720:
+  dataset: option9
+  kind: MATRIX
+  family: brain_only
+  params: {}
+  status:
+  - brain_only
+pcr_oi_90:
+  dataset: option9
+  kind: MATRIX
+  family: brain_only
+  params: {}
+  status:
+  - brain_only
+pcr_oi_all:
+  dataset: option9
+  kind: MATRIX
+  family: option_pcr
+  params:
+    measure: oi
+    tenor: all
+  status:
+  - unvalidated
+pcr_vol_10:
+  dataset: option9
+  kind: MATRIX
+  family: brain_only
+  params: {}
+  status:
+  - brain_only
+pcr_vol_1080:
+  dataset: option9
+  kind: MATRIX
+  family: brain_only
+  params: {}
+  status:
+  - brain_only
+pcr_vol_120:
+  dataset: option9
+  kind: MATRIX
+  family: brain_only
+  params: {}
+  status:
+  - brain_only
+pcr_vol_150:
+  dataset: option9
+  kind: MATRIX
+  family: brain_only
+  params: {}
+  status:
+  - brain_only
+pcr_vol_180:
+  dataset: option9
+  kind: MATRIX
+  family: brain_only
+  params: {}
+  status:
+  - brain_only
+pcr_vol_20:
+  dataset: option9
+  kind: MATRIX
+  family: brain_only
+  params: {}
+  status:
+  - brain_only
+pcr_vol_270:
+  dataset: option9
+  kind: MATRIX
+  family: brain_only
+  params: {}
+  status:
+  - brain_only
+pcr_vol_30:
+  dataset: option9
+  kind: MATRIX
+  family: brain_only
+  params: {}
+  status:
+  - brain_only
+pcr_vol_360:
+  dataset: option9
+  kind: MATRIX
+  family: brain_only
+  params: {}
+  status:
+  - brain_only
+pcr_vol_60:
+  dataset: option9
+  kind: MATRIX
+  family: brain_only
+  params: {}
+  status:
+  - brain_only
+pcr_vol_720:
+  dataset: option9
+  kind: MATRIX
+  family: brain_only
+  params: {}
+  status:
+  - brain_only
+pcr_vol_90:
+  dataset: option9
+  kind: MATRIX
+  family: brain_only
+  params: {}
+  status:
+  - brain_only
+pcr_vol_all:
+  dataset: option9
+  kind: MATRIX
+  family: option_pcr
+  params:
+    measure: vol
+    tenor: all
+  status:
+  - unvalidated
+put_breakeven_10:
+  dataset: option9
+  kind: MATRIX
+  family: brain_only
+  params: {}
+  status:
+  - brain_only
+put_breakeven_1080:
+  dataset: option9
+  kind: MATRIX
+  family: brain_only
+  params: {}
+  status:
+  - brain_only
+put_breakeven_120:
+  dataset: option9
+  kind: MATRIX
+  family: brain_only
+  params: {}
+  status:
+  - brain_only
+put_breakeven_150:
+  dataset: option9
+  kind: MATRIX
+  family: brain_only
+  params: {}
+  status:
+  - brain_only
+put_breakeven_180:
+  dataset: option9
+  kind: MATRIX
+  family: brain_only
+  params: {}
+  status:
+  - brain_only
+put_breakeven_20:
+  dataset: option9
+  kind: MATRIX
+  family: brain_only
+  params: {}
+  status:
+  - brain_only
+put_breakeven_270:
+  dataset: option9
+  kind: MATRIX
+  family: brain_only
+  params: {}
+  status:
+  - brain_only
+put_breakeven_30:
+  dataset: option9
+  kind: MATRIX
+  family: brain_only
+  params: {}
+  status:
+  - brain_only
+put_breakeven_360:
+  dataset: option9
+  kind: MATRIX
+  family: brain_only
+  params: {}
+  status:
+  - brain_only
+put_breakeven_60:
+  dataset: option9
+  kind: MATRIX
+  family: brain_only
+  params: {}
+  status:
+  - brain_only
+put_breakeven_720:
+  dataset: option9
+  kind: MATRIX
+  family: brain_only
+  params: {}
+  status:
+  - brain_only
+put_breakeven_90:
+  dataset: option9
+  kind: MATRIX
+  family: brain_only
+  params: {}
+  status:
+  - brain_only

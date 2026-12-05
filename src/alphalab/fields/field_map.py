@@ -26,6 +26,10 @@ FAMILIES: dict[str, dict[str, set | None]] = {
     "risk": {"kind": {"beta", "correlation", "systematic", "unsystematic"},
              "window": {30, 60, 90, 360}, "form": {"share", "variance"}},
     "compustat_events": {"table": {"q", "a"}, "item": None},
+    "option_iv": {"side": {"call", "put", "mean"}, "tenor": None},  # OptionMetrics stdopd (build/features_option8)
+    "option_hv": {"kind": {"historical", "parkinson"}, "window": None},
+    "option_pcr": {"measure": {"oi", "vol"}, "tenor": None},
+    "ravenpack": {"score": None, "group": None},  # RavenPack DJ+PR daily means (build/features_news18)
     "brain_only": {},
 }
 

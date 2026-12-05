@@ -15,7 +15,7 @@ from alphalab.sim.settings import CONFIG_DIR
 IBES_MEASURES = {"EPS", "BPS", "CPS", "CPX", "CSH", "DPS", "EBI", "EBS", "EBT", "ENT", "FFO", "GPS", "GRM",
                  "NAV", "NDT", "NET", "OPR", "PRE", "ROA", "ROE", "SAL"}
 
-M3_DATASETS = ("fundamental6", "analyst4", "model51", "fundamental2")
+M3_DATASETS = ("fundamental6", "analyst4", "model51", "fundamental2", "option8", "option9", "news18")
 FND2_MAP_PATH = CONFIG_DIR / "fnd2_compustat.yaml"
 
 
@@ -187,6 +187,33 @@ def _fundamental(fid: str, kind: str, snap: dict[str, set[str]]) -> tuple[str, d
     return "brain_only", {}
 
 
+_IV = re.compile(r"^implied_volatility_(call|put|mean)_(\d+)$")
+_HV = re.compile(r"^(historical|parkinson)_volatility_(\d+)$")
+_PCR = re.compile(r"^pcr_(oi|vol)_(all|\d+)$")
+_RP = re.compile(r"^rp_(css|ess|nip)_([a-z0-9_]+)$")
+
+
+def _built_recipe(fid: str) -> tuple[str, dict] | None:
+    """Recipe of an option8 / option9 / news18 id that its builder produces (None: not built yet)."""
+    from alphalab.build.features_news18 import FIELDS as RP_FIELDS
+    from alphalab.build.features_news18 import MEAN_FIELDS
+    from alphalab.build.features_option8 import FIELDS as OPT_FIELDS
+
+    if fid in OPT_FIELDS:
+        if m := _IV.match(fid):
+            return "option_iv", {"side": m.group(1), "tenor": int(m.group(2))}
+        if m := _HV.match(fid):
+            return "option_hv", {"kind": m.group(1), "window": int(m.group(2))}
+        if m := _PCR.match(fid):
+            return "option_pcr", {"measure": m.group(1), "tenor": m.group(2)}
+    if fid in RP_FIELDS:
+        if m := _RP.match(fid):
+            return "ravenpack", {"score": m.group(1), "group": m.group(2)}
+        if fid in MEAN_FIELDS:
+            return "ravenpack", {"score": "mean", "group": fid}
+    return None
+
+
 def seed_field_map(catalog_csv: Path, ibes_measures: set[str],
                    snapshot_items: dict[str, set[str]], fnd2_map: dict[str, dict] | None = None) -> dict[str, FieldSpec]:
     fnd2 = load_fnd2_map() if fnd2_map is None else fnd2_map
@@ -207,6 +234,9 @@ def seed_field_map(catalog_csv: Path, ibes_measures: set[str],
             elif ds == "fundamental2" and kind == "MATRIX" and (m := fnd2.get(fid)) \
                     and m["item"] in snapshot_items.get(m["table"], set()):
                 family, params = "compustat_item", {"table": m["table"], "item": m["item"]}
+            elif ds in ("option8", "option9", "news18") and (rec := _built_recipe(fid)):
+                family, params = rec
+                history = ("history_only",) if ds == "news18" else ()  # RavenPack ends with the WRDS archive
             elif ds == "model51" and (mt := _RISK.match(fid)):
                 family = "risk"
                 kind_ = _RISK_KIND[mt.group(1)]
