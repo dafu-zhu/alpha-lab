@@ -1,7 +1,7 @@
 # CLAUDE.md
 
 This file provides guidance to Claude Code (claude.ai/code) when working with code in this repository.
-It applies to every agent (Claude Code, Codex, Antigravity), interactive or in Paperclip.
+It applies to every agent (Claude Code, Codex, Antigravity, Cursor), interactive or in Paperclip.
 
 ## Hard rules (every agent, every session)
 
