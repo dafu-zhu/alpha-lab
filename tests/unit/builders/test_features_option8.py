@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import datetime as dt
 import io
+from unittest import mock
 
 import numpy as np
 import polars as pl
@@ -13,6 +14,7 @@ from alphalab.build.features_option8 import (
     IV_FIELDS,
     OM_PREFIX,
     SKEW_FIELDS,
+    _BKEYS,
     combine_brackets,
     hv_fields,
     iv_fields,
@@ -220,13 +222,29 @@ def test_non_finite_implied_volatility_strike_and_close_are_dropped():
     closes = pl.DataFrame([(1.0, d, -7.5), (2.0, d, nan), (3.0, d, inf), (4.0, d, 0.0)],
                           schema=["secid", "date", "close"], orient="row")
     assert spot_prices(closes).rows() == [(1, d, 7.5)]  # |close|; NaN, inf and 0 are not prices
+    e2 = D(2021, 4, 30)
     rows = (_chain(d, e, "C", [(85, 0.40), (95, nan), (105, inf), (115, 0.24)])
             + [(1, d, e, "C", inf, 0.30)]  # a non-finite strike
-            + _chain(d, e, "P", [(85, 0.45), (115, 0.30)]))
+            + _chain(d, e, "P", [(85, 0.45), (115, 0.30)])
+            + _chain(d, e2, "C", [(0, 0.90), (-5, 0.80), (120, 0.30)]))  # strikes 0 and -5 are not strikes
     b = skew_brackets(_opt(rows), _spot([(1, d, 100.0)]))
-    got = {(r["cp_flag"], r["m"], r["side"]): r["strike"] for r in b.iter_rows(named=True)}
-    assert got[("C", 0.9, "hi")] == 115.0 and got[("C", 1.1, "lo")] == 85.0  # 95, 105 and inf are gone
-    assert b["iv"].is_finite().all() and b["strike"].is_finite().all()
+    got = {(r["exdate"], r["cp_flag"], r["m"], r["side"]): r["strike"] for r in b.iter_rows(named=True)}
+    assert got[(e, "C", 0.9, "hi")] == 115.0 and got[(e, "C", 1.1, "lo")] == 85.0  # 95, 105 and inf are gone
+    assert (e2, "C", 0.9, "lo") not in got and got[(e2, "C", 0.9, "hi")] == 120.0  # no strike at or below 90 left
+    assert b["iv"].is_finite().all() and (b["strike"] > 0).all()
+
+
+def test_a_part_cut_into_row_slices_gives_the_whole_part_brackets():
+    d, e1, e2 = D(2021, 3, 1), D(2021, 3, 19), D(2021, 4, 16)
+    rng = np.random.default_rng(3)
+    # every strike quoted twice, in adjacent rows, so odd slice sizes cut a strike's quotes across slices
+    rows = [(s, d, e, cp, float(k), float(rng.uniform(0.2, 0.6)))
+            for s in (1, 2, 3) for e in (e1, e2) for cp in ("C", "P") for k in range(70, 135, 5) for _ in range(2)]
+    opt, spot = _opt(rows), _spot([(1, d, 101.0), (2, d, 97.5), (3, d, 100.0)])
+    whole = skew_brackets(opt, spot).sort(_BKEYS)
+    for chunk in (1, 3, 7, 50, opt.height - 1, opt.height):
+        slices = [skew_brackets(opt.slice(r0, chunk), spot) for r0 in range(0, opt.height, chunk)]
+        assert_frame_equal(combine_brackets(pl.concat(slices)).sort(_BKEYS), whole)
 
 
 class _Key:
@@ -251,7 +269,9 @@ class _BytesLake:
         return self.blobs[key]
 
 
-def test_skew_year_streams_parts_sharing_a_basename_and_a_close_repeated_across_parts():
+def _year_lake():
+    """A 2021 archive in two parts sharing a basename, a close repeated across ``secprd`` parts, its id_map, and the
+    skew fields computed from all rows at once."""
     d, e1, e2 = D(2021, 3, 1), D(2021, 3, 19), D(2021, 4, 16)
     rng = np.random.default_rng(7)
     rows = [(s, d, e, cp, float(k), float(rng.uniform(0.2, 0.6)))
@@ -268,9 +288,42 @@ def test_skew_year_streams_parts_sharing_a_basename_and_a_close_repeated_across_
     id_map = pl.DataFrame({"sec_id": [10, 20], "id_type": ["om_secid"] * 2, "id_value": ["1", "2"],
                            "valid_from": [D(2000, 1, 1)] * 2, "valid_to": [None, None]},
                           schema_overrides={"valid_to": pl.Date})
-    got = skew_year(lake, 2021, id_map, workers=2)
     spot = _spot([(1, d, 101.0), (2, d, 97.5)])
     want = map_secid(skew_fields(skew_brackets(_opt(rows), spot), spot), id_map).sort("date", "sec_id")
+    return lake, id_map, want
+
+
+def test_skew_year_streams_parts_sharing_a_basename_and_a_close_repeated_across_parts():
+    lake, id_map, want = _year_lake()
+    got = skew_year(lake, 2021, id_map, workers=2)
     assert got.height == 2 and got[SKEW_FIELDS[0]].null_count() == 0
     assert_frame_equal(got.select(want.columns), want)
     assert skew_year(lake, 2022, id_map) is None  # no archive for the year
+
+
+@pytest.mark.parametrize("workers,chunk_rows,buckets", [(1, 1, 1), (2, 7, 3), (3, 40, 16), (1, 10 ** 6, 5)])
+def test_skew_year_memory_settings_do_not_change_values(workers, chunk_rows, buckets):
+    lake, id_map, want = _year_lake()
+    got = skew_year(lake, 2021, id_map, workers=workers, chunk_rows=chunk_rows, buckets=buckets)
+    assert_frame_equal(got.select(want.columns), want)
+
+
+def test_skew_year_rejects_a_non_positive_memory_setting():
+    lake, id_map, _ = _year_lake()
+    with pytest.raises(ValueError, match="must be >= 1"):
+        skew_year(lake, 2021, id_map, chunk_rows=0)
+
+
+def test_cli_passes_the_skew_memory_settings_to_option8_only():
+    from alphalab import cli
+
+    with mock.patch("alphalab.build.features_option8.build_features_option8", return_value=[]) as build,          mock.patch("alphalab.lake.client.LakeClient.from_env", return_value="client"),          mock.patch.object(cli, "_tidy_cache"):
+        cli._run_subcommand(["build", "features", "--dataset", "option8", "--years", "2021",
+                             "--workers", "1", "--skew-buckets", "32", "--skew-chunk-rows", "500000"])
+        build.assert_called_once_with("client", range(2021, 2022), None, workers=1, skew_buckets=32,
+                                      skew_chunk_rows=500000)
+        build.reset_mock()
+        cli._run_subcommand(["build", "features", "--dataset", "option8", "--years", "2021"])
+        build.assert_called_once_with("client", range(2021, 2022), None)  # the module defaults apply
+    with pytest.raises(SystemExit):
+        cli._run_subcommand(["build", "features", "--dataset", "pv1", "--workers", "1"])
