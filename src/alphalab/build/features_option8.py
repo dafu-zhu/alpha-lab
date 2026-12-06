@@ -18,22 +18,21 @@ Rules (Quantcha VOL methodology; the ATM implied vols come from OptionMetrics' s
   calendar days (after the last ``opvold`` date the last known state is carried).
 * ``pcr_oi_all`` / ``pcr_vol_all`` = put / call totals of ``opvold`` open interest / volume per name-day: null
   without calls (no call row, or a call total of 0), 0 with calls and no puts.
-* ``implied_volatility_mean_skew_<N>`` = mean IV at 90% of spot minus mean IV at 110% of spot, from per-contract
-  quotes (``opprcd_slim<YYYY>``, 2019-2023 only) and the ``secprd`` close (|close|: a negative close is OptionMetrics'
-  bid/ask midpoint). Quantcha VOL methodology, step by step: per expiry and side (calls only for the call IV, puts
-  only for the put IV), linear interpolation in strike between the two strikes straddling the target, or the strike
-  nearest the target when all strikes lie on one side; then linear interpolation in days to expiry (``dte`` >= 1)
-  between the two expiries straddling N, or the nearest expiry when all lie on one side; then mean = (call + put) / 2,
-  null unless both exist. Contracts without a finite positive IV and strike, or with a non-standard settlement
-  (``ss_flag`` != "0"), are dropped; several quotes at one strike are averaged. Per-file bracket partials
-  (``skew_brackets``) carry that quote count, so they combine exactly (``combine_brackets``) however the archive
-  splits a strike's quotes across files or across the row slices a part is cut into. Memory, for the server's 3 GB
-  cap: ``workers`` parts are read at a time, each part goes through ``skew_brackets`` in slices of
-  ``skew_chunk_rows`` rows (a whole 5M-row part needs about 2.4 GB), and the year's partials are combined in
-  ``skew_buckets`` secid buckets (``build_features_option8`` arguments and CLI flags). The three settings change
-  memory, not values. The cap also needs polars' allocator to hand freed memory back: ``alab`` sets
-  ``_RJEM_MALLOC_CONF`` for that (see ``alphalab.cli``); set it yourself before importing polars when calling the
-  builder from Python.
+* ``implied_volatility_mean_skew_<N>`` = mean IV at 90% of spot minus mean IV at 110% of spot, from per-contract quotes
+  (``opprcd_slim<YYYY>``, 2009 to 2025-08-29) and the ``secprd`` close (|close|: a negative close is OptionMetrics'
+  bid/ask midpoint). Quantcha VOL methodology, step by step: per expiry and side (calls only for the call IV, puts only
+  for the put IV), linear interpolation in strike between the two strikes straddling the target, or the strike nearest
+  the target when all strikes lie on one side; then linear interpolation in days to expiry (``dte`` >= 1) between the
+  two expiries straddling N, or the nearest expiry when all lie on one side; then mean = (call + put) / 2, null unless
+  both exist. Contracts without a finite positive IV and strike, or with a non-standard settlement (``ss_flag`` != "0"),
+  are dropped; several quotes at one strike are averaged. Per-file bracket partials (``skew_brackets``) carry that quote
+  count, so they combine exactly (``combine_brackets``) however the archive splits a strike's quotes across files or
+  across the row slices a part is cut into. Memory, for the server's 3 GB cap: ``workers`` parts are read at a time,
+  each part goes through ``skew_brackets`` in slices of ``skew_chunk_rows`` rows (a whole 5M-row part needs about 2.4
+  GB), and the year's partials are combined in ``skew_buckets`` secid buckets (``build_features_option8`` arguments and
+  CLI flags). The three settings change memory, not values. The cap also needs polars' allocator to hand freed memory
+  back: ``alab`` sets ``_RJEM_MALLOC_CONF`` for that (see ``alphalab.cli``); set it yourself before importing polars
+  when calling the builder from Python.
 * OptionMetrics ``secid`` -> ``sec_id`` through ``id_map`` rows ``id_type == "om_secid"`` valid on the date; a
   name-day reached from two secids keeps the lower secid.
 """
