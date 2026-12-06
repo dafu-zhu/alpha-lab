@@ -40,7 +40,11 @@ It applies to every agent (Claude Code, Codex, Antigravity, Cursor), interactive
    apps, and one local job using about 22 GB nearly froze it (Dec 6). Anything that loads more
    than a few GB (full-year option archives, multi-year builds, archive scans) runs on the server
    as a long job (`systemd-run --user --unit=al-job-<name> -p Nice=10 -p MemoryMax=3G --collect`,
-   one heavy job at a time); on the PC, work on small samples only. If `gh` ever says "not logged
+   one compute job at a time; a download, a unit with `wrds` or `theta` in its name, doesn't
+   count, so one compute job may run beside it when `ssh server free -m` shows 3.5 GB available);
+   on the PC, work on small samples only. If one of our own rules makes a task wait more than an
+   hour while others wait on it, ask the user with a card (what it waits for, how long, whether
+   to relax the rule) instead of stopping with "no action needed". If `gh` ever says "not logged
    in", wait a minute and retry; never ask the user to log in or merge on GitHub.
 9. **When a task can't be done as written, ask; don't dig.** If a rule, a check or a missing input
    makes the task impossible or much bigger than its success criteria, stop after one short
