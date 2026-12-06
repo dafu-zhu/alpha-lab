@@ -36,6 +36,12 @@ It applies to every agent (Claude Code, Codex, Antigravity, Cursor), interactive
    changes the same PR and sends it back through review and a new card.
 7. **Data stays in the bucket** (`s3://qr-data-2026`): alpha-lab writes only under `alphalab/`,
    never into another dataset. The local mirror is a capped cache; don't bulk-sync to the PC.
+8. **Big data jobs never run on the user's PC.** Several agents share it with the user's own
+   apps, and one local job using about 22 GB nearly froze it (Dec 6). Anything that loads more
+   than a few GB (full-year option archives, multi-year builds, archive scans) runs on the server
+   as a long job (`systemd-run --user --unit=al-job-<name> -p Nice=10 -p MemoryMax=3G --collect`,
+   one heavy job at a time); on the PC, work on small samples only. If `gh` ever says "not logged
+   in", wait a minute and retry; never ask the user to log in or merge on GitHub.
 
 ## Working in Paperclip
 
