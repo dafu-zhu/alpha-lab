@@ -7,12 +7,12 @@ Approved scope (ENG-95, human-only card "WRDS: Archive CRSP S&P 500 membership f
 only crsp.dsp500list_v2 or its crsp_a_indexes equivalent; only PERMNO and the membership start/end dates; one session
 of at most 10 minutes; output only under s3://qr-data-2026/alphalab/backfills/crsp/dsp500list_v2/.
 
-Before connecting: refuses to run when <OUT>/_status.json exists (one session only; --force to override) and reads the
-earlier archive, so an unreadable reference never costs the session.
+Before connecting: refuses to run when <OUT>/_status.json exists and reads the earlier archive, so an unreadable
+reference never costs the session.
 Session (one connection, read-only, statement_timeout 60 s): catalog lookup of the two relations and the SELECT right,
-their column names, then one SELECT of the three columns per relation, all rows, intervals as recorded (open ends and
-history kept). Closed before any check or write. A watchdog cancels the query in flight and exits 77 SESSION_BUDGET
-seconds after start, connect included.
+then fetch the three columns from crsp, falling back to crsp_a_indexes if the first cannot be fetched. Keep all rows
+and intervals as recorded (open ends and history kept). The connection closes before any check or write. A watchdog
+closes the process with exit 77 at SESSION_BUDGET seconds after start, including connection time.
 After the session (no WRDS): sp500_membership_verify checks (columns, rows, overlap with the earlier archive, members as
 of representative 2025 and 2026 sessions, latest covered date), then writes
   <OUT>/<schema>/dsp500list_v2.parquet + _manifest.json    a relation that passed the checks
@@ -28,7 +28,6 @@ Exit: 0 published and extends coverage past 2024; 1 failed checks or error; 3 un
 
 from __future__ import annotations
 
-import argparse
 import logging
 import os
 import sys
@@ -54,15 +53,10 @@ TASK = "ENG-95"
 def session(captured) -> tuple[dict, dict]:
     """The one WRDS session: (what was found per relation, fetched arrow table per relation)."""
     from psycopg2 import sql
-    holder: dict = {}
 
     def over_budget() -> None:
-        log.error("session budget of %d s reached: cancelling the query in flight and exiting", SESSION_BUDGET)
-        try:
-            if holder.get("con") is not None:
-                holder["con"].cancel()
-        finally:
-            os._exit(OVER_BUDGET)
+        log.error("session budget of %d s reached: closing the connection and exiting", SESSION_BUDGET)
+        os._exit(OVER_BUDGET)
 
     timer = threading.Timer(SESSION_BUDGET, over_budget)
     timer.daemon = True
@@ -70,8 +64,9 @@ def session(captured) -> tuple[dict, dict]:
     t0 = time.monotonic()
     found: dict = {f"{s}.{t}": {"exists": False} for s, t in RELATIONS}
     tables: dict = {}
-    con = holder["con"] = wa.connect()
+    con = None
     try:
+        con = wa.connect()
         log.info("WRDS connected in %.0f s", time.monotonic() - t0)
         with con.cursor() as cur:
             cur.execute(f"SET statement_timeout = '{STATEMENT_TIMEOUT}'")
@@ -84,9 +79,12 @@ def session(captured) -> tuple[dict, dict]:
             catalog = cur.fetchall()
         con.commit()
         for schema, table, kind, can_select in catalog:
+            found[f"{schema}.{table}"] = {"exists": True, "relkind": kind, "select": bool(can_select)}
+        for schema, table in RELATIONS:
             name = f"{schema}.{table}"
-            found[name] = {"exists": True, "relkind": kind, "select": bool(can_select)}
-            if not can_select:
+            if not found[name]["exists"]:
+                continue
+            if not found[name]["select"]:
                 log.warning("%s: no SELECT right", name)
                 continue
             try:
@@ -104,17 +102,19 @@ def session(captured) -> tuple[dict, dict]:
                     cur.execute(q)
                     rows = cur.fetchall()
                 con.commit()
-                tables[schema] = wa.to_table(rows, keep, captured)
+                tables[schema] = wa.to_table(rows, keep, captured).select(list(names))
                 found[name] |= {"fetched_rows": len(rows), "fetch_seconds": round(time.monotonic() - t1, 1)}
                 log.info("%s: %d rows of (%s) in %.1f s", name, len(rows), ", ".join(names), time.monotonic() - t1)
+                break
             except Exception as e:  # noqa: BLE001 - record and try the other relation
                 con.rollback()
                 found[name]["error"] = str(e).splitlines()[0][:300]
                 log.error("%s: %s", name, found[name]["error"])
     finally:
-        con.close()
+        if con is not None:
+            con.close()
+            log.info("WRDS session closed after %.0f s", time.monotonic() - t0)
         timer.cancel()
-        log.info("WRDS session closed after %.0f s", time.monotonic() - t0)
     found["_session_seconds"] = round(time.monotonic() - t0, 1)
     return found, tables
 
@@ -128,7 +128,7 @@ def publish(schema: str, table, res: dict, found: dict, captured) -> str:
         "columns": {f.name: str(f.type) for f in table.schema}, "rows": table.num_rows, "key": key,
         "captured_at_utc": captured.isoformat(), "checks_ok": res["ok"], "check_reasons": res["reasons"],
         "notes": "Intervals as recorded by CRSP (open ends and history kept); only PERMNO and the membership "
-                 "start/end dates were selected. available_at = captured_at_utc = run time (vendor snapshot)."})
+                 "start/end dates are in the parquet. The manifest capture time is the vendor snapshot time."})
     if res["ok"]:
         try:
             c.write_meta(base, "dsp500list_v2", description=f"CRSP S&P 500 membership intervals ({schema}.dsp500list_v2)",
@@ -144,12 +144,9 @@ def publish(schema: str, table, res: dict, found: dict, captured) -> str:
 def main() -> int:
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(name)s %(levelname)s %(message)s")
     logging.getLogger("botocore").setLevel(logging.WARNING)
-    p = argparse.ArgumentParser(prog="wrds_sp500_membership")
-    p.add_argument("--force", action="store_true", help="run although <OUT>/_status.json exists")
-    a = p.parse_args()
     status_key = f"{v.OUT}/_status.json"
-    if c.exists(status_key) and not a.force:
-        log.error("%s exists: this pull already ran (one session only). --force to run again.", status_key)
+    if c.exists(status_key):
+        log.error("%s exists: this pull already ran", status_key)
         return FAILED
     old, old_info = v.load_old()
     if old is None:
@@ -158,6 +155,7 @@ def main() -> int:
     log.info("earlier archive: %d intervals, last date %s", old.height, old["end"].max())
 
     captured = c.now_utc()
+    log.info("Opening the approved read-only WRDS session")
     found, tables = session(captured)
 
     results, keys = {}, {}
@@ -170,9 +168,10 @@ def main() -> int:
             log.exception("%s: checks failed to run", name)
             res = {"ok": False, "reasons": [f"checks crashed: {e}"]}
         results[name] = res
-        keys[name] = publish(schema, table, res, found.get(name, {}), captured)
-        log.info("%s: checks %s%s -> %s", name, "ok" if res["ok"] else "FAILED",
-                 "" if res["ok"] else f" ({'; '.join(res['reasons'])})", keys[name])
+        if res.get("extends_coverage") or not res["ok"]:
+            keys[name] = publish(schema, table, res, found.get(name, {}), captured)
+        log.info("%s: checks %s%s, output %s", name, "ok" if res["ok"] else "FAILED",
+                 "" if res["ok"] else f" ({'; '.join(res['reasons'])})", keys.get(name, "status only"))
 
     passed = {n: r for n, r in results.items() if r["ok"]}
     primary = max(passed, key=lambda n: passed[n]["coverage"]["latest_covered_date"]) if passed else None
