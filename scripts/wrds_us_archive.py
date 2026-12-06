@@ -172,6 +172,16 @@ def rpsize_task_list(catalog: set[tuple[str, str]]) -> list[wa.Task]:
     return []
 
 
+# the per-contract years the extra3 slim pull (2019 to 2023) left out, newest first
+OPSLIM_YEARS = (2025, 2024, *range(2018, 2008, -1))
+
+
+def opslim_task_list(catalog: set[tuple[str, str]]) -> list[wa.Task]:
+    """Group 'opslim' (user-approved 2026-12-06, ENG-117): OptionMetrics per-contract quotes with the slim columns for
+    the years extra3 did not take, in the same layout (opprcd_slim<year>), so the option8 skew build reads them as is."""
+    return [X("optionm_all", f"opprcd{y}", cols=OPPRCD_SLIM, dest=f"opprcd_slim{y}") for y in OPSLIM_YEARS]
+
+
 def rp2026_task_list(catalog: set[tuple[str, str]]) -> list[wa.Task]:
     """Group 'rp2026': RavenPack 2026 refreshed after November (run on 2026-12-07/08), US + US-listed, new name."""
     return [X("ravenpack_dj", "rpa_djpr_equities_2026", f"(country_code = 'US' OR {RP_US_LISTED})",
@@ -210,7 +220,7 @@ GROUP = "main"  # set from --group; selects the task list and the plan key
 def tasks_for(catalog: set[tuple[str, str]]) -> list[wa.Task]:
     return {"extra": extra_task_list, "extra2": extra2_task_list, "extra3": extra3_task_list,
             "rp2026": rp2026_task_list, "rpsize": rpsize_task_list, "extra4": extra4_task_list,
-            "rpnaprobe": rpnaprobe_task_list}.get(GROUP, task_list)(catalog)
+            "rpnaprobe": rpnaprobe_task_list, "opslim": opslim_task_list}.get(GROUP, task_list)(catalog)
 
 
 def T(schema: str, table: str, where: str | None = None) -> wa.Task:
@@ -394,7 +404,9 @@ def main() -> int:
     p.add_argument("mode", choices=["discover", "plan", "run"])
     p.add_argument("--only", default=None)
     p.add_argument("--force", action="store_true")
-    p.add_argument("--group", choices=["main", "extra", "extra2", "extra3", "rp2026", "rpsize", "extra4", "rpnaprobe"], default="main")
+    p.add_argument("--plan-first", action="store_true", help="run: make the plan on the same connection if missing")
+    p.add_argument("--group", choices=["main", "extra", "extra2", "extra3", "rp2026", "rpsize", "extra4", "rpnaprobe",
+                                          "opslim"], default="main")
     a = p.parse_args()
     global GROUP, PLAN_KEY
     GROUP = a.group
@@ -403,23 +415,24 @@ def main() -> int:
     plan = None
     if a.mode == "run":
         raw = c.get_bytes(PLAN_KEY)
-        if raw is None:
+        if raw is None and not a.plan_first:
             raise SystemExit("no plan: run `plan` first")
-        plan = json.loads(raw)
+        plan = json.loads(raw) if raw is not None else None
     con = wa.connect()
     log.info("WRDS connected")
     try:
         if a.mode == "discover":
             discover(con)
             return 0
-        if a.mode == "plan":
+        if a.mode == "plan" or plan is None:  # run --plan-first: plan on the same connection (one Duo push)
             plan = make_plan(con)
             c.put_json(PLAN_KEY, plan)
             log.info("plan %s: %d tasks, ~%s catalog rows", plan["plan_id"], len(plan["tasks"]),
                      f"{sum(t['catalog_rows'] for t in plan['tasks']):,}")
             for pr in plan["problems"]:
                 log.warning("plan: %s", pr)
-            return 0
+            if a.mode == "plan":
+                return 0
         return run(con, plan, a.only, a.force)
     finally:
         con.close()
