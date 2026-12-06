@@ -42,6 +42,16 @@ It applies to every agent (Claude Code, Codex, Antigravity, Cursor), interactive
    as a long job (`systemd-run --user --unit=al-job-<name> -p Nice=10 -p MemoryMax=3G --collect`,
    one heavy job at a time); on the PC, work on small samples only. If `gh` ever says "not logged
    in", wait a minute and retry; never ask the user to log in or merge on GitHub.
+9. **When a task can't be done as written, ask; don't dig.** If a rule, a check or a missing input
+   makes the task impossible or much bigger than its success criteria, stop after one short
+   write-up and ask the user with a card: what blocks it in plain words, why, two or three options
+   (relaxing the rule among them) with costs and risks, and your recommendation. At most one run
+   on ways around it. Our own rules and checks can be wrong: say so when one looks stricter than
+   its purpose needs.
+10. **Effort cap.** The router pauses a task after 3 hours of agent time or 6 working runs since
+    the user last weighed in, and asks the user whether to keep going. A paused task waits; don't
+    work around it. A task that five or more others wait on, blocked for three hours by something
+    outside the plan, goes to Lead, who asks the user on a card.
 
 ## Working in Paperclip
 
