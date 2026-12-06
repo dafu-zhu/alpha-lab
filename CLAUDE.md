@@ -28,8 +28,12 @@ It applies to every agent (Claude Code, Codex, Antigravity, Cursor), interactive
    approval card on the task, never by handing the task to the user: a `request_confirmation`
    (`"resolverPolicy": "human_only"`, `"continuationPolicy": "wake_assignee"`) titled as the
    question ("Merge PR #68 (stricter S&P 500 list checks)?"), with `detailsMarkdown` explaining
-   in plain words what the PR does, why it matters and what happens on yes or no, and concrete
-   buttons ("Merge PR #68" / "Don't merge"). Merge when the card is accepted.
+   in plain words what the PR does, why it matters and what happens on yes or no, concrete
+   buttons ("Merge PR #68" / "Don't merge") and `"allowDeclineReason": false` (the user explains
+   in the task's chat). The agent holding the card merges when it is accepted; never ask the user
+   to merge on GitHub. A "Don't merge" starts a change: the router hands the task to the first
+   engineer with usage, who reads the user's explanation, posts a short plan in plain words,
+   changes the same PR and sends it back through review and a new card.
 7. **Data stays in the bucket** (`s3://qr-data-2026`): alpha-lab writes only under `alphalab/`,
    never into another dataset. The local mirror is a capped cache; don't bulk-sync to the PC.
 
