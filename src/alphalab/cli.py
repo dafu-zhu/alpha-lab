@@ -27,18 +27,19 @@ import sys
 import time
 from pathlib import Path
 
+from dotenv import load_dotenv
+
+load_dotenv()  # first, so .env can set _RJEM_MALLOC_CONF below; it never overrides a shell or systemd value
+
 # Polars configures its bundled jemalloc with dirty_decay_ms:500,muzzy_decay_ms:-1, so freed memory is never fully
 # handed back, and under the server's MemoryMax=3G that retention, not live data, runs a build out of memory (the
 # option8 skew build of 2022 was killed at 3.0 GB; with eager purging a 5M-row part plus a year's spot prices takes
 # 0.48 GB instead of 1.07 GB). Polars appends this variable to its own settings when it loads, so these win; it is
-# read once, so it is set before any polars import (keep polars out of this module's top-level imports). An explicit
-# setting is kept.
+# read once, so it is set before any polars import (keep polars out of this module's top-level imports). A value
+# from the shell, systemd or .env is kept.
 os.environ.setdefault("_RJEM_MALLOC_CONF", "background_thread:true,dirty_decay_ms:0,muzzy_decay_ms:0")
 
 import requests
-from dotenv import load_dotenv
-
-load_dotenv()
 
 
 def _get_local_storage_path() -> Path:
