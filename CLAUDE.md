@@ -24,7 +24,12 @@ It applies to every agent (Claude Code, Codex, Antigravity, Cursor), interactive
    `request_confirmation` card whose title starts `WRDS: ` or `Server change: `, then wait. A server
    change is installing or changing services, timers, packages, config or containers outside our
    own job containers. School access (WRDS, ThetaData, Databento) ends 2026-12-09.
-6. **Merges need the user's yes** in this repo: open the PR, get it reviewed, then ask.
+6. **Merges need the user's yes** in this repo: open the PR, get it reviewed, then ask with an
+   approval card on the task, never by handing the task to the user: a `request_confirmation`
+   (`"resolverPolicy": "human_only"`, `"continuationPolicy": "wake_assignee"`) titled as the
+   question ("Merge PR #68 (stricter S&P 500 list checks)?"), with `detailsMarkdown` explaining
+   in plain words what the PR does, why it matters and what happens on yes or no, and concrete
+   buttons ("Merge PR #68" / "Don't merge"). Merge when the card is accepted.
 7. **Data stays in the bucket** (`s3://qr-data-2026`): alpha-lab writes only under `alphalab/`,
    never into another dataset. The local mirror is a capped cache; don't bulk-sync to the PC.
 
