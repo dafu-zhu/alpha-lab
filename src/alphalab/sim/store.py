@@ -369,12 +369,15 @@ class FeatureStore:
                 )
 
     def _check_coverage(self, key: str, end: date) -> None:
-        """Raise unless ``universe/<key>/year=<end's year>`` exists and its meta's ``coverage_end`` is on or after
-        ``end`` (a window past the source's coverage would silently hold no members)."""
-        meta = self.root / "universe" / key.lower() / f"year={end.year}.meta.json"
-        cover = json.loads(meta.read_text()).get("coverage_end") if meta.exists() else None
+        """Raise unless ``universe/<key>/year=<end's year>`` has both a parquet and a meta JSON whose
+        ``coverage_end`` is on or after ``end`` (a window past the source's coverage would silently hold no
+        members)."""
+        d = self.root / "universe" / key.lower()
+        part, meta = d / f"year={end.year}.parquet", d / f"year={end.year}.meta.json"
+        cover = json.loads(meta.read_text()).get("coverage_end") if part.exists() and meta.exists() else None
         if cover is None or date.fromisoformat(cover) < end:
-            known = f"its source covers through {cover}" if cover else f"there is no {meta.name} with a coverage_end"
+            missing = part.name if not part.exists() else meta.name
+            known = f"its source covers through {cover}" if cover else f"there is no {missing} with a coverage_end"
             raise ValueError(f"universe {key} has no membership for a window ending {end}: {known}")
 
     def universe(self, name: str, start: date, end: date, rule=None) -> pl.DataFrame:
@@ -384,6 +387,11 @@ class FeatureStore:
         (``RANKED_UNIVERSES``) must record exactly this rule in its year meta JSON, else ``ValueError`` (no check when
         None). A file-backed TOPSP500 is not ranked: instead the window must end on or before its meta's
         ``coverage_end``, else ``ValueError``. Universes served from memory (``with_universes``) are exempt from both.
+
+        The columns are the window's TOP3000 members (as everywhere in the store), so a member of another universe
+        that is in TOP3000 on no session of the window has no column and is masked out. For TOPSP500 on the real
+        archive this drops a handful of member sessions from single-year windows and none from a multi-year one:
+        small enough to leave as is, since widening the columns would change every frame the store serves.
         """
         key = name.upper()
         if key not in UNIVERSES:

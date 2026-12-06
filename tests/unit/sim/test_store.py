@@ -277,7 +277,14 @@ def test_topsp500_window_past_coverage_raises(root):
 
 def test_topsp500_missing_year_file_raises(root):
     _sp500(root, cover="2020-12-31", rows=[(d, 2) for d in D[:2]])  # no 2021 file
-    with pytest.raises(ValueError, match="TOPSP500.*no year=2021.meta.json"):
+    with pytest.raises(ValueError, match="TOPSP500.*no year=2021.parquet"):
+        FeatureStore(root).universe("TOPSP500", D[0], D[3])
+
+
+def test_topsp500_meta_without_its_year_parquet_raises(root):
+    _sp500(root)
+    (root / "universe" / "topsp500" / "year=2021.parquet").unlink()
+    with pytest.raises(ValueError, match="TOPSP500.*no year=2021.parquet"):
         FeatureStore(root).universe("TOPSP500", D[0], D[3])
 
 
