@@ -15,7 +15,7 @@ from alphalab.sim.settings import CONFIG_DIR
 IBES_MEASURES = {"EPS", "BPS", "CPS", "CPX", "CSH", "DPS", "EBI", "EBS", "EBT", "ENT", "FFO", "GPS", "GRM",
                  "NAV", "NDT", "NET", "OPR", "PRE", "ROA", "ROE", "SAL"}
 
-M3_DATASETS = ("fundamental6", "analyst4", "model51", "fundamental2", "option8", "option9", "news18")
+M3_DATASETS = ("fundamental6", "analyst4", "model51", "fundamental2", "option8", "option9", "news18", "pv13")
 FND2_MAP_PATH = CONFIG_DIR / "fnd2_compustat.yaml"
 
 
@@ -202,6 +202,12 @@ _BE = re.compile(r"^(call|put|option)_breakeven_(\d+)$")
 _FWD = re.compile(r"^forward_price_(\d+)$")
 
 
+def _pv13_recipe(fid: str) -> dict | None:
+    from alphalab.build.features_pv13 import recipe
+
+    return recipe(fid)
+
+
 def _built_recipe(fid: str) -> tuple[str, dict] | None:
     """Recipe of an option8 / option9 / news18 id that its builder produces (None: not built yet)."""
     from alphalab.build.features_news18 import FIELDS as RP_FIELDS
@@ -259,6 +265,8 @@ def seed_field_map(catalog_csv: Path, ibes_measures: set[str],
             elif ds in ("option8", "option9", "news18") and (rec := _built_recipe(fid)):
                 family, params = rec
                 history = ("history_only",) if ds == "news18" else ()  # RavenPack ends with the WRDS archive
+            elif ds == "pv13" and kind == "GROUP" and (rec := _pv13_recipe(fid)):
+                family, params = "pv13_group", rec
             elif ds == "model51" and (mt := _RISK.match(fid)):
                 family = "risk"
                 kind_ = _RISK_KIND[mt.group(1)]
