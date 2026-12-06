@@ -13,7 +13,7 @@ Commands:
     alab build equity-daily     Build equity_daily panel (CRSP CIZ + TAQ vwap), upload to alphalab/panel/
     alab build universe         Build TOPN universes from equity_daily, upload to alphalab/universe/
     alab build universe-sp500   Build TOPSP500 from the CRSP S&P 500 membership archive, upload to alphalab/universe/topsp500/
-    alab build features         Build BRAIN pv1 wide features (--dataset pv1|fundamental6 (+ its VECTOR fields)|fundamental2|analyst4|model51|option8|option9|news18|pv13 [--years 2009-2026]; option8: [--workers 2 --skew-buckets 16 --skew-chunk-rows 1000000]), upload to alphalab/features/
+    alab build features         Build BRAIN pv1 wide features (--dataset pv1|fundamental6 (+ its VECTOR fields)|fundamental2|analyst4|model51|option8|option9|news18|pv13 [--years 2009-2026]; option8: [--workers 1 --skew-buckets 16 --skew-chunk-rows 1000000]), upload to alphalab/features/
     alab pool add|today|show|record  Private factor pool: evaluate and admit, daily BRAIN-UI export, inspect, record feedback
     alab sim calibrate         Grid-search simulator conventions against BRAIN ([--grid-size smoke] [--dry-run] [--resume]); exit 1 on FAIL
     alab sim alpha101           Simulate the 101 Formulaic Alphas, write/upload alphalab/reports/alpha101_baseline_<date>.parquet ([--smoke]); exit 1 unless all run and trade
@@ -218,7 +218,7 @@ def _configure_build_features(parser) -> None:
     parser.add_argument("--years", default="2009-2026", help="Year or inclusive range, e.g. 2009-2026")
     parser.add_argument("--fields", help="Comma-separated subset of fields to rebuild (default: all)")
     skew = parser.add_argument_group("option8 skew memory (defaults fit the server's MemoryMax=3G; values unchanged)")
-    skew.add_argument("--workers", type=int, help="Archive parts read at a time (default 2)")
+    skew.add_argument("--workers", type=int, help="Archive parts read at a time (default 1)")
     skew.add_argument("--skew-buckets", type=int, help="Secid buckets for the year's combine (default 16)")
     skew.add_argument("--skew-chunk-rows", type=int, help="Rows of a part per bracket pass (default 1000000)")
 

@@ -74,9 +74,9 @@ FIELDS = IV_FIELDS + HV_FIELDS + PCR_FIELDS + SKEW_FIELDS
 SKEW_MONEYNESS = (0.9, 1.1)  # strike / spot: skew = mean IV(0.9) - mean IV(1.1)
 SLIM_COLUMNS = ["secid", "date", "exdate", "cp_flag", "strike_price", "impl_volatility", "ss_flag"]
 _BKEYS = ["secid", "date", "exdate", "cp_flag", "m", "side"]
-# Memory settings of the skew build (values do not depend on them). ENG-115 built 2019-2023 with these defaults in
-# 2.69 GB peak, under the server's MemoryMax=3G.
-SKEW_WORKERS = 2  # archive parts in memory at once
+# Memory settings of the skew build (values do not depend on them), for the server's MemoryMax=3G. One part at a time:
+# polars already uses every core inside a slice, so a second worker barely speeds up a year but adds about 0.6 GB.
+SKEW_WORKERS = 1  # archive parts in memory at once
 SKEW_CHUNK_ROWS = 1_000_000  # rows of a part per skew_brackets call
 SKEW_BUCKETS = 16  # secid buckets when combining a year's bracket partials
 
@@ -315,8 +315,10 @@ def skew_year(client: LakeClient, year: int, id_map: pl.DataFrame, tenors: tuple
     with tempfile.TemporaryDirectory(prefix="option8_skew_") as tmp:
         def one(i: int, key: str) -> None:  # numbered, so two parts sharing a basename cannot overwrite
             opt = pl.read_parquet(io.BytesIO(client.get_bytes(key)), columns=SLIM_COLUMNS)
-            for j, r0 in enumerate(range(0, max(opt.height, 1), chunk_rows)):  # partials carry quote counts: pooled below
-                skew_brackets(opt.slice(r0, chunk_rows), spot, moneyness).write_parquet(Path(tmp) / f"{i:05d}_{j:04d}.parquet")
+            # one file per part (the year's combine scans every file per bucket, so many small files cost memory);
+            # the slices' partials carry quote counts and pool exactly in that combine
+            pl.concat([skew_brackets(opt.slice(r0, chunk_rows), spot, moneyness)
+                       for r0 in range(0, max(opt.height, 1), chunk_rows)]).write_parquet(Path(tmp) / f"{i:05d}.parquet")
 
         with ThreadPoolExecutor(workers) as ex:
             list(ex.map(one, range(len(keys)), keys))
