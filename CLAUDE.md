@@ -1,7 +1,7 @@
 # CLAUDE.md
 
 This file provides guidance to Claude Code (claude.ai/code) when working with code in this repository.
-It applies to every agent (Claude Code, Codex, Antigravity), interactive or in Paperclip.
+It applies to every agent (Claude Code, Codex, Antigravity, Cursor), interactive or in Paperclip.
 
 ## Hard rules (every agent, every session)
 
@@ -37,8 +37,8 @@ same team, loop and review rubric as the Event Study Engine (see `CLAUDE.md` in
   - Engineer (Claude) writes code and does the server and WRDS tasks.
   - Lead (GPT) plans and assigns.
   - Reviewer (Gemini) reviews and analyses.
-  - Developer (Claude via Antigravity) and Builder (GPT) stand in when Engineer is at its usage
-    limit, server and WRDS tasks included: one gate (es-gate) holds every model to the same
+  - Coder (Claude via Cursor), Developer (Claude via Antigravity) and Builder (GPT), in that
+    order, stand in when Engineer is at its usage limit, server and WRDS tasks included: one gate (es-gate) holds every model to the same
     rules, and the WRDS and server-change yeses still apply.
 - **One task per run.** End every run at a clean point: branch pushed, a handoff comment saying
   what is done, what is next and how to resume.
