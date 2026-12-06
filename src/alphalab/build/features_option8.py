@@ -18,6 +18,16 @@ Rules (Quantcha VOL methodology; the ATM implied vols come from OptionMetrics' s
   calendar days (after the last ``opvold`` date the last known state is carried).
 * ``pcr_oi_all`` / ``pcr_vol_all`` = put / call totals of ``opvold`` open interest / volume per name-day: null
   without calls (no call row, or a call total of 0), 0 with calls and no puts.
+* ``implied_volatility_mean_skew_<N>`` = mean IV at 90% of spot minus mean IV at 110% of spot, from per-contract
+  quotes (``opprcd_slim<YYYY>``, 2019-2023 only) and the ``secprd`` close (|close|: a negative close is OptionMetrics'
+  bid/ask midpoint). Quantcha VOL methodology, step by step: per expiry and side (calls only for the call IV, puts
+  only for the put IV), linear interpolation in strike between the two strikes straddling the target, or the strike
+  nearest the target when all strikes lie on one side; then linear interpolation in days to expiry (``dte`` >= 1)
+  between the two expiries straddling N, or the nearest expiry when all lie on one side; then mean = (call + put) / 2,
+  null unless both exist. Contracts without a finite positive IV and strike, or with a non-standard settlement
+  (``ss_flag`` != "0"), are dropped; several quotes at one strike are averaged. Per-file bracket partials
+  (``skew_brackets``) carry that quote count, so they combine exactly (``combine_brackets``) however the archive
+  splits a strike's quotes across files, and the archive is read one part at a time.
 * OptionMetrics ``secid`` -> ``sec_id`` through ``id_map`` rows ``id_type == "om_secid"`` valid on the date; a
   name-day reached from two secids keeps the lower secid.
 """
@@ -25,7 +35,10 @@ Rules (Quantcha VOL methodology; the ATM implied vols come from OptionMetrics' s
 from __future__ import annotations
 
 import datetime as dt
+import io
 import logging
+import tempfile
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 import numpy as np
@@ -52,7 +65,12 @@ HV_WINDOWS = (10, 20, 30, 60, 90, 120, 150, 180)
 IV_FIELDS = tuple(f"implied_volatility_{s}_{n}" for s in ("call", "put", "mean") for n in IV_TENORS)
 HV_FIELDS = tuple(f"{k}_volatility_{n}" for k in ("historical", "parkinson") for n in HV_WINDOWS)
 PCR_FIELDS = ("pcr_oi_all", "pcr_vol_all")
-FIELDS = IV_FIELDS + HV_FIELDS + PCR_FIELDS
+SKEW_FIELDS = tuple(f"implied_volatility_mean_skew_{n}" for n in IV_TENORS)
+FIELDS = IV_FIELDS + HV_FIELDS + PCR_FIELDS + SKEW_FIELDS
+SKEW_MONEYNESS = (0.9, 1.1)  # strike / spot: skew = mean IV(0.9) - mean IV(1.1)
+SLIM_COLUMNS = ["secid", "date", "exdate", "cp_flag", "strike_price", "impl_volatility", "ss_flag"]
+_BKEYS = ["secid", "date", "exdate", "cp_flag", "m", "side"]
+SKEW_BUCKETS = 8  # secid buckets when combining a year's bracket partials (memory)
 
 
 def map_secid(df: pl.DataFrame, id_map: pl.DataFrame) -> pl.DataFrame:
@@ -118,6 +136,99 @@ def pcr_fields(opv: pl.DataFrame) -> pl.DataFrame:
                     ratio("volume").alias("pcr_vol_all")).sort("date", "sec_id")
 
 
+def spot_prices(secprd: pl.DataFrame) -> pl.DataFrame:
+    """``secprd`` rows -> ``secid, date, spot`` (|close| finite and > 0)."""
+    return (secprd.select(pl.col("secid").cast(pl.Int64), "date", pl.col("close").abs().alias("spot"))
+            .filter(pl.col("spot").is_finite() & (pl.col("spot") > 0)).unique(["secid", "date"], keep="first"))
+
+
+def _pick(lazy: pl.LazyFrame) -> pl.LazyFrame:
+    """Per bracket key the strike nearest the target: the highest ``lo`` strike, the lowest ``hi`` strike. ``iv`` is
+    the mean of its ``n`` quotes, so quotes of one strike split across slices pool by count, not by which slice won."""
+    order = pl.when(pl.col("side") == "lo").then(-pl.col("strike")).otherwise(pl.col("strike"))
+    hit = pl.col("_ord") == pl.col("_ord").min()
+    return (lazy.with_columns(order.alias("_ord")).group_by(_BKEYS)
+            .agg(pl.col("strike").filter(hit).first(),
+                 (pl.col("iv").filter(hit) * pl.col("n").filter(hit)).sum().alias("_sum"),
+                 pl.col("n").filter(hit).sum())
+            .select(*_BKEYS, "strike", (pl.col("_sum") / pl.col("n")).alias("iv"), "n"))
+
+
+def skew_brackets(opt: pl.DataFrame, spot: pl.DataFrame, moneyness: tuple[float, ...] = SKEW_MONEYNESS) -> pl.DataFrame:
+    """Bracketing strikes of one ``opprcd`` slice: per secid, date, expiry, side, target ``m`` (strike / spot) and
+    ``side`` ("lo": strike <= m * spot, "hi": strike >= m * spot) the nearest strike, the mean IV of its quotes and
+    their count ``n`` (``combine_brackets`` needs the count to pool slices)."""
+    iv, k = pl.col("impl_volatility"), pl.col("strike_price")
+    x = (opt.lazy()
+         .filter(iv.is_finite() & (iv > 0) & k.is_finite() & (pl.col("ss_flag") == "0")
+                 & ((pl.col("exdate") - pl.col("date")).dt.total_days() >= 1))
+         .select(pl.col("secid").cast(pl.Int64), "date", "exdate", "cp_flag",
+                 (k / 1000).alias("strike"), "impl_volatility")
+         .group_by("secid", "date", "exdate", "cp_flag", "strike")
+         .agg(pl.col("impl_volatility").mean().alias("iv"), pl.len().alias("n"))
+         .join(spot.lazy(), on=["secid", "date"], how="inner"))
+    parts = []
+    for m in moneyness:
+        target = pl.col("spot") * m
+        for side, keep in (("lo", pl.col("strike") <= target), ("hi", pl.col("strike") >= target)):
+            parts.append(x.filter(keep).select("secid", "date", "exdate", "cp_flag", pl.lit(m).alias("m"),
+                                               pl.lit(side).alias("side"), "strike", "iv", "n"))
+    return _pick(pl.concat(parts)).collect()
+
+
+def combine_brackets(parts: pl.DataFrame) -> pl.DataFrame:
+    """Merge ``skew_brackets`` outputs of several slices (a contract set split across files) into one."""
+    return _pick(parts.lazy()).collect()
+
+
+def skew_fields(brackets: pl.DataFrame, spot: pl.DataFrame, tenors: tuple[int, ...] = IV_TENORS,
+                moneyness: tuple[float, ...] = SKEW_MONEYNESS) -> pl.DataFrame:
+    """``brackets`` (complete for every secid-date) -> ``secid, date`` + ``iv_<m>_<N>`` (mean IV at moneyness m,
+    tenor N) and ``implied_volatility_mean_skew_<N>`` = iv(moneyness[0]) - iv(moneyness[-1])."""
+    keys = ["secid", "date", "exdate", "cp_flag", "m"]
+    w = (brackets.join(spot, on=["secid", "date"], how="inner")
+         .pivot(on="side", index=[*keys, "spot"], values=["strike", "iv"], aggregate_function="first"))
+    for c in ("strike_lo", "strike_hi", "iv_lo", "iv_hi"):
+        if c not in w.columns:
+            w = w.with_columns(pl.lit(None, dtype=pl.Float64).alias(c))
+    k_lo, k_hi, v_lo, v_hi = pl.col("strike_lo"), pl.col("strike_hi"), pl.col("iv_lo"), pl.col("iv_hi")
+    target = pl.col("spot") * pl.col("m")
+    per_exp = w.select(
+        "secid", "date", "cp_flag", "m", (pl.col("exdate") - pl.col("date")).dt.total_days().alias("dte"),
+        pl.when(v_lo.is_null()).then(v_hi).when(v_hi.is_null()).then(v_lo).when(k_hi == k_lo).then(v_lo)
+        .otherwise(v_lo + (v_hi - v_lo) * (target - k_lo) / (k_hi - k_lo)).alias("iv")).lazy()
+    g = ["secid", "date", "cp_flag", "m"]
+    out = per_exp.select(g).unique()
+    for n in tenors:
+        lo = per_exp.filter(pl.col("dte") <= n).group_by(g).agg(
+            pl.col("dte").max().alias("d_lo"), pl.col("iv").sort_by("dte").last().alias("v_lo"))
+        hi = per_exp.filter(pl.col("dte") >= n).group_by(g).agg(
+            pl.col("dte").min().alias("d_hi"), pl.col("iv").sort_by("dte").first().alias("v_hi"))
+        d_lo, d_hi, a, b = pl.col("d_lo"), pl.col("d_hi"), pl.col("v_lo"), pl.col("v_hi")
+        val = (pl.when(a.is_null()).then(b).when(b.is_null()).then(a).when(d_hi == d_lo).then(a)
+               .otherwise(a + (b - a) * (n - d_lo) / (d_hi - d_lo)))
+        out = (out.join(lo, on=g, how="left").join(hi, on=g, how="left")
+               .with_columns(val.alias(f"t{n}")).drop("d_lo", "v_lo", "d_hi", "v_hi"))
+    side = out.collect().pivot(on="cp_flag", index=["secid", "date", "m"], values=[f"t{n}" for n in tenors],
+                               aggregate_function="first")
+    cols = []
+    for n in tenors:
+        c, p = (f"t{n}_C", f"t{n}_P") if len(tenors) > 1 else ("C", "P")
+        for name in (c, p):
+            if name not in side.columns:
+                side = side.with_columns(pl.lit(None, dtype=pl.Float64).alias(name))
+        cols.append(((pl.col(c) + pl.col(p)) / 2).alias(f"t{n}"))
+    mean = side.select("secid", "date", "m", *cols)
+    res = None
+    for m in moneyness:
+        part = mean.filter(pl.col("m") == m).select(
+            "secid", "date", *[pl.col(f"t{n}").alias(f"iv_{m:g}_{n}") for n in tenors])
+        res = part if res is None else res.join(part, on=["secid", "date"], how="full", coalesce=True)
+    lo_m, hi_m = f"{moneyness[0]:g}", f"{moneyness[-1]:g}"
+    return res.with_columns([(pl.col(f"iv_{lo_m}_{n}") - pl.col(f"iv_{hi_m}_{n}")).alias(f"implied_volatility_mean_skew_{n}")
+                             for n in tenors]).sort("date", "secid")
+
+
 def _window_rows(d64: np.ndarray, rows: np.ndarray, days: int) -> tuple[np.ndarray, np.ndarray]:
     """For the session rows ``rows``: first row of (d - days, d] and whether the history covers the window."""
     lo = np.searchsorted(d64, d64[rows] - np.timedelta64(days, "D"), side="right")
@@ -178,6 +289,33 @@ def hv_fields(dates: list[dt.date], ret: np.ndarray, high: np.ndarray, low: np.n
     return out
 
 
+def skew_year(client: LakeClient, year: int, id_map: pl.DataFrame, tenors: tuple[int, ...] = IV_TENORS,
+              moneyness: tuple[float, ...] = SKEW_MONEYNESS, workers: int = 4) -> pl.DataFrame | None:
+    """One year of skew fields (``date, sec_id`` + ``iv_<m>_<N>`` + skew) from ``opprcd_slim<year>``, or None
+    without that archive. Parts stream through memory (no mirror copy); their bracket partials go to a temporary
+    directory and are combined in secid buckets."""
+    keys = [k.key for k in client.list_keys(f"{OM_PREFIX}opprcd_slim{year}/") if k.key.endswith(".parquet")]
+    spot_keys = [k.key for k in client.list_keys(f"{OM_PREFIX}secprd{year}/") if k.key.endswith(".parquet")]
+    if not keys or not spot_keys:
+        return None
+    spot = pl.concat([spot_prices(pl.read_parquet(io.BytesIO(client.get_bytes(k)), columns=["secid", "date", "close"]))
+                      for k in spot_keys]).unique(["secid", "date"], keep="first")  # a name-day split across parts
+    with tempfile.TemporaryDirectory(prefix="option8_skew_") as tmp:
+        def one(i: int, key: str) -> None:  # numbered, so two parts sharing a basename cannot overwrite
+            opt = pl.read_parquet(io.BytesIO(client.get_bytes(key)), columns=SLIM_COLUMNS)
+            skew_brackets(opt, spot, moneyness).write_parquet(Path(tmp) / f"{i:05d}.parquet")
+
+        with ThreadPoolExecutor(workers) as ex:
+            list(ex.map(one, range(len(keys)), keys))
+        files = sorted(Path(tmp).glob("*.parquet"))
+        out = []
+        for k in range(SKEW_BUCKETS):
+            b = combine_brackets(pl.scan_parquet(files).filter(pl.col("secid") % SKEW_BUCKETS == k).collect())
+            if b.height:
+                out.append(skew_fields(b, spot.filter(pl.col("secid") % SKEW_BUCKETS == k), tenors, moneyness))
+    return map_secid(pl.concat(out), id_map).sort("date", "sec_id") if out else None
+
+
 def _wide_year(paths: dict[int, Path], years: list[int]) -> pl.DataFrame:
     return pl.concat([pl.read_parquet(paths[y]) for y in years if y in paths], how="diagonal").sort("date")
 
@@ -232,6 +370,15 @@ def build_features_option8(client: LakeClient, years: range = DEFAULT_YEARS, fie
                     write_wide(long, f, out_root, meta={**meta0, "rule": rule})
                     upload(f, year)
                 del iv
+        skew_want = [f for f in want if f in SKEW_FIELDS]
+        if skew_want and (sk := skew_year(client, year, id_map)) is not None:
+            rule = {"source": f"{OM_PREFIX}opprcd_slim{year} + secprd{year}", "recipe": "Quantcha 90%-110% skew"}
+            for f in skew_want:
+                long = sk.select("date", "sec_id", f).filter(pl.col(f).is_finite())
+                if not long.is_empty():
+                    write_wide(long, f, out_root, meta={**meta0, "rule": rule})
+                    upload(f, year)
+            del sk
         pcr_want = [f for f in want if f in PCR_FIELDS]
         opv = opv_years([year - 1, year])
         if pcr_want and opv is not None and not opv.filter(pl.col("date").dt.year() == year).is_empty():

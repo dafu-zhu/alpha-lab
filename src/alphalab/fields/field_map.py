@@ -31,6 +31,7 @@ FAMILIES: dict[str, dict[str, set | None]] = {
     "option_pcr": {"measure": {"oi", "vol"}, "tenor": None},
     "option_breakeven": {"side": {"call", "put", "option"}, "tenor": None},  # OptionMetrics per-expiry aggregates
     "option_forward": {"tenor": None},  # stdopd forward (build/features_option9)
+    "option_skew": {"tenor": None},  # 90% - 110% moneyness mean IV, per-contract quotes (build/features_option8)
     "ravenpack": {"score": None, "group": None},  # RavenPack DJ+PR daily means (build/features_news18)
     "xbrl_fact": {"freq": {"a", "q"}},  # SEC companyfacts, tags in configs/fnd2_xbrl.yaml (build/features_fnd2)
     # GICS / GICS x NAICS-6 groups rolled up below k universe members (build/features_pv13)

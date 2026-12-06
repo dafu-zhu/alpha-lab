@@ -1,19 +1,28 @@
 from __future__ import annotations
 
 import datetime as dt
+import io
 
 import numpy as np
 import polars as pl
 import pytest
+from polars.testing import assert_frame_equal
 
 from alphalab.build.features_option8 import (
     HV_WINDOWS,
     IV_FIELDS,
+    OM_PREFIX,
+    SKEW_FIELDS,
+    combine_brackets,
     hv_fields,
     iv_fields,
     map_secid,
     optionable,
     pcr_fields,
+    skew_brackets,
+    skew_fields,
+    skew_year,
+    spot_prices,
 )
 
 D = dt.date
@@ -105,3 +114,163 @@ def test_optionable_window_and_carry_after_last_opvold_date():
     assert not m[i[D(2022, 2, 19)], 1] and m[i[D(2022, 2, 20)], 1]
     assert m[i[D(2022, 4, 10)], 1]  # after the last opvold date (2022-02-20): carried
     assert not m[i[D(2022, 4, 10)], 0]
+
+
+def _opt(rows):
+    """rows: (secid, date, exdate, cp, strike, iv[, ss_flag]) -> an ``opprcd_slim`` slice (strikes x 1000)."""
+    rows = [r if len(r) == 7 else (*r, "0") for r in rows]
+    return pl.DataFrame([(float(s), d, e, cp, k * 1000.0, iv, ss) for s, d, e, cp, k, iv, ss in rows],
+                        schema=["secid", "date", "exdate", "cp_flag", "strike_price", "impl_volatility", "ss_flag"],
+                        orient="row")
+
+
+def _spot(rows):
+    return pl.DataFrame(rows, schema=["secid", "date", "spot"], orient="row")
+
+
+def _chain(d, e, cp, smile, secid=1):
+    return [(secid, d, e, cp, k, iv) for k, iv in smile]
+
+
+def test_skew_brackets_and_strike_interpolation_with_edge_and_filters():
+    d, e = D(2021, 3, 1), D(2021, 3, 31)  # dte 30
+    rows = (_chain(d, e, "C", [(85, 0.40), (95, 0.30), (105, 0.26), (115, 0.24)])
+            + [(1, d, e, "C", 95, 0.34)]  # a second quote at 95: averaged with 0.30
+            + [(1, d, e, "C", 90, 9.0, "1"), (1, d, e, "C", 110, None)]  # non-standard settlement / no IV: dropped
+            + _chain(d, e, "P", [(70, 0.50), (80, 0.45)])  # puts: all strikes below both targets
+            + _chain(d, d, "C", [(90, 9.0), (110, 9.0)]))  # expiring today (dte 0): dropped
+    spot = _spot([(1, d, 100.0)])
+    b = skew_brackets(_opt(rows), spot)
+    got = {(r["cp_flag"], r["m"], r["side"]): (r["strike"], r["iv"]) for r in b.iter_rows(named=True)}
+    assert got[("C", 0.9, "lo")] == (85.0, pytest.approx(0.40)) and got[("C", 0.9, "hi")] == (95.0, pytest.approx(0.32))
+    assert got[("C", 1.1, "lo")] == (105.0, pytest.approx(0.26)) and got[("C", 1.1, "hi")] == (115.0, pytest.approx(0.24))
+    assert ("P", 0.9, "hi") not in got and got[("P", 1.1, "lo")] == (80.0, pytest.approx(0.45))
+    assert set(b["exdate"].to_list()) == {e}
+    out = skew_fields(b, spot, tenors=(30,)).row(0, named=True)
+    call90, call110 = 0.40 + (0.32 - 0.40) * (90 - 85) / 10, 0.26 + (0.24 - 0.26) * (110 - 105) / 10
+    put90 = put110 = 0.45  # nearest strike when every strike lies on one side
+    assert out["iv_0.9_30"] == pytest.approx((call90 + put90) / 2)
+    assert out["implied_volatility_mean_skew_30"] == pytest.approx((call90 + put90) / 2 - (call110 + put110) / 2)
+
+
+def test_skew_tenor_interpolation_is_linear_in_days_with_nearest_expiry_at_the_edges():
+    d = D(2021, 3, 1)
+    e1, e2, e3 = d + dt.timedelta(days=20), d + dt.timedelta(days=50), d + dt.timedelta(days=400)
+    rows = []
+    for e, lvl in ((e1, 0.2), (e2, 0.3), (e3, 0.5)):
+        for cp in ("C", "P"):  # flat smiles: IV(90%) = lvl + 0.1, IV(110%) = lvl
+            rows += _chain(d, e, cp, [(90, lvl + 0.1), (110, lvl)])
+    spot = _spot([(1, d, 100.0)])
+    out = skew_fields(skew_brackets(_opt(rows), spot), spot, tenors=(10, 30, 360, 1080)).row(0, named=True)
+    assert out["iv_0.9_10"] == pytest.approx(0.3)  # below the first expiry: the nearest (20 days)
+    assert out["iv_0.9_30"] == pytest.approx(0.3 + (0.4 - 0.3) * (30 - 20) / 30)
+    assert out["iv_1.1_360"] == pytest.approx(0.3 + (0.5 - 0.3) * (360 - 50) / 350)
+    assert out["iv_1.1_1080"] == pytest.approx(0.5)  # beyond the last expiry: the nearest (400 days)
+    for n in (10, 30, 360, 1080):
+        assert out[f"implied_volatility_mean_skew_{n}"] == pytest.approx(0.1)
+
+
+def test_skew_mean_needs_both_sides_and_ignores_other_dates():
+    d, d2, e = D(2021, 3, 1), D(2021, 3, 2), D(2021, 4, 1)
+    rows = (_chain(d, e, "C", [(90, 0.3), (110, 0.2)]) + _chain(d, e, "P", [(90, 0.35), (110, 0.25)])
+            + _chain(d, e, "C", [(90, 0.3), (110, 0.2)], secid=2))  # secid 2: calls only
+    spot = _spot([(1, d, 100.0), (2, d, 100.0), (1, d2, 100.0)])
+    one = skew_fields(skew_brackets(_opt(rows), spot), spot, tenors=(30,))
+    later = _chain(d2, e, "C", [(90, 0.9), (110, 0.1)]) + _chain(d2, e, "P", [(90, 0.9), (110, 0.1)])
+    two = skew_fields(skew_brackets(_opt(rows + later), spot), spot, tenors=(30,))
+    r = {(x["secid"], x["date"]): x["implied_volatility_mean_skew_30"] for x in two.iter_rows(named=True)}
+    assert r[(1, d)] == pytest.approx(0.1) and r[(2, d)] is None and r[(1, d2)] == pytest.approx(0.8)
+    assert two.filter(pl.col("date") == d).equals(one)  # point in time: a later day's quotes change nothing before it
+
+
+def test_combined_brackets_of_split_slices_equal_the_whole():
+    d, e1, e2 = D(2021, 3, 1), D(2021, 3, 19), D(2021, 4, 16)
+    rng = np.random.default_rng(1)
+    rows = [(s, d, e, cp, float(k), float(rng.uniform(0.2, 0.6)))
+            for s in (1, 2) for e in (e1, e2) for cp in ("C", "P") for k in range(70, 135, 5)]
+    rows += [(1, d, e1, "C", 90.0, 0.9), (1, d, e1, "C", 90.0, 0.1)]  # a strike quoted several times
+    order = rng.permutation(len(rows))
+    spot = _spot([(1, d, 101.0), (2, d, 97.5)])
+    whole = skew_brackets(_opt(rows), spot)
+    parts = [skew_brackets(_opt([rows[i] for i in idx]), spot) for idx in np.array_split(order, 3)]
+    split = combine_brackets(pl.concat(parts))
+    key = ["secid", "date", "exdate", "cp_flag", "m", "side"]
+    assert_frame_equal(split.sort(key), whole.sort(key))
+    a = skew_fields(split, spot).sort("secid")
+    assert a.height == 2 and a["implied_volatility_mean_skew_30"].null_count() == 0
+
+
+def test_combined_brackets_average_a_strike_quoted_in_several_slices_by_quote_count():
+    d, e = D(2021, 3, 1), D(2021, 3, 31)
+    spot = _spot([(1, d, 100.0)])
+    s1 = [(1, d, e, "C", 95, 0.30), (1, d, e, "C", 95, 0.30), (1, d, e, "C", 85, 0.50)]
+    s2 = [(1, d, e, "C", 95, 0.60)]  # the same winning strike, in another part of the archive
+    whole = skew_brackets(_opt(s1 + s2), spot)
+    split = combine_brackets(pl.concat([skew_brackets(_opt(s1), spot), skew_brackets(_opt(s2), spot)]))
+    key = ["secid", "date", "exdate", "cp_flag", "m", "side"]
+    assert_frame_equal(split.sort(key), whole.sort(key))
+    got = {(r["m"], r["side"]): (r["strike"], r["iv"], r["n"]) for r in split.iter_rows(named=True)}
+    assert got[(0.9, "hi")] == (95.0, pytest.approx(0.40), 3)  # all three quotes, not the winning slice's two
+    assert got[(0.9, "lo")] == (85.0, pytest.approx(0.50), 1)
+
+
+def test_non_finite_implied_volatility_strike_and_close_are_dropped():
+    d, e = D(2021, 3, 1), D(2021, 3, 31)
+    nan, inf = float("nan"), float("inf")
+    closes = pl.DataFrame([(1.0, d, -7.5), (2.0, d, nan), (3.0, d, inf), (4.0, d, 0.0)],
+                          schema=["secid", "date", "close"], orient="row")
+    assert spot_prices(closes).rows() == [(1, d, 7.5)]  # |close|; NaN, inf and 0 are not prices
+    rows = (_chain(d, e, "C", [(85, 0.40), (95, nan), (105, inf), (115, 0.24)])
+            + [(1, d, e, "C", inf, 0.30)]  # a non-finite strike
+            + _chain(d, e, "P", [(85, 0.45), (115, 0.30)]))
+    b = skew_brackets(_opt(rows), _spot([(1, d, 100.0)]))
+    got = {(r["cp_flag"], r["m"], r["side"]): r["strike"] for r in b.iter_rows(named=True)}
+    assert got[("C", 0.9, "hi")] == 115.0 and got[("C", 1.1, "lo")] == 85.0  # 95, 105 and inf are gone
+    assert b["iv"].is_finite().all() and b["strike"].is_finite().all()
+
+
+class _Key:
+    def __init__(self, key: str):
+        self.key = key
+
+
+class _BytesLake:
+    """In-memory lake: ``list_keys`` / ``get_bytes`` over parquet blobs."""
+
+    def __init__(self, frames: dict[str, pl.DataFrame]):
+        self.blobs = {}
+        for k, df in frames.items():
+            buf = io.BytesIO()
+            df.write_parquet(buf)
+            self.blobs[k] = buf.getvalue()
+
+    def list_keys(self, prefix: str) -> list[_Key]:
+        return [_Key(k) for k in sorted(self.blobs) if k.startswith(prefix)]
+
+    def get_bytes(self, key: str) -> bytes:
+        return self.blobs[key]
+
+
+def test_skew_year_streams_parts_sharing_a_basename_and_a_close_repeated_across_parts():
+    d, e1, e2 = D(2021, 3, 1), D(2021, 3, 19), D(2021, 4, 16)
+    rng = np.random.default_rng(7)
+    rows = [(s, d, e, cp, float(k), float(rng.uniform(0.2, 0.6)))
+            for s in (1, 2) for e in (e1, e2) for cp in ("C", "P") for k in range(70, 135, 5)]
+    half = len(rows) // 2
+    closes = pl.DataFrame([(1.0, d, 101.0), (2.0, d, -97.5)], schema=["secid", "date", "close"], orient="row")
+    slim = f"{OM_PREFIX}opprcd_slim2021/"
+    lake = _BytesLake({
+        slim + "a/part-0000.parquet": _opt(rows[:half]),  # two parts with one basename
+        slim + "b/part-0000.parquet": _opt(rows[half:]),
+        f"{OM_PREFIX}secprd2021/part-0000.parquet": closes,
+        f"{OM_PREFIX}secprd2021/part-0001.parquet": closes.head(1),  # secid 1's close again, in another part
+    })
+    id_map = pl.DataFrame({"sec_id": [10, 20], "id_type": ["om_secid"] * 2, "id_value": ["1", "2"],
+                           "valid_from": [D(2000, 1, 1)] * 2, "valid_to": [None, None]},
+                          schema_overrides={"valid_to": pl.Date})
+    got = skew_year(lake, 2021, id_map, workers=2)
+    spot = _spot([(1, d, 101.0), (2, d, 97.5)])
+    want = map_secid(skew_fields(skew_brackets(_opt(rows), spot), spot), id_map).sort("date", "sec_id")
+    assert got.height == 2 and got[SKEW_FIELDS[0]].null_count() == 0
+    assert_frame_equal(got.select(want.columns), want)
+    assert skew_year(lake, 2022, id_map) is None  # no archive for the year
