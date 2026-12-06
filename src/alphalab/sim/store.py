@@ -19,6 +19,7 @@ within the security: forward-filled across the window, then leading nulls take t
 from __future__ import annotations
 
 import json
+import logging
 import os
 from collections import OrderedDict
 from datetime import date
@@ -36,6 +37,8 @@ RANKED_UNIVERSES = ("TOP3000", "TOP2000", "TOP1000", "TOP500", "TOP200")  # buil
 UNIVERSES = (*RANKED_UNIVERSES, "TOPSP500")  # TOPSP500: CRSP membership, valid through its meta's coverage_end
 _YEAR_CACHE = 48
 _WINDOW_CACHE = 6
+
+log = logging.getLogger(__name__)
 
 
 class _LRU(OrderedDict):
@@ -183,6 +186,30 @@ class FeatureStore:
             return df["date"].to_numpy(), df["sec_id"].to_numpy().astype(np.int64)
 
         return self._uyears.lookup((name, year), make)
+
+    def _uyear_or_previous(self, name: str, year: int):
+        """``_uyear`` of a file-backed universe, except that a missing ``year`` file is replaced by the previous
+        year's list: the members on that file's last session, held on every calendar session of ``year`` (logged
+        as a warning). ``ValueError`` when the previous year's file is missing or empty too."""
+        u = self._uyear(name, year)
+        if u is not None:
+            return u
+
+        def make():
+            prev = self._uyear(name, year - 1)
+            if prev is None or not len(prev[0]):
+                raise ValueError(f"universe {name} has no member list for {year}, nor one for {year - 1} to use")
+            last = prev[0].max()
+            secs = np.unique(prev[1][prev[0] == last])
+            cal = self._cal()
+            days = cal[(cal >= _d64(date(year, 1, 1))) & (cal <= _d64(date(year, 12, 31)))]
+            log.warning(
+                "universe %s has no member list for %d: using the %d members of its last %d session (%s) instead",
+                name, year, len(secs), year - 1, last.astype("datetime64[D]").astype(object),
+            )
+            return np.repeat(days, len(secs)), np.tile(secs, len(days))
+
+        return self._uyears.lookup((name, year, "previous"), make)
 
     def _after(self, field: str, end: date, cols: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
         """Per column of ``cols``: the first and the last non-null ``field`` value on the sessions after ``end``
@@ -369,18 +396,17 @@ class FeatureStore:
                 )
 
     def _check_coverage(self, key: str, end: date) -> None:
-        """Raise unless ``universe/<key>/year=<end's year>`` has both a parquet and a meta JSON whose
-        ``coverage_end`` is on or after ``end`` (a window past the source's coverage would silently hold no
-        members)."""
+        """Raise unless the ``coverage_end`` recorded for ``universe/<key>`` is on or after ``end`` (a window past
+        the source's coverage would silently hold no members). It is read from the meta JSON of ``end``'s year or,
+        when that year's member list is missing (``_uyear_or_previous`` then uses the previous year's), of the
+        previous year: every year's meta records the same archive-wide ``coverage_end``."""
         d = self.root / "universe" / key.lower()
-        part, meta = d / f"year={end.year}.parquet", d / f"year={end.year}.meta.json"
-        prefix = f"universe {key} has no membership for a window ending {end}"
-        if not part.is_file():
-            raise ValueError(f"{prefix}: there is no {part.name}")
+        year = end.year if (d / f"year={end.year}.parquet").is_file() else end.year - 1
+        meta = d / f"year={year}.meta.json"
         cover = json.loads(meta.read_text()).get("coverage_end") if meta.is_file() else None
         if cover is None or date.fromisoformat(cover) < end:
             known = f"its source covers through {cover}" if cover else f"there is no {meta.name} with a coverage_end"
-            raise ValueError(f"{prefix}: {known}")
+            raise ValueError(f"universe {key} has no membership for a window ending {end}: {known}")
 
     def universe(self, name: str, start: date, end: date, rule=None) -> pl.DataFrame:
         """Boolean membership mask of universe ``name`` on the window (frame layout as ``load``).
@@ -389,6 +415,8 @@ class FeatureStore:
         (``RANKED_UNIVERSES``) must record exactly this rule in its year meta JSON, else ``ValueError`` (no check when
         None). A file-backed TOPSP500 is not ranked: instead the window must end on or before its meta's
         ``coverage_end``, else ``ValueError``. Universes served from memory (``with_universes``) are exempt from both.
+        A file-backed TOPSP500 year of the window whose file is missing takes the previous year's list (its last
+        session's members) with a logged warning; ``ValueError`` if the previous year's file is missing too.
 
         The columns include securities in TOP3000 on at least one session of the window. A TOPSP500 member that
         never appears in TOP3000 during the window is omitted from the mask.
@@ -396,17 +424,17 @@ class FeatureStore:
         key = name.upper()
         if key not in UNIVERSES:
             raise KeyError(f"unknown universe {name!r}; valid: {', '.join(UNIVERSES)}")
-        if key not in self._memory:
-            if key not in RANKED_UNIVERSES:
-                self._check_coverage(key, end)
-            elif rule is not None:
-                self._check_rule(key, start, end, rule)
+        fallback = key not in self._memory and key not in RANKED_UNIVERSES
+        if fallback:
+            self._check_coverage(key, end)
+        elif key not in self._memory and rule is not None:
+            self._check_rule(key, start, end, rule)
 
         def make():
             sessions, cols = self._window(start, end)
             mask = np.zeros((len(sessions), len(cols)), dtype=bool)
             for y in range(start.year, end.year + 1):
-                u = self._uyear(key, y)
+                u = self._uyear_or_previous(key, y) if fallback else self._uyear(key, y)
                 if u is None:
                     continue
                 ri, rok = _positions(u[0], sessions)

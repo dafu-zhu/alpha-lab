@@ -275,16 +275,32 @@ def test_topsp500_window_past_coverage_raises(root):
         FeatureStore(root).universe("TOPSP500", D[0], D[3])
 
 
-def test_topsp500_missing_year_file_raises(root):
-    _sp500(root, cover="2020-12-31", rows=[(d, 2) for d in D[:2]])  # no 2021 file
-    with pytest.raises(ValueError, match="TOPSP500.*no year=2021.parquet"):
+def test_topsp500_missing_year_uses_the_previous_years_last_members(root, caplog):
+    import logging
+
+    # no 2021 file (nor meta); 2020's meta covers the window. 2020's last session (D[1]) has members 2 and 3
+    _sp500(root, rows=[(D[0], 1), (D[0], 2), (D[1], 2), (D[1], 3)])
+    with caplog.at_level(logging.WARNING, logger="alphalab.sim.store"):
+        m = FeatureStore(root).universe("TOPSP500", D[0], D[3])
+        tail = FeatureStore(root).universe("TOPSP500", D[2], D[3])  # the stand-in year lies before the window
+    assert m["1"].to_list() == [True, False, False, False]
+    assert m["2"].to_list() == [True] * 4 and m["3"].to_list() == [False, True, True, True]
+    assert tail["1"].to_list() == [False, False] and tail["3"].to_list() == [True, True]
+    warned = [r.getMessage() for r in caplog.records if r.levelno == logging.WARNING]
+    assert len(warned) == 2 and all("TOPSP500 has no member list for 2021" in w and "2020-12-31" in w for w in warned)
+
+
+def test_topsp500_missing_year_past_coverage_still_raises(root):
+    _sp500(root, cover="2020-12-31", rows=[(d, 2) for d in D[:2]])  # no 2021 file: coverage comes from 2020's meta
+    with pytest.raises(ValueError, match=r"TOPSP500.*2021-01-05.*through 2020-12-31"):
         FeatureStore(root).universe("TOPSP500", D[0], D[3])
 
 
-def test_topsp500_meta_without_its_year_parquet_raises(root):
+def test_topsp500_two_missing_years_in_a_row_raise(root):
     _sp500(root)
-    (root / "universe" / "topsp500" / "year=2021.parquet").unlink()
-    with pytest.raises(ValueError, match="TOPSP500.*no year=2021.parquet"):
+    for y in (2020, 2021):
+        (root / "universe" / "topsp500" / f"year={y}.parquet").unlink()  # 2020's meta (the coverage) stays
+    with pytest.raises(ValueError, match="TOPSP500 has no member list for 2020, nor one for 2019"):
         FeatureStore(root).universe("TOPSP500", D[0], D[3])
 
 
