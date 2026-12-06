@@ -250,3 +250,37 @@ def test_universe_file_extra_columns_ignored(root):
     df.with_columns(source=pl.lit("alphalab_universe"), available_at=pl.lit(None, dtype=pl.Datetime("us", "UTC"))
                     ).write_parquet(p)
     assert FeatureStore(root).universe("TOP1000", D[0], D[3])["1"].to_list() == [True] * 4
+
+
+def _sp500(root, cover="2021-01-05", rows=None):
+    import json
+
+    _universe(root, "topsp500", rows or [(d, 2) for d in D], rule=None)
+    for p in (root / "universe" / "topsp500").glob("year=*.parquet"):
+        p.with_name(p.name.replace(".parquet", ".meta.json")).write_text(json.dumps({"coverage_end": cover}))
+
+
+def test_topsp500_mask_is_exempt_from_the_rule_check(root):
+    from alphalab.build.universe import UniverseRule
+
+    _sp500(root)
+    m = FeatureStore(root).universe("TOPSP500", D[0], D[3], rule=UniverseRule(rebalance="quarterly"))
+    assert m["2"].to_list() == [True] * 4 and m["1"].to_list() == [False] * 4
+
+
+def test_topsp500_window_past_coverage_raises(root):
+    _sp500(root, cover="2021-01-04")
+    assert FeatureStore(root).universe("TOPSP500", D[0], D[2])["2"].to_list() == [True] * 3
+    with pytest.raises(ValueError, match=r"TOPSP500.*2021-01-05.*through 2021-01-04"):
+        FeatureStore(root).universe("TOPSP500", D[0], D[3])
+
+
+def test_topsp500_missing_year_file_raises(root):
+    _sp500(root, cover="2020-12-31", rows=[(d, 2) for d in D[:2]])  # no 2021 file
+    with pytest.raises(ValueError, match="TOPSP500.*no year=2021.meta.json"):
+        FeatureStore(root).universe("TOPSP500", D[0], D[3])
+
+
+def test_with_universes_accepts_topsp500_without_coverage_meta(root):
+    view = FeatureStore(root).with_universes({"TOPSP500": _members([(d, 1) for d in D])})
+    assert view.universe("TOPSP500", D[0], D[3])["1"].to_list() == [True] * 4

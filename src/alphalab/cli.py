@@ -12,6 +12,7 @@ Commands:
     alab build master           Build alphalab master from lake + CRSP, upload to alphalab/master/
     alab build equity-daily     Build equity_daily panel (CRSP CIZ + TAQ vwap), upload to alphalab/panel/
     alab build universe         Build TOPN universes from equity_daily, upload to alphalab/universe/
+    alab build universe-sp500   Build TOPSP500 from the CRSP S&P 500 membership archive, upload to alphalab/universe/topsp500/
     alab build features         Build BRAIN pv1 wide features (--dataset pv1|fundamental6 (+ its VECTOR fields)|fundamental2|analyst4|model51|option8|option9|news18|pv13 [--years 2009-2026]), upload to alphalab/features/
     alab pool add|today|show|record  Private factor pool: evaluate and admit, daily BRAIN-UI export, inspect, record feedback
     alab sim calibrate         Grid-search simulator conventions against BRAIN ([--grid-size smoke] [--dry-run] [--resume]); exit 1 on FAIL
@@ -192,6 +193,18 @@ def _cmd_build_universe(args) -> int:
     for n, df in universes.items():
         print(f"top{n}: {df.height:,} rows, {df['date'].n_unique():,} sessions")
     print(f"{len(paths)} files written")
+    return 0
+
+
+def _cmd_build_universe_sp500(args) -> int:
+    import logging
+
+    logging.basicConfig(level=logging.INFO, format="%(message)s")
+    from alphalab.build.universe import build_sp500_universe
+    from alphalab.lake.client import LakeClient
+
+    members, paths = build_sp500_universe(LakeClient.from_env())
+    print(f"topsp500: {members.height:,} rows, {members['date'].n_unique():,} sessions, {len(paths)} files written")
     return 0
 
 
@@ -470,6 +483,7 @@ SUBCOMMANDS = {
         "master": ("Build alphalab security master + calendar", _cmd_build_master),
         "equity-daily": ("Build equity_daily panel (CRSP CIZ + TAQ vwap)", _cmd_build_equity_daily),
         "universe": ("Build TOP3000/2000/1000/500/200 universes", _cmd_build_universe),
+        "universe-sp500": ("Build the TOPSP500 universe from CRSP S&P 500 membership", _cmd_build_universe_sp500),
         "features": ("Build BRAIN pv1 wide features", _cmd_build_features, _configure_build_features),
         "fundamentals": ("Build fundamentals_pit (Compustat Snapshot PIT long table)", _cmd_build_fundamentals),
         "estimates": ("Build normalized IBES estimates tables", _cmd_build_estimates, _configure_build_estimates),

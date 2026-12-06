@@ -339,3 +339,149 @@ def test_rule_meta_lists_new_knobs_only_when_set():
     m = rule_meta(UniverseRule(rebalance="daily", cap_gate=150.0, size_buffers=((3000, 0.05),), confirm=3))
     assert m["cap_gate"] == 150.0 and m["size_buffers"] == [[3000, 0.05]] and m["confirm"] == 3
     assert "min_stay" not in m and "require_close" not in m
+
+
+# ---- TOPSP500: CRSP S&P 500 membership intervals (inclusive ends) -> daily membership through coverage_end
+COVER = D(2015, 3, 13)
+
+
+def _intervals(rows) -> pl.DataFrame:
+    return pl.DataFrame(rows, schema={"permno": pl.Int32, "mbrstartdt": pl.Date, "mbrenddt": pl.Date}, orient="row")
+
+
+def _id_map(rows) -> pl.DataFrame:
+    """rows: (permno, sec_id, valid_from, valid_to); valid_to None = open."""
+    return pl.DataFrame(
+        [(sec, "permno", str(p), lo, hi) for p, sec, lo, hi in rows],
+        schema={"sec_id": pl.Int64, "id_type": pl.String, "id_value": pl.String, "valid_from": pl.Date,
+                "valid_to": pl.Date},
+        orient="row",
+    )
+
+
+SP_INTERVALS = _intervals([
+    (101, D(2015, 1, 5), D(2015, 2, 10)),  # removed: last member session 2/10
+    (102, D(2015, 2, 11), COVER),  # its replacement, effective 2/11; still a member at the coverage end
+    (103, D(2010, 1, 4), None),  # open end: a member through the coverage end, never after
+    (104, D(2000, 1, 3), D(2005, 6, 30)),  # before the calendar: no rows
+    (105, D(2015, 1, 3), D(2015, 1, 31)),  # Saturday start and end: first session 1/5, last 1/30
+    (106, D(2015, 1, 5), D(2015, 1, 9)),  # no sec_id: dropped and counted
+    (107, D(2014, 12, 1), COVER),  # permno maps to sec 7 through January, then to sec 8
+])
+SP_IDS = _id_map([(101, 1, D(2000, 1, 1), None), (102, 2, D(2000, 1, 1), None), (103, 3, D(2000, 1, 1), None),
+                  (104, 4, D(2000, 1, 1), None), (105, 5, D(2000, 1, 1), None),
+                  (107, 7, D(2000, 1, 1), D(2015, 1, 31)), (107, 8, D(2015, 2, 1), None)])
+
+
+def test_sp500_keeps_effective_additions_and_removals():
+    from alphalab.build.universe import build_sp500
+
+    u, unmapped = build_sp500(SP_INTERVALS, SP_IDS, CAL, COVER)
+    assert members(u, D(2015, 1, 2)) == {3, 7}  # the session before 101's addition
+    assert members(u, D(2015, 1, 5)) == {1, 3, 5, 7}  # 101 and 105 (Saturday start) enter; 106 has no sec_id
+    assert members(u, D(2015, 1, 30)) == {1, 3, 5, 7}  # 105's last session (its end is a Saturday)
+    assert members(u, D(2015, 2, 2)) == {1, 3, 8}  # 105 gone; 107 now maps to sec 8
+    assert members(u, D(2015, 2, 10)) == {1, 3, 8}  # 101's end date is a member session
+    assert members(u, D(2015, 2, 11)) == {2, 3, 8}  # replaced by 102 on its effective date: same count
+    assert members(u, COVER) == {2, 3, 8}
+    assert u.filter(pl.col("date") > COVER).is_empty()  # nothing past the coverage end, open end included
+    assert 4 not in set(u["sec_id"])
+    assert unmapped == 5  # 106's five sessions 1/5-1/9
+
+
+def test_sp500_retained_member_and_non_member():
+    from alphalab.build.universe import build_sp500
+
+    u, _ = build_sp500(SP_INTERVALS, SP_IDS, CAL, COVER)
+    covered = [d for d in CAL if d <= COVER]
+    assert all(3 in members(u, d) for d in covered)  # 103 is retained on every covered session
+    assert not any(4 in members(u, d) or 6 in members(u, d) for d in covered)  # 104 left in 2005; no sec 6
+
+
+def test_sp500_schema_and_available_at():
+    from alphalab.build.universe import build_sp500
+
+    u, _ = build_sp500(SP_INTERVALS, SP_IDS, CAL, COVER)
+    assert u.schema == pl.Schema({"date": pl.Date, "sec_id": pl.Int64, "source": pl.String,
+                                  "available_at": pl.Datetime("us", "UTC")})
+    assert set(u["source"]) == {"crsp_dsp500list_v2"}
+    row = u.filter((pl.col("date") == D(2015, 2, 11)) & (pl.col("sec_id") == 2))
+    assert row["available_at"].item() == dt.datetime(2015, 2, 11, 5, tzinfo=dt.timezone.utc)  # 00:00 EST
+    assert u.select("date", "sec_id").is_unique().all()
+
+
+def test_sp500_rejects_inverted_intervals():
+    import pytest
+
+    from alphalab.build.universe import build_sp500
+
+    with pytest.raises(ValueError, match="end before"):
+        build_sp500(_intervals([(101, D(2015, 2, 1), D(2015, 1, 1))]), SP_IDS, CAL, COVER)
+
+
+class _Lake:
+    """LakeClient stand-in over ``root`` (local mirror = S3)."""
+
+    def __init__(self, root, status):
+        self.root, self.status, self.puts = root, status, []
+
+    def read_json(self, key):
+        return self.status
+
+    def local_path(self, key):
+        return self.root / key
+
+    def mirror(self, key):
+        return self.root / key
+
+    def put_file(self, local, key):
+        self.puts.append(key)
+
+
+def _sp500_lake(tmp_path, **status):
+    from tests.unit.sim.conftest import put_universe
+
+    key = "alphalab/backfills/crsp/dsp500list_v2/crsp/dsp500list_v2.parquet"
+    for rel, df in ((key, SP_INTERVALS), ("alphalab/master/id_map.parquet", SP_IDS),
+                    ("alphalab/master/calendar.parquet", pl.DataFrame({"date": CAL}))):
+        (tmp_path / rel).parent.mkdir(parents=True, exist_ok=True)
+        df.write_parquet(tmp_path / rel)
+    put_universe(tmp_path / "alphalab", "top3000", [(d, s) for d in CAL for s in range(1, 9)])
+    st = {"outcome": "published", "primary_key": key, "latest_covered_date": COVER.isoformat(),
+          "latest_is_lower_bound": False, **status}
+    return _Lake(tmp_path, st)
+
+
+def test_build_sp500_universe_writes_a_mask_the_store_serves_through_coverage(tmp_path):
+    import json
+
+    import pytest
+
+    from alphalab.build.universe import build_sp500_universe
+    from alphalab.sim.store import FeatureStore
+
+    lake = _sp500_lake(tmp_path)
+    _, paths = build_sp500_universe(lake, years=range(2014, 2016))
+    assert [p.name for p in paths] == ["year=2014.parquet", "year=2015.parquet"]
+    assert lake.puts[:2] == ["alphalab/universe/topsp500/year=2014.parquet",
+                             "alphalab/universe/topsp500/year=2014.meta.json"]
+    meta = json.loads((tmp_path / "alphalab/universe/topsp500/year=2015.meta.json").read_text())
+    assert meta["coverage_end"] == "2015-03-13" and meta["unmapped_member_sessions"] == 5 and "rule" not in meta
+
+    store = FeatureStore(tmp_path / "alphalab")
+    m = store.universe("TOPSP500", D(2015, 2, 10), D(2015, 2, 11), rule=RULE)  # not a ranked universe: no rule check
+    assert [c for c in m.columns[1:] if m[c].to_list() == [True, True]] == ["3", "8"]
+    assert m["1"].to_list() == [True, False] and m["2"].to_list() == [False, True]
+    assert store.universe("TOPSP500", D(2015, 3, 2), COVER)["8"].all()
+    with pytest.raises(ValueError, match=r"TOPSP500.*2015-03-16.*through 2015-03-13"):
+        store.universe("TOPSP500", D(2015, 3, 2), D(2015, 3, 16))
+
+
+def test_build_sp500_universe_needs_a_published_archive(tmp_path):
+    import pytest
+
+    from alphalab.build.universe import build_sp500_universe
+
+    for status in ({"outcome": "unavailable"}, {"latest_covered_date": None}, {"latest_is_lower_bound": True}):
+        with pytest.raises(ValueError):
+            build_sp500_universe(_sp500_lake(tmp_path, **status))

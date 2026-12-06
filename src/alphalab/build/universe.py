@@ -35,6 +35,14 @@ Conventions
   with no new confirmation). Membership still ends after the security's last panel row.
 * Every membership row carries ``source`` = ``SOURCE`` and ``available_at`` = 00:00 America/New_York (in UTC)
   of the rebalance date that started its membership period (the ranking uses data through the previous session).
+
+TOPSP500 (``build_sp500`` / ``build_sp500_universe``) is not ranked: it is the S&P 500 as CRSP records it, one
+interval per (permno, membership) with both ends inclusive (an addition effective on day D starts on D; the stock it
+replaces usually ends on the session before). Intervals are kept as CRSP records them. A member on session d has ``mbrstartdt <= d <= mbrenddt``; the permno maps to
+the ``sec_id`` its master ``id_map`` range gives on d (unmapped member sessions are dropped and counted). CRSP closes
+still-open memberships at the archive's last covered date, so no session after ``coverage_end`` has rows, and every
+year file's meta records ``coverage_end`` (``FeatureStore.universe`` refuses windows that run past it).
+``available_at`` = 00:00 America/New_York of the session (S&P announces changes before they take effect).
 """
 
 from __future__ import annotations
@@ -49,18 +57,24 @@ from typing import Literal
 import numpy as np
 import polars as pl
 
-from alphalab.build.master import UTC_US, _git_commit, avail_at
+from alphalab.build.equity_daily import _permno_sec
+from alphalab.build.master import FAR_FUTURE, UTC_US, _git_commit, avail_at
 from alphalab.lake.client import LakeClient, clear_etag
 
 log = logging.getLogger(__name__)
 
 PANEL_PREFIX = "alphalab/panel/equity_daily/"
 CALENDAR_KEY = "alphalab/master/calendar.parquet"
+ID_MAP_KEY = "alphalab/master/id_map.parquet"
 UPLOAD_PREFIX = "alphalab/universe/"
 DEFAULT_SIZES = (3000, 2000, 1000, 500, 200)
 OUTPUT_YEARS = range(2010, 2027)  # 2009 is warm-up only
 SOURCE = "alphalab_universe"
 SCHEMA = {"date": pl.Date, "sec_id": pl.Int64, "source": pl.String, "available_at": UTC_US}
+# TOPSP500: the CRSP S&P 500 membership archive; its status JSON names the published table and the last covered date
+SP500_STATUS_KEY = "alphalab/backfills/crsp/dsp500list_v2/_status.json"
+SP500_DIR = "topsp500"
+SP500_SOURCE = "crsp_dsp500list_v2"
 
 
 METRICS = ("adv20_dollar", "cap", "cap_adv")
@@ -338,15 +352,14 @@ def build_universes(
     return out
 
 
-def write_universes(
-    universes: dict[int, pl.DataFrame], client: LakeClient, rule: UniverseRule, inputs: dict, years=OUTPUT_YEARS
-) -> list[Path]:
-    """Write all outputs to the local mirror first, then upload every file to the same key."""
+def _write_years(frames: dict[str, tuple[pl.DataFrame, dict]], client: LakeClient, years) -> list[Path]:
+    """``frames``: directory under ``universe/`` -> (membership, meta). Write every year file and its meta JSON to the
+    local mirror first, then upload each to the same key."""
     commit, built_at = _git_commit(), dt.datetime.now(dt.timezone.utc).isoformat()
     paths: list[Path] = []
     uploads: list[tuple[Path, str]] = []
-    for n, df in universes.items():
-        prefix = f"{UPLOAD_PREFIX}top{n}/"
+    for name, (df, info) in frames.items():
+        prefix = f"{UPLOAD_PREFIX}{name}/"
         out_dir = client.local_path(prefix.rstrip("/"))
         out_dir.mkdir(parents=True, exist_ok=True)
         for year in years:
@@ -357,26 +370,21 @@ def write_universes(
             meta = out_dir / f"year={year}.meta.json"
             clear_etag(path), clear_etag(meta)  # rewritten locally: the mirrored ETags no longer describe them
             part.write_parquet(path)
-            meta.write_text(
-                json.dumps(
-                    {
-                        "size": n,
-                        "year": year,
-                        "rule": rule_meta(rule),
-                        "inputs": inputs,
-                        "rows": part.height,
-                        "sessions": part["date"].n_unique(),
-                        "git_commit": commit,
-                        "built_at": built_at,
-                    },
-                    indent=2,
-                )
-            )
+            stats = {"year": year, "rows": part.height, "sessions": part["date"].n_unique()}
+            meta.write_text(json.dumps({**info, **stats, "git_commit": commit, "built_at": built_at}, indent=2))
             paths.append(path)
             uploads += [(path, prefix + path.name), (meta, prefix + meta.name)]
     for local, key in uploads:
         client.put_file(local, key)
     return paths
+
+
+def write_universes(
+    universes: dict[int, pl.DataFrame], client: LakeClient, rule: UniverseRule, inputs: dict, years=OUTPUT_YEARS
+) -> list[Path]:
+    """Write all outputs to the local mirror first, then upload every file to the same key."""
+    frames = {f"top{n}": (df, {"size": n, "rule": rule_meta(rule), "inputs": inputs}) for n, df in universes.items()}
+    return _write_years(frames, client, years)
 
 
 def build_universe(
@@ -390,3 +398,66 @@ def build_universe(
     universes = build_universes(panel, calendar, sizes, rule)
     paths = write_universes(universes, client, rule, {"panel": PANEL_PREFIX, "calendar": CALENDAR_KEY})
     return universes, paths
+
+
+def build_sp500(
+    intervals: pl.DataFrame, id_map: pl.DataFrame, calendar: list[dt.date], coverage_end: dt.date
+) -> tuple[pl.DataFrame, int]:
+    """Daily TOPSP500 membership (``SCHEMA``) and the number of member sessions dropped because their permno maps to
+    no ``sec_id`` on the session. ``intervals``: permno, mbrstartdt, mbrenddt (inclusive; a null end is open)."""
+    bad = intervals.filter(
+        pl.col("permno").is_null() | pl.col("mbrstartdt").is_null() | (pl.col("mbrenddt") < pl.col("mbrstartdt"))
+    )
+    if bad.height:
+        raise ValueError(f"{bad.height} S&P 500 intervals have a null permno or start, or end before they start")
+    sessions = pl.Series("date", [d for d in calendar if d <= coverage_end], dtype=pl.Date).sort()
+    cal = sessions.to_frame().with_row_index("idx").with_columns(pl.col("idx").cast(pl.Int64))
+    ends = intervals.select(
+        pl.min_horizontal(pl.col("mbrenddt").cast(pl.Date).fill_null(FAR_FUTURE), pl.lit(coverage_end)).alias("end")
+    )["end"]
+    spans = intervals.select(
+        pl.col("permno").cast(pl.Int64),
+        # session positions [lo, hi): the first session on or after the start, through the last on or before the end
+        lo=sessions.search_sorted(intervals["mbrstartdt"].cast(pl.Date), side="left").cast(pl.Int64),
+        hi=sessions.search_sorted(ends, side="right").cast(pl.Int64),
+    ).filter(pl.col("hi") > pl.col("lo"))
+    rows = (
+        spans.select("permno", pl.int_ranges("lo", "hi").alias("idx"))
+        .explode("idx")
+        .join(cal, on="idx")
+        .select("permno", "date")
+    )
+    mapped = _permno_sec(rows, id_map)
+    unmapped = mapped["sec_id"].null_count()
+    out = (
+        mapped.drop_nulls("sec_id")
+        .select("date", pl.col("sec_id").cast(pl.Int64))
+        .unique()
+        .sort("date", "sec_id")
+        .select("date", "sec_id", pl.lit(SP500_SOURCE).alias("source"), avail_at("date"))
+    )
+    return out, unmapped
+
+
+def build_sp500_universe(client: LakeClient, years=OUTPUT_YEARS) -> tuple[pl.DataFrame, list[Path]]:
+    """Build ``universe/topsp500/`` from the published CRSP S&P 500 membership archive (its status JSON names the
+    table and the last covered date)."""
+    status = client.read_json(SP500_STATUS_KEY)
+    if not status or status.get("outcome") != "published" or not status.get("latest_covered_date"):
+        raise ValueError(f"{SP500_STATUS_KEY} does not describe a published S&P 500 membership archive")
+    if status.get("latest_is_lower_bound"):
+        raise ValueError(f"{SP500_STATUS_KEY}: the last covered date is only a lower bound")
+    key, coverage_end = status["primary_key"], dt.date.fromisoformat(status["latest_covered_date"])
+    intervals = pl.read_parquet(client.mirror(key), columns=["permno", "mbrstartdt", "mbrenddt"])
+    id_map = pl.read_parquet(client.mirror(ID_MAP_KEY))
+    calendar = pl.read_parquet(client.mirror(CALENDAR_KEY))["date"].sort().to_list()
+    members, unmapped = build_sp500(intervals, id_map, calendar, coverage_end)
+    log.info("TOPSP500 through %s: %d member sessions, %d unmapped", coverage_end, members.height, unmapped)
+    info = {
+        "universe": "TOPSP500",
+        "source": SP500_SOURCE,
+        "coverage_end": coverage_end.isoformat(),
+        "unmapped_member_sessions": unmapped,
+        "inputs": {"intervals": key, "status": SP500_STATUS_KEY, "id_map": ID_MAP_KEY, "calendar": CALENDAR_KEY},
+    }
+    return members, _write_years({SP500_DIR: (members, info)}, client, years)
