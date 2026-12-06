@@ -200,6 +200,7 @@ _PCR = re.compile(r"^pcr_(oi|vol)_(all|\d+)$")
 _RP = re.compile(r"^rp_(css|ess|nip)_([a-z0-9_]+)$")
 _BE = re.compile(r"^(call|put|option)_breakeven_(\d+)$")
 _FWD = re.compile(r"^forward_price_(\d+)$")
+_SKEW = re.compile(r"^implied_volatility_mean_skew_(\d+)$")
 
 
 def _pv13_recipe(fid: str) -> dict | None:
@@ -222,6 +223,8 @@ def _built_recipe(fid: str) -> tuple[str, dict] | None:
             return "option_hv", {"kind": m.group(1), "window": int(m.group(2))}
         if m := _PCR.match(fid):
             return "option_pcr", {"measure": m.group(1), "tenor": m.group(2)}
+        if m := _SKEW.match(fid):
+            return "option_skew", {"tenor": int(m.group(1))}
     if fid in OPT9_FIELDS:
         if m := _PCR.match(fid):
             return "option_pcr", {"measure": m.group(1), "tenor": m.group(2)}
@@ -264,7 +267,8 @@ def seed_field_map(catalog_csv: Path, ibes_measures: set[str],
                 family, params = "compustat_item", {"table": m["table"], "item": m["item"]}
             elif ds in ("option8", "option9", "news18") and (rec := _built_recipe(fid)):
                 family, params = rec
-                history = ("history_only",) if ds == "news18" else ()  # RavenPack ends with the WRDS archive
+                # RavenPack ends with the WRDS archive; the skew's per-contract quotes cover 2019-2023 only
+                history = ("history_only",) if ds == "news18" or family == "option_skew" else ()
             elif ds == "pv13" and kind == "GROUP" and (rec := _pv13_recipe(fid)):
                 family, params = "pv13_group", rec
             elif ds == "model51" and (mt := _RISK.match(fid)):
