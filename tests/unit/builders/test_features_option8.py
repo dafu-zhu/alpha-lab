@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import datetime as dt
 import io
+import os
 import subprocess
 import sys
 from unittest import mock
@@ -17,6 +18,7 @@ from alphalab.build.features_option8 import (
     OM_PREFIX,
     SKEW_FIELDS,
     _BKEYS,
+    build_features_option8,
     combine_brackets,
     hv_fields,
     iv_fields,
@@ -331,9 +333,32 @@ def test_cli_passes_the_skew_memory_settings_to_option8_only():
         cli._run_subcommand(["build", "features", "--dataset", "pv1", "--workers", "1"])
 
 
-def test_cli_sets_the_allocator_option_before_polars_loads():
-    # jemalloc reads _RJEM_MALLOC_CONF once, when polars loads: the CLI module must set it without importing polars
-    code = ("import os, sys; os.environ.pop('_RJEM_MALLOC_CONF', None); import alphalab.cli; "
-            "print('polars' in sys.modules, os.environ['_RJEM_MALLOC_CONF'])")
-    out = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, check=True).stdout.split()
-    assert out[0] == "False" and "dirty_decay_ms:0" in out[1]
+@pytest.mark.parametrize("bad", [{"workers": 0}, {"skew_buckets": 0}, {"skew_chunk_rows": 0}])
+def test_build_rejects_a_non_positive_memory_setting_before_reading_anything(bad):
+    client = mock.Mock()
+    with pytest.raises(ValueError, match="must be >= 1"):  # even when no skew field is asked for
+        build_features_option8(client, range(2021, 2022), {IV_FIELDS[0]}, **bad)
+    client.mirror.assert_not_called()
+
+
+@pytest.mark.parametrize("shell,dotenv,want", [
+    (None, None, None),  # the CLI default
+    (None, "background_thread:false", "background_thread:false"),  # .env can set it
+    ("dirty_decay_ms:5", "background_thread:false", "dirty_decay_ms:5"),  # a shell or systemd value beats .env
+])
+def test_cli_sets_the_allocator_option_before_polars_loads(tmp_path, shell, dotenv, want):
+    # jemalloc reads _RJEM_MALLOC_CONF once, when polars loads: the CLI module must set it without importing polars.
+    # Under ``python -c`` load_dotenv looks for .env from the working directory, so tmp_path stands in for the repo.
+    env = {k: v for k, v in os.environ.items() if k != "_RJEM_MALLOC_CONF"}
+    if shell is not None:
+        env["_RJEM_MALLOC_CONF"] = shell
+    if dotenv is not None:
+        (tmp_path / ".env").write_text(f"_RJEM_MALLOC_CONF={dotenv}\n")
+    code = "import os, sys; import alphalab.cli; print('polars' in sys.modules, os.environ['_RJEM_MALLOC_CONF'])"
+    out = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, check=True, env=env,
+                         cwd=tmp_path).stdout.split()
+    assert out[0] == "False"
+    if want is None:  # muzzy_decay_ms:0 is what turns off polars' default of keeping freed memory forever
+        assert {"dirty_decay_ms:0", "muzzy_decay_ms:0"} <= set(out[1].split(","))
+    else:
+        assert out[1] == want

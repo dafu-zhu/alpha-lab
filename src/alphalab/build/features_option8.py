@@ -300,6 +300,12 @@ def hv_fields(dates: list[dt.date], ret: np.ndarray, high: np.ndarray, low: np.n
     return out
 
 
+def _check_memory_settings(workers: int, chunk_rows: int, buckets: int) -> None:
+    if workers < 1 or chunk_rows < 1 or buckets < 1:
+        raise ValueError(f"workers, skew chunk rows and skew buckets must be >= 1 "
+                         f"(got {workers}, {chunk_rows}, {buckets})")
+
+
 def skew_year(client: LakeClient, year: int, id_map: pl.DataFrame, tenors: tuple[int, ...] = IV_TENORS,
               moneyness: tuple[float, ...] = SKEW_MONEYNESS, workers: int = SKEW_WORKERS,
               chunk_rows: int = SKEW_CHUNK_ROWS, buckets: int = SKEW_BUCKETS) -> pl.DataFrame | None:
@@ -307,8 +313,7 @@ def skew_year(client: LakeClient, year: int, id_map: pl.DataFrame, tenors: tuple
     without that archive. ``workers`` parts stream through memory at a time (no mirror copy), each in ``chunk_rows``
     row slices; the slices' bracket partials go to a temporary directory and are combined in ``buckets`` secid
     buckets."""
-    if workers < 1 or chunk_rows < 1 or buckets < 1:
-        raise ValueError(f"workers, chunk_rows and buckets must be >= 1 (got {workers}, {chunk_rows}, {buckets})")
+    _check_memory_settings(workers, chunk_rows, buckets)
     keys = [k.key for k in client.list_keys(f"{OM_PREFIX}opprcd_slim{year}/") if k.key.endswith(".parquet")]
     spot_keys = [k.key for k in client.list_keys(f"{OM_PREFIX}secprd{year}/") if k.key.endswith(".parquet")]
     if not keys or not spot_keys:
@@ -342,11 +347,13 @@ def build_features_option8(client: LakeClient, years: range = DEFAULT_YEARS, fie
                            workers: int = SKEW_WORKERS, skew_buckets: int = SKEW_BUCKETS,
                            skew_chunk_rows: int = SKEW_CHUNK_ROWS) -> list[str]:
     """Build option8 into the local mirror year by year, uploading every file written to the same key. ``workers``,
-    ``skew_buckets`` and ``skew_chunk_rows`` bound the skew build's memory (see ``skew_year``)."""
+    ``skew_buckets`` and ``skew_chunk_rows`` bound the skew build's memory (see ``skew_year``); they are checked
+    before anything is read, even when no skew field is built."""
     want = [f for f in FIELDS if fields is None or f in fields]
     unknown = sorted(set(fields or ()) - set(FIELDS))
     if unknown:
         raise ValueError(f"not option8 fields: {', '.join(unknown)}")
+    _check_memory_settings(workers, skew_chunk_rows, skew_buckets)
     client.mirror(ID_MAP_KEY)
     id_map = pl.read_parquet(client.local_path(ID_MAP_KEY))
     out_root = client.local_path(UPLOAD_PREFIX.rstrip("/"))
