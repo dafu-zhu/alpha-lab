@@ -10,11 +10,29 @@ from dataclasses import replace
 from pathlib import Path
 
 from alphalab.fields.field_map import FIELD_MAP_PATH, FieldSpec, dump_field_map, load_field_map
+from alphalab.sim.settings import CONFIG_DIR
 
 IBES_MEASURES = {"EPS", "BPS", "CPS", "CPX", "CSH", "DPS", "EBI", "EBS", "EBT", "ENT", "FFO", "GPS", "GRM",
                  "NAV", "NDT", "NET", "OPR", "PRE", "ROA", "ROE", "SAL"}
 
-M3_DATASETS = ("fundamental6", "analyst4", "model51")
+M3_DATASETS = ("fundamental6", "analyst4", "model51", "fundamental2", "option8", "option9", "news18")
+FND2_MAP_PATH = CONFIG_DIR / "fnd2_compustat.yaml"
+
+
+def load_fnd2_xbrl() -> dict[str, str]:
+    """fundamental2 id -> freq (a | q) of the fields ``build/features_fnd2`` builds from SEC companyfacts."""
+    from alphalab.build.features_fnd2 import load_config
+
+    return {fid: r.freq for fid, r in load_config().items()}
+
+
+def load_fnd2_map(path: Path = FND2_MAP_PATH) -> dict[str, dict]:
+    """fundamental2 id -> {table, item, match}: the as-reported footnote fields that equal a Compustat item."""
+    import yaml
+
+    if not path.exists():
+        return {}
+    return yaml.safe_load(path.read_text(encoding="utf-8")) or {}
 
 TOKEN_MAP = {"eps": "EPS", "epsr": "GPS", "ptp": "PRE", "netprofit": "NET", "ebit": "EBI", "ebitda": "EBT",
              "bvps": "BPS", "netdebt": "NDT", "capex": "CPX", "cfps": "CPS", "dps": "DPS", "sales": "SAL",
@@ -176,8 +194,48 @@ def _fundamental(fid: str, kind: str, snap: dict[str, set[str]]) -> tuple[str, d
     return "brain_only", {}
 
 
+_IV = re.compile(r"^implied_volatility_(call|put|mean)_(\d+)$")
+_HV = re.compile(r"^(historical|parkinson)_volatility_(\d+)$")
+_PCR = re.compile(r"^pcr_(oi|vol)_(all|\d+)$")
+_RP = re.compile(r"^rp_(css|ess|nip)_([a-z0-9_]+)$")
+_BE = re.compile(r"^(call|put|option)_breakeven_(\d+)$")
+_FWD = re.compile(r"^forward_price_(\d+)$")
+
+
+def _built_recipe(fid: str) -> tuple[str, dict] | None:
+    """Recipe of an option8 / option9 / news18 id that its builder produces (None: not built yet)."""
+    from alphalab.build.features_news18 import FIELDS as RP_FIELDS
+    from alphalab.build.features_news18 import MEAN_FIELDS
+    from alphalab.build.features_option8 import FIELDS as OPT_FIELDS
+    from alphalab.build.features_option9 import FIELDS as OPT9_FIELDS
+
+    if fid in OPT_FIELDS:
+        if m := _IV.match(fid):
+            return "option_iv", {"side": m.group(1), "tenor": int(m.group(2))}
+        if m := _HV.match(fid):
+            return "option_hv", {"kind": m.group(1), "window": int(m.group(2))}
+        if m := _PCR.match(fid):
+            return "option_pcr", {"measure": m.group(1), "tenor": m.group(2)}
+    if fid in OPT9_FIELDS:
+        if m := _PCR.match(fid):
+            return "option_pcr", {"measure": m.group(1), "tenor": m.group(2)}
+        if m := _BE.match(fid):
+            return "option_breakeven", {"side": m.group(1), "tenor": int(m.group(2))}
+        if m := _FWD.match(fid):
+            return "option_forward", {"tenor": int(m.group(1))}
+    if fid in RP_FIELDS:
+        if m := _RP.match(fid):
+            return "ravenpack", {"score": m.group(1), "group": m.group(2)}
+        if fid in MEAN_FIELDS:
+            return "ravenpack", {"score": "mean", "group": fid}
+    return None
+
+
 def seed_field_map(catalog_csv: Path, ibes_measures: set[str],
-                   snapshot_items: dict[str, set[str]]) -> dict[str, FieldSpec]:
+                   snapshot_items: dict[str, set[str]], fnd2_map: dict[str, dict] | None = None,
+                   fnd2_xbrl: dict[str, str] | None = None) -> dict[str, FieldSpec]:
+    fnd2 = load_fnd2_map() if fnd2_map is None else fnd2_map
+    xbrl = load_fnd2_xbrl() if fnd2_xbrl is None else fnd2_xbrl
     out: dict[str, FieldSpec] = {}
     with open(catalog_csv, newline="", encoding="utf-8") as f:
         for row in csv.DictReader(f):
@@ -192,6 +250,15 @@ def seed_field_map(catalog_csv: Path, ibes_measures: set[str],
                 history = ()  # Compustat-backed, like fundamental6
             elif ds == "analyst4" and kind == "MATRIX":
                 family, params = _analyst(fid, row.get("description") or "", ibes_measures)
+            elif ds == "fundamental2" and kind == "MATRIX" and fid in xbrl:
+                # the XBRL route wins over a Compustat match: BRAIN shows the as-reported value from its filing
+                family, params = "xbrl_fact", {"freq": xbrl[fid]}
+            elif ds == "fundamental2" and kind == "MATRIX" and (m := fnd2.get(fid)) \
+                    and m["item"] in snapshot_items.get(m["table"], set()):
+                family, params = "compustat_item", {"table": m["table"], "item": m["item"]}
+            elif ds in ("option8", "option9", "news18") and (rec := _built_recipe(fid)):
+                family, params = rec
+                history = ("history_only",) if ds == "news18" else ()  # RavenPack ends with the WRDS archive
             elif ds == "model51" and (mt := _RISK.match(fid)):
                 family = "risk"
                 kind_ = _RISK_KIND[mt.group(1)]

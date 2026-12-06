@@ -1,0 +1,559 @@
+# fundamental2 (BRAIN 'Report Footnotes', as-reported XBRL) fields built from SEC companyfacts by
+# src/alphalab/build/features_fnd2.py (`alab build features --dataset fundamental2`); the rules are in its docstring.
+#
+# Format, one entry per BRAIN field id:
+#   <field id>:
+#     freq: a | q   a = annual: 10-K/20-F/40-F facts lasting 330-380 days, or instants;
+#                   q = quarterly: 3-month facts or instants from 10-Q/10-K (YTD differencing, Q4 = FY - 9M)
+#     tags: [...]   us-gaap concepts in priority order: per filing and period the first tag reported wins
+#
+# Fields: the non-dimensional fundamental2 fields whose definition maps to a us-gaap concept reported by a large share
+# of TOP3000 names in companyfacts (2022 scoping, 2026-12-05; curated 2026-12-05). The first tag is the field's own
+# concept; a later tag is a documented successor (ASC 842 lease maturities, ASU 2016-18 restricted cash, the 2023
+# treasury-share split), a parent-only / disposal-group variant of the same line, or the classified-balance-sheet
+# current tag of an unclassified total, kept only where the values agree on filings reporting both (or, for the
+# successors, continue the old tag's level). The FX-translation OCI and share-based compensation lists are
+# probe-validated (_a FX and _q stock-comp fields; their siblings reuse the same lists). Dimensional fields
+# (fair-value hierarchy levels) need the SEC Financial Statement and Notes data sets.
+accrued_liabilities_total:
+  freq: a
+  tags:
+    - AccruedLiabilitiesCurrentAndNoncurrent
+    - AccruedLiabilitiesCurrent  # classified balance sheets
+accumulated_depreciation_depletion_amortization_ppne:
+  freq: a
+  tags:
+    - AccumulatedDepreciationDepletionAndAmortizationPropertyPlantAndEquipment
+allocated_sbp_expense_total:
+  freq: a
+  tags:
+    - ShareBasedCompensation
+    - AllocatedShareBasedCompensationExpense  # same expense, other statement tag
+business_acquisition_payments_net:
+  freq: a
+  tags:
+    - PaymentsToAcquireBusinessesNetOfCashAcquired
+current_accrued_liabilities:
+  freq: a
+  tags:
+    - AccruedLiabilitiesCurrent
+current_federal_tax_expense_amount:
+  freq: a
+  tags:
+    - CurrentFederalTaxExpenseBenefit
+deferred_tax_assets_valuation_allowance_value:
+  freq: a
+  tags:
+    - DeferredTaxAssetsValuationAllowance
+effective_tax_rate_continuing_ops:
+  freq: a
+  tags:
+    - EffectiveIncomeTaxRateContinuingOperations
+fn_accrued_liab_a:
+  freq: a
+  tags:
+    - AccruedLiabilitiesCurrentAndNoncurrent
+    - AccruedLiabilitiesCurrent  # classified balance sheets
+fn_accrued_liab_curr_a:
+  freq: a
+  tags:
+    - AccruedLiabilitiesCurrent
+fn_accrued_liab_curr_q:
+  freq: q
+  tags:
+    - AccruedLiabilitiesCurrent
+fn_accrued_liab_q:
+  freq: q
+  tags:
+    - AccruedLiabilitiesCurrentAndNoncurrent
+    - AccruedLiabilitiesCurrent  # classified balance sheets
+fn_accum_depr_depletion_and_amortization_ppne_a:
+  freq: a
+  tags:
+    - AccumulatedDepreciationDepletionAndAmortizationPropertyPlantAndEquipment
+fn_accum_depr_depletion_and_amortization_ppne_q:
+  freq: q
+  tags:
+    - AccumulatedDepreciationDepletionAndAmortizationPropertyPlantAndEquipment
+fn_accum_oth_income_loss_net_of_tax_a:
+  freq: a
+  tags:
+    - AccumulatedOtherComprehensiveIncomeLossNetOfTax
+fn_accum_oth_income_loss_net_of_tax_q:
+  freq: q
+  tags:
+    - AccumulatedOtherComprehensiveIncomeLossNetOfTax
+fn_allocated_share_based_compensation_expense_a:
+  freq: a
+  tags:
+    - AllocatedShareBasedCompensationExpense
+    - ShareBasedCompensation
+fn_allocated_share_based_compensation_expense_q:
+  freq: q
+  tags:
+    - AllocatedShareBasedCompensationExpense
+    - ShareBasedCompensation
+fn_allowance_for_doubtful_accounts_receivable_q:
+  freq: q
+  tags:
+    - AllowanceForDoubtfulAccountsReceivable
+    - AllowanceForDoubtfulAccountsReceivableCurrent  # classified balance sheets
+fn_amortization_of_intangible_assets_a:
+  freq: a
+  tags:
+    - AmortizationOfIntangibleAssets
+fn_amortization_of_intangible_assets_q:
+  freq: q
+  tags:
+    - AmortizationOfIntangibleAssets
+fn_antidilutive_securities_excl_from_eps_a:
+  freq: a
+  tags:
+    - AntidilutiveSecuritiesExcludedFromComputationOfEarningsPerShareAmount
+fn_antidilutive_securities_excl_from_eps_q:
+  freq: q
+  tags:
+    - AntidilutiveSecuritiesExcludedFromComputationOfEarningsPerShareAmount
+fn_comp_options_exercisable_number_q:
+  freq: q
+  tags:
+    - ShareBasedCompensationArrangementByShareBasedPaymentAwardOptionsExercisableNumber
+fn_comp_options_exercisable_weighted_avg_q:
+  freq: q
+  tags:
+    - ShareBasedCompensationArrangementByShareBasedPaymentAwardOptionsExercisableWeightedAverageExercisePrice
+fn_comp_options_exercises_weighted_avg_a:
+  freq: a
+  tags:
+    - ShareBasedCompensationArrangementsByShareBasedPaymentAwardOptionsExercisesInPeriodWeightedAverageExercisePrice
+fn_comp_options_out_intrinsic_value_a:
+  freq: a
+  tags:
+    - ShareBasedCompensationArrangementByShareBasedPaymentAwardOptionsOutstandingIntrinsicValue
+fn_comp_options_out_number_a:
+  freq: a
+  tags:
+    - ShareBasedCompensationArrangementByShareBasedPaymentAwardOptionsOutstandingNumber
+fn_comp_options_out_number_q:
+  freq: q
+  tags:
+    - ShareBasedCompensationArrangementByShareBasedPaymentAwardOptionsOutstandingNumber
+fn_comp_options_out_weighted_avg_a:
+  freq: a
+  tags:
+    - ShareBasedCompensationArrangementByShareBasedPaymentAwardOptionsOutstandingWeightedAverageExercisePrice
+fn_comp_options_out_weighted_avg_q:
+  freq: q
+  tags:
+    - ShareBasedCompensationArrangementByShareBasedPaymentAwardOptionsOutstandingWeightedAverageExercisePrice
+fn_comprehensive_income_net_of_tax_a:
+  freq: a
+  tags:
+    - ComprehensiveIncomeNetOfTax
+fn_comprehensive_income_net_of_tax_q:
+  freq: q
+  tags:
+    - ComprehensiveIncomeNetOfTax
+fn_def_income_tax_expense_a:
+  freq: a
+  tags:
+    - DeferredIncomeTaxExpenseBenefit
+fn_def_tax_assets_net_a:
+  freq: a
+  tags:
+    - DeferredTaxAssetsNet
+fn_def_tax_assets_net_q:
+  freq: q
+  tags:
+    - DeferredTaxAssetsNet
+fn_def_tax_liab_a:
+  freq: a
+  tags:
+    - DeferredIncomeTaxLiabilitiesNet
+fn_eff_income_tax_rate_continuing_operations_a:
+  freq: a
+  tags:
+    - EffectiveIncomeTaxRateContinuingOperations
+fn_eff_income_tax_rate_continuing_operations_q:
+  freq: q
+  tags:
+    - EffectiveIncomeTaxRateContinuingOperations
+fn_effect_of_exchange_rate_on_cash_and_equiv_a:
+  freq: a
+  tags:
+    - EffectOfExchangeRateOnCashAndCashEquivalents
+    - EffectOfExchangeRateOnCashCashEquivalentsRestrictedCashAndRestrictedCashEquivalents  # ASU 2016-18 successor
+    - EffectOfExchangeRateOnCashCashEquivalentsRestrictedCashAndRestrictedCashEquivalentsIncludingDisposalGroupAndDiscontinuedOperations  # incl. disposal groups
+fn_effect_of_exchange_rate_on_cash_and_equiv_q:
+  freq: q
+  tags:
+    - EffectOfExchangeRateOnCashAndCashEquivalents
+    - EffectOfExchangeRateOnCashCashEquivalentsRestrictedCashAndRestrictedCashEquivalents  # ASU 2016-18 successor
+    - EffectOfExchangeRateOnCashCashEquivalentsRestrictedCashAndRestrictedCashEquivalentsIncludingDisposalGroupAndDiscontinuedOperations  # incl. disposal groups
+fn_employee_related_liab_a:
+  freq: a
+  tags:
+    - EmployeeRelatedLiabilitiesCurrent
+fn_employee_related_liab_q:
+  freq: q
+  tags:
+    - EmployeeRelatedLiabilitiesCurrent
+fn_finite_lived_intangible_assets_gross_a:
+  freq: a
+  tags:
+    - FiniteLivedIntangibleAssetsGross
+fn_finite_lived_intangible_assets_gross_q:
+  freq: q
+  tags:
+    - FiniteLivedIntangibleAssetsGross
+fn_finite_lived_intangible_assets_net_a:
+  freq: a
+  tags:
+    - FiniteLivedIntangibleAssetsNet
+fn_finite_lived_intangible_assets_net_q:
+  freq: q
+  tags:
+    - FiniteLivedIntangibleAssetsNet
+fn_goodwill_acquired_during_period_a:
+  freq: a
+  tags:
+    - GoodwillAcquiredDuringPeriod
+fn_income_from_equity_investments_a:
+  freq: a
+  tags:
+    - IncomeLossFromEquityMethodInvestments
+fn_income_from_equity_investments_q:
+  freq: q
+  tags:
+    - IncomeLossFromEquityMethodInvestments
+fn_income_tax_expense_a:
+  freq: a
+  tags:
+    - IncomeTaxExpenseBenefit
+fn_income_tax_expense_q:
+  freq: q
+  tags:
+    - IncomeTaxExpenseBenefit
+fn_income_taxes_paid_a:
+  freq: a
+  tags:
+    - IncomeTaxesPaidNet
+fn_incremental_shares_attributable_to_share_based_payment_a:
+  freq: a
+  tags:
+    - IncrementalCommonSharesAttributableToShareBasedPaymentArrangements
+fn_incremental_shares_attributable_to_share_based_payment_q:
+  freq: q
+  tags:
+    - IncrementalCommonSharesAttributableToShareBasedPaymentArrangements
+fn_intangible_assets_accum_amort_a:
+  freq: a
+  tags:
+    - FiniteLivedIntangibleAssetsAccumulatedAmortization
+fn_intangible_assets_accum_amort_q:
+  freq: q
+  tags:
+    - FiniteLivedIntangibleAssetsAccumulatedAmortization
+fn_interest_paid_net_a:
+  freq: a
+  tags:
+    - InterestPaidNet
+fn_interest_paid_net_q:
+  freq: q
+  tags:
+    - InterestPaidNet
+fn_interest_payable_a:
+  freq: a
+  tags:
+    - InterestPayableCurrent
+fn_new_shares_options_a:
+  freq: a
+  tags:
+    - StockIssuedDuringPeriodSharesStockOptionsExercised
+fn_op_lease_min_pay_due_a:
+  freq: a
+  tags:
+    - OperatingLeasesFutureMinimumPaymentsDue
+    - LesseeOperatingLeaseLiabilityPaymentsDue  # ASC 842 successor
+fn_op_lease_min_pay_due_after_5y_a:
+  freq: a
+  tags:
+    - OperatingLeasesFutureMinimumPaymentsDueThereafter
+    - LesseeOperatingLeaseLiabilityPaymentsDueAfterYearFive  # ASC 842 successor
+fn_op_lease_min_pay_due_in_2y_a:
+  freq: a
+  tags:
+    - OperatingLeasesFutureMinimumPaymentsDueInTwoYears
+    - LesseeOperatingLeaseLiabilityPaymentsDueYearTwo  # ASC 842 successor
+fn_op_lease_min_pay_due_in_3y_a:
+  freq: a
+  tags:
+    - OperatingLeasesFutureMinimumPaymentsDueInThreeYears
+    - LesseeOperatingLeaseLiabilityPaymentsDueYearThree  # ASC 842 successor
+fn_op_lease_min_pay_due_in_4y_a:
+  freq: a
+  tags:
+    - OperatingLeasesFutureMinimumPaymentsDueInFourYears
+    - LesseeOperatingLeaseLiabilityPaymentsDueYearFour  # ASC 842 successor
+fn_op_lease_min_pay_due_in_5y_a:
+  freq: a
+  tags:
+    - OperatingLeasesFutureMinimumPaymentsDueInFiveYears
+    - LesseeOperatingLeaseLiabilityPaymentsDueYearFive  # ASC 842 successor
+fn_oth_income_loss_fx_transaction_and_tax_translation_adj_a:
+  freq: a
+  tags:
+    - OtherComprehensiveIncomeLossForeignCurrencyTransactionAndTranslationAdjustmentNetOfTax
+    - OtherComprehensiveIncomeForeignCurrencyTransactionAndTranslationAdjustmentNetOfTaxPortionAttributableToParent
+    - OtherComprehensiveIncomeForeignCurrencyTransactionAndTranslationGainLossArisingDuringPeriodNetOfTax
+    - OtherComprehensiveIncomeForeignCurrencyTransactionAndTranslationAdjustmentNetOfTaxPeriodIncreaseDecrease
+    - OtherComprehensiveIncomeLossForeignCurrencyTransactionAndTranslationAdjustmentBeforeTax
+fn_oth_income_loss_fx_transaction_and_tax_translation_adj_q:
+  freq: q
+  tags:
+    - OtherComprehensiveIncomeLossForeignCurrencyTransactionAndTranslationAdjustmentNetOfTax
+    - OtherComprehensiveIncomeForeignCurrencyTransactionAndTranslationAdjustmentNetOfTaxPortionAttributableToParent
+    - OtherComprehensiveIncomeForeignCurrencyTransactionAndTranslationGainLossArisingDuringPeriodNetOfTax
+    - OtherComprehensiveIncomeForeignCurrencyTransactionAndTranslationAdjustmentNetOfTaxPeriodIncreaseDecrease
+    - OtherComprehensiveIncomeLossForeignCurrencyTransactionAndTranslationAdjustmentBeforeTax
+fn_oth_income_loss_net_of_tax_a:
+  freq: a
+  tags:
+    - OtherComprehensiveIncomeLossNetOfTax
+    - OtherComprehensiveIncomeLossNetOfTaxPortionAttributableToParent  # parent-only variant
+fn_oth_income_loss_net_of_tax_q:
+  freq: q
+  tags:
+    - OtherComprehensiveIncomeLossNetOfTax
+    - OtherComprehensiveIncomeLossNetOfTaxPortionAttributableToParent  # parent-only variant
+fn_payments_for_repurchase_of_common_stock_a:
+  freq: a
+  tags:
+    - PaymentsForRepurchaseOfCommonStock
+fn_payments_to_acquire_businesses_net_of_cash_acquired_a:
+  freq: a
+  tags:
+    - PaymentsToAcquireBusinessesNetOfCashAcquired
+fn_ppne_gross_a:
+  freq: a
+  tags:
+    - PropertyPlantAndEquipmentGross
+fn_ppne_gross_q:
+  freq: q
+  tags:
+    - PropertyPlantAndEquipmentGross
+fn_proceeds_from_issuance_of_common_stock_a:
+  freq: a
+  tags:
+    - ProceedsFromIssuanceOfCommonStock
+fn_proceeds_from_lt_debt_a:
+  freq: a
+  tags:
+    - ProceedsFromIssuanceOfLongTermDebt
+fn_proceeds_from_stock_options_exercised_a:
+  freq: a
+  tags:
+    - ProceedsFromStockOptionsExercised
+fn_profit_loss_a:
+  freq: a
+  tags:
+    - ProfitLoss
+fn_profit_loss_q:
+  freq: q
+  tags:
+    - ProfitLoss
+fn_repayments_of_lt_debt_a:
+  freq: a
+  tags:
+    - RepaymentsOfLongTermDebt
+fn_treasury_stock_shares_a:
+  freq: a
+  tags:
+    - TreasuryStockShares
+    - TreasuryStockCommonShares  # 2023 taxonomy successor (common shares)
+fn_treasury_stock_shares_q:
+  freq: q
+  tags:
+    - TreasuryStockShares
+    - TreasuryStockCommonShares  # 2023 taxonomy successor (common shares)
+fn_unrecognized_tax_benefits_a:
+  freq: a
+  tags:
+    - UnrecognizedTaxBenefits
+fnd2_a_curritxexp:
+  freq: a
+  tags:
+    - CurrentIncomeTaxExpenseBenefit
+fnd2_a_dfdtxava:
+  freq: a
+  tags:
+    - DeferredTaxAssetsValuationAllowance
+fnd2_a_fedstyitxrt:
+  freq: a
+  tags:
+    - EffectiveIncomeTaxRateReconciliationAtFederalStatutoryIncomeTaxRate
+fnd2_a_flintasamt1expay5:
+  freq: a
+  tags:
+    - FiniteLivedIntangibleAssetsAmortizationExpenseAfterYearFive
+fnd2_a_flintasamt1expnext12m:
+  freq: a
+  tags:
+    - FiniteLivedIntangibleAssetsAmortizationExpenseNextTwelveMonths
+fnd2_a_flintasamt1expy5:
+  freq: a
+  tags:
+    - FiniteLivedIntangibleAssetsAmortizationExpenseYearFive
+fnd2_a_flintasamt1expyfour:
+  freq: a
+  tags:
+    - FiniteLivedIntangibleAssetsAmortizationExpenseYearFour
+fnd2_a_flintasamt1expythree:
+  freq: a
+  tags:
+    - FiniteLivedIntangibleAssetsAmortizationExpenseYearThree
+fnd2_a_flintasamt1expytwo:
+  freq: a
+  tags:
+    - FiniteLivedIntangibleAssetsAmortizationExpenseYearTwo
+fnd2_a_gsles1xtinguishmentofd:
+  freq: a
+  tags:
+    - GainsLossesOnExtinguishmentOfDebt
+fnd2_a_gwllimrml:
+  freq: a
+  tags:
+    - GoodwillImpairmentLoss
+fnd2_a_ltrmdmrepoplay5:
+  freq: a
+  tags:
+    - LongTermDebtMaturitiesRepaymentsOfPrincipalAfterYearFive
+fnd2_a_ltrmdmrepoplinnext12m:
+  freq: a
+  tags:
+    - LongTermDebtMaturitiesRepaymentsOfPrincipalInNextTwelveMonths
+fnd2_a_restructuringcharges:
+  freq: a
+  tags:
+    - RestructuringCharges
+fnd2_a_sbcpnargmpmtwopsffesip:
+  freq: a
+  tags:
+    - ShareBasedCompensationArrangementByShareBasedPaymentAwardOptionsForfeituresInPeriod
+fnd2_a_sbcpnargmsptawervl:
+  freq: a
+  tags:
+    - ShareBasedCompensationArrangementByShareBasedPaymentAwardOptionsExercisesInPeriodTotalIntrinsicValue
+fnd2_a_stkdrgprdvalnewissues:
+  freq: a
+  tags:
+    - StockIssuedDuringPeriodValueNewIssues
+fnd2_a_unrgtxbnfitxpenlintacd:
+  freq: a
+  tags:
+    - UnrecognizedTaxBenefitsIncomeTaxPenaltiesAndInterestAccrued
+fnd2_a_unrgtxbnfthatwdiptetxr:
+  freq: a
+  tags:
+    - UnrecognizedTaxBenefitsThatWouldImpactEffectiveTaxRate
+fnd2_currfedtxexp:
+  freq: a
+  tags:
+    - CurrentFederalTaxExpenseBenefit
+fnd2_currfrtxexp:
+  freq: a
+  tags:
+    - CurrentForeignTaxExpenseBenefit
+fnd2_currstatelocaltxexp:
+  freq: a
+  tags:
+    - CurrentStateAndLocalTaxExpenseBenefit
+fnd2_dfdfeditxexp:
+  freq: a
+  tags:
+    - DeferredFederalIncomeTaxExpenseBenefit
+fnd2_dfdfritxexp:
+  freq: a
+  tags:
+    - DeferredForeignIncomeTaxExpenseBenefit
+fnd2_dfdtxasoprlcarryfwd:
+  freq: a
+  tags:
+    - DeferredTaxAssetsOperatingLossCarryforwards
+fnd2_dfdtxastxcrcarryfwd:
+  freq: a
+  tags:
+    - DeferredTaxAssetsTaxCreditCarryforwards
+fnd2_dfdtxlbspropplteqm:
+  freq: a
+  tags:
+    - DeferredTaxLiabilitiesPropertyPlantAndEquipment
+fnd2_ebitdm:
+  freq: a
+  tags:
+    - IncomeLossFromContinuingOperationsBeforeIncomeTaxesDomestic
+fnd2_ebitfr:
+  freq: a
+  tags:
+    - IncomeLossFromContinuingOperationsBeforeIncomeTaxesForeign
+fnd2_eixrtreclstatelocalitxes:
+  freq: a
+  tags:
+    - EffectiveIncomeTaxRateReconciliationStateAndLocalIncomeTaxes
+fnd2_itxreclchgdfdtxava:
+  freq: a
+  tags:
+    - IncomeTaxReconciliationChangeInDeferredTaxAssetsValuationAllowance
+fnd2_itxreclstatelocalitxes:
+  freq: a
+  tags:
+    - IncomeTaxReconciliationStateAndLocalIncomeTaxes
+fnd2_oprlsfmpdcurr:
+  freq: a
+  tags:
+    - OperatingLeasesFutureMinimumPaymentsDueCurrent
+    - LesseeOperatingLeaseLiabilityPaymentsDueNextTwelveMonths  # ASC 842 successor
+fnd2_q_flintasamt1expy5:
+  freq: q
+  tags:
+    - FiniteLivedIntangibleAssetsAmortizationExpenseYearFive
+fnd2_q_flintasamt1expyfour:
+  freq: q
+  tags:
+    - FiniteLivedIntangibleAssetsAmortizationExpenseYearFour
+fnd2_q_flintasamt1expythree:
+  freq: q
+  tags:
+    - FiniteLivedIntangibleAssetsAmortizationExpenseYearThree
+fnd2_q_flintasamt1expytwo:
+  freq: q
+  tags:
+    - FiniteLivedIntangibleAssetsAmortizationExpenseYearTwo
+fnd2_unrgtxbnfdecresfsttwtxauth:
+  freq: a
+  tags:
+    - UnrecognizedTaxBenefitsDecreasesResultingFromSettlementsWithTaxingAuthorities
+fnd2_unrgtxbnfinregfcrps:
+  freq: a
+  tags:
+    - UnrecognizedTaxBenefitsIncreasesResultingFromCurrentPeriodTaxPositions
+fnd2_unrgtxbnfinregfprtxps:
+  freq: a
+  tags:
+    - UnrecognizedTaxBenefitsIncreasesResultingFromPriorPeriodTaxPositions
+fnd2_unrgtxbnfrdsrefpstf:
+  freq: a
+  tags:
+    - UnrecognizedTaxBenefitsReductionsResultingFromLapseOfApplicableStatuteOfLimitations
+intangible_assets_net_carrying_value:
+  freq: a
+  tags:
+    - FiniteLivedIntangibleAssetsNet
+net_interest_paid_total:
+  freq: a
+  tags:
+    - InterestPaidNet
+other_comprehensive_income_net_tax:
+  freq: a
+  tags:
+    - AccumulatedOtherComprehensiveIncomeLossNetOfTax

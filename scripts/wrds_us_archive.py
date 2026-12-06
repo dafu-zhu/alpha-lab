@@ -49,7 +49,9 @@ CANDIDATE_SCHEMAS = ("crsp_m_stock", "crsp", "crsp_a_ccm", "comp", "tr_ibes", "o
                      "wrdsapps_link_crsp_ibes", "wrdsapps_evtstudy_intraday_rav",
                      *(f"taqm_{y}" for y in range(2009, 2027)),
                      "comp_snapshot", "markit_msf_analytics_eqty_amer", "tr_ibes_guidance", "ciq_keydev",
-                     "tr_insiders", "crsp_a_indexes", "contrib_global_factor", "tr_13f")
+                     "tr_insiders", "crsp_a_indexes", "contrib_global_factor", "tr_13f",
+                     "comp_segments_hist_daily", "comp_segments_hist", "compseg",
+                     "ravenpack_full", "ravenpack_web", "ravenpack_pr_new", "rpna")
 STD = "indfmt = 'INDL' AND datafmt = 'STD' AND popsrc = 'D' AND consol = 'C'"  # Compustat NA standard filters
 
 
@@ -81,11 +83,134 @@ def extra2_task_list(catalog: set[tuple[str, str]]) -> list[wa.Task]:
     return t
 
 
+@dataclasses.dataclass(frozen=True)
+class XTask(wa.Task):
+    """A wa.Task with an output name (``dest``: <PREFIX>/<schema>/<dest>, default the source table), a column subset
+    (``cols``) or a constant aggregate query from AGG (``agg``) instead of SELECT *."""
+    dest: str | None = None
+    cols: tuple[str, ...] | None = None
+    agg: str | None = None
+
+    @property
+    def prefix(self) -> str:
+        return f"{PREFIX}/{self.schema}/{self.dest or self.table}"
+
+
+# agg name -> (constant SQL, output columns): OptionMetrics per (secid, date, expiry, call/put) sums for put/call
+# ratios and open-interest-weighted breakevens (Quantcha QOA recipe); strike_price is in 1/1000 dollars
+AGG: dict[str, tuple[str, list[tuple[str, object]]]] = {}
+_AGG_COLS = [("secid", "int64"), ("date", "date32"), ("exdate", "date32"), ("cp_flag", "string"), ("n", "int64"),
+             ("n_quoted", "int64"), ("oi", "float64"), ("vol", "float64"), ("oi_quoted", "float64"),
+             ("oi_x_strike_plus_mid", "float64"), ("oi_x_strike_minus_mid", "float64")]
+for _y in YEARS:
+    AGG[f"opprcd_agg{_y}"] = (
+        "SELECT secid::bigint AS secid, date, exdate, cp_flag::text AS cp_flag, count(*)::bigint AS n, "
+        "count(*) FILTER (WHERE best_bid > 0)::bigint AS n_quoted, "
+        "sum(open_interest)::double precision AS oi, sum(volume)::double precision AS vol, "
+        "sum(open_interest) FILTER (WHERE best_bid > 0)::double precision AS oi_quoted, "
+        "sum(open_interest * (strike_price / 1000.0 + (best_bid + best_offer) / 2.0)) FILTER (WHERE best_bid > 0)"
+        "::double precision AS oi_x_strike_plus_mid, "
+        "sum(open_interest * (strike_price / 1000.0 - (best_bid + best_offer) / 2.0)) FILTER (WHERE best_bid > 0)"
+        "::double precision AS oi_x_strike_minus_mid "
+        f"FROM optionm_all.opprcd{_y} GROUP BY secid, date, exdate, cp_flag", _AGG_COLS)
+OPPRCD_SLIM = ("secid", "date", "exdate", "cp_flag", "strike_price", "best_bid", "best_offer", "volume",
+               "open_interest", "impl_volatility", "delta", "ss_flag", "expiry_indicator", "am_settlement")
+# RavenPack entities with a US exchange listing (the main pull kept country_code = 'US' only: non-US-domiciled US
+# listings such as AVGO were missing)
+RP_US_LISTED = ("rp_entity_id IN (SELECT DISTINCT rp_entity_id FROM ravenpack_common.rpa_entity_mappings "
+                "WHERE data_type = 'LISTING' AND split_part(data_value, ':', 1) IN "
+                "('XNYS', 'XNAS', 'XASE', 'ARCX', 'BATS', 'XNGS', 'XNMS', 'XNCM'))")
+
+
+def X(schema: str, table: str, where: str | None = None, **kw) -> XTask:
+    return XTask(schema, table, where=where, **kw)
+
+
+def extra3_task_list(catalog: set[tuple[str, str]]) -> list[wa.Task]:
+    """Group 'extra3' (user-approved 2026-12-05, dataset scoping): smallest first."""
+    t: list[wa.Task] = []
+    for schema in ("comp_segments_hist_daily", "comp_segments_hist", "compseg"):  # whichever library exists
+        for table in ("wrds_segmerged", "seg_customer"):
+            if (schema, table) in catalog:
+                t.append(X(schema, table))
+    for y in YEARS:
+        t.append(X("ravenpack_dj", f"rpa_djpr_equities_{y}", f"country_code <> 'US' AND {RP_US_LISTED}",
+                   dest=f"rpa_djpr_equities_{y}_nonus"))
+    for y in YEARS:
+        if ("optionm_all", f"opprcd{y}") in catalog:
+            t.append(X("optionm_all", f"opprcd{y}", agg=f"opprcd_agg{y}", dest=f"opprcd_agg{y}"))
+    for y in (2023, 2022, 2021, 2020, 2019):  # the probe window first; slim columns
+        t.append(X("optionm_all", f"opprcd{y}", cols=OPPRCD_SLIM, dest=f"opprcd_slim{y}"))
+    return t
+
+
+RP_SLIM = ("rpa_date_utc", "timestamp_utc", "rp_story_id", "rp_entity_id", "entity_type", "country_code", "relevance",
+           "event_sentiment_score", "event_relevance", "event_similarity_key", "event_similarity_days", "topic", "group",
+           "type", "sub_type", "property", "category", "news_type", "earnings_type", "event_start_date_utc",
+           "reporting_period", "reporting_end_date_utc", "rp_source_id", "source_name", "css", "nip", "peq", "bee",
+           "bmq", "bam", "bca", "ber", "anl_chg", "mcq", "rp_story_event_index", "rp_story_event_count", "provider_id")
+
+
+def extra4_task_list(catalog: set[tuple[str, str]]) -> list[wa.Task]:
+    """Group 'extra4' (2026-12-05): RavenPack FULL edition (DJ + PR + web sources) for the BRAIN probe window, US or
+    US-listed entities, slim columns (no headline/text): tests whether BRAIN news18/news12 use the full edition."""
+    return [X("ravenpack_full", f"rpa_full_equities_{y}", f"(country_code = 'US' OR {RP_US_LISTED})", cols=RP_SLIM,
+              dest=f"rpa_full_equities_{y}_us") for y in (2023, 2022, 2021, 2020, 2019)
+            if ("ravenpack_full", f"rpa_full_equities_{y}") in catalog]
+
+
+def rpnaprobe_task_list(catalog: set[tuple[str, str]]) -> list[wa.Task]:
+    """Group 'rpnaprobe' (2026-12-05): one day of the legacy rpna views (full and DJ+PR equities) to see whether they
+    expose the full edition and the novelty score (news18 fitting)."""
+    day = "timestamp_utc >= '2022-06-01' AND timestamp_utc < '2022-06-02'"
+    return [X("rpna", t, day, dest=f"{t}_probe_20220601") for t in ("rpa_full_equities_2022", "rpa_djpr_equities_2022")
+            if ("rpna", t) in catalog]
+
+
+def rpsize_task_list(catalog: set[tuple[str, str]]) -> list[wa.Task]:
+    """Group 'rpsize': no tasks; `plan` logs the relations and row counts of the other RavenPack editions."""
+    return []
+
+
+def rp2026_task_list(catalog: set[tuple[str, str]]) -> list[wa.Task]:
+    """Group 'rp2026': RavenPack 2026 refreshed after November (run on 2026-12-07/08), US + US-listed, new name."""
+    return [X("ravenpack_dj", "rpa_djpr_equities_2026", f"(country_code = 'US' OR {RP_US_LISTED})",
+              dest="rpa_djpr_equities_2026_r2")]
+
+
+_CURRENT: dict = {}
+_orig_columns, _orig_select = wa.columns, wa.select_sql
+
+
+def _columns(cur, schema, table):
+    task = _CURRENT.get("task")
+    if task is not None and getattr(task, "agg", None):
+        import pyarrow as pa
+        return [(n, getattr(pa, typ)()) for n, typ in AGG[task.agg][1]]
+    cols = _orig_columns(cur, schema, table)
+    if task is not None and getattr(task, "cols", None):
+        keep = set(task.cols)
+        cols = [x for x in cols if x[0] in keep]
+    return cols
+
+
+def _select(task, cols):
+    if getattr(task, "agg", None):
+        from psycopg2 import sql
+        return sql.SQL(AGG[task.agg][0])
+    return _orig_select(task, cols)
+
+
+wa.columns, wa.select_sql = _columns, _select  # run_task looks both up as module globals
+
+
 GROUP = "main"  # set from --group; selects the task list and the plan key
 
 
 def tasks_for(catalog: set[tuple[str, str]]) -> list[wa.Task]:
-    return {"extra": extra_task_list, "extra2": extra2_task_list}.get(GROUP, task_list)(catalog)
+    return {"extra": extra_task_list, "extra2": extra2_task_list, "extra3": extra3_task_list,
+            "rp2026": rp2026_task_list, "rpsize": rpsize_task_list, "extra4": extra4_task_list,
+            "rpnaprobe": rpnaprobe_task_list}.get(GROUP, task_list)(catalog)
 
 
 def T(schema: str, table: str, where: str | None = None) -> wa.Task:
@@ -199,7 +324,23 @@ def make_plan(con) -> dict:
         if bad:
             problems.append(f"{task.name}: where columns missing {bad}")
             continue
-        out.append({**dataclasses.asdict(task), "catalog_rows": rows, "ncols": len(names)})
+        ncols = (len(AGG[task.agg][1]) if getattr(task, "agg", None)
+                 else len([n for n in names if n in task.cols]) if getattr(task, "cols", None) else len(names))
+        if getattr(task, "cols", None) and ncols != len(task.cols):
+            problems.append(f"{task.name}: columns missing {sorted(set(task.cols) - set(names))}")
+            continue
+        out.append({**dataclasses.asdict(task), "catalog_rows": rows, "ncols": ncols})
+    if GROUP == "rpsize":
+        cur.execute("SELECT nspname, has_schema_privilege(nspname, 'USAGE') FROM pg_namespace "
+                    "WHERE nspname ILIKE '%%raven%%' OR nspname ILIKE 'rpna%%' OR nspname ILIKE '%%seg%%' ORDER BY 1")
+        log.info("schema USAGE: %s", ", ".join(f"{s}={u}" for s, u in cur.fetchall()))
+        for (s, tb), (rows, sel, _) in sorted(cat.items()):
+            if s in ("ravenpack_full", "ravenpack_web", "ravenpack_pr_new", "rpna"):
+                log.info("relation %s.%s rows~%s select=%s", s, tb, f"{rows:,}", sel)
+    if GROUP in ("extra3", "rp2026"):
+        cur.execute("SELECT nspname FROM pg_namespace WHERE nspname ILIKE '%%raven%%' OR nspname ILIKE 'rpna%%' "
+                    "OR nspname ILIKE '%%seg%%' ORDER BY 1")
+        log.info("libraries matching raven/rpna/seg: %s", ", ".join(r[0] for r in cur.fetchall()))
     plan = {"created_at": c.now_utc().isoformat(), "tasks": out, "problems": problems}
     plan["plan_id"] = hashlib.sha256(json.dumps(plan["tasks"], sort_keys=True).encode()).hexdigest()[:16]
     return plan
@@ -207,12 +348,15 @@ def make_plan(con) -> dict:
 
 def run(con, plan: dict, only: str | None, force: bool) -> int:
     todo = [t for t in plan["tasks"] if not only or f"{t['schema']}.{t['table']}".startswith(only)]
-    todo = [t for t in todo if force or not c.exists(f"{PREFIX}/{t['schema']}/{t['table']}/_manifest.json")]
+    todo = [t for t in todo
+            if force or not c.exists(f"{PREFIX}/{t['schema']}/{t.get('dest') or t['table']}/_manifest.json")]
     log.info("plan %s: %d task(s) to run, ~%s catalog rows (upper bound: filters not applied)", plan["plan_id"],
              len(todo), f"{sum(t['catalog_rows'] for t in todo):,}")
     captured, failed = c.now_utc(), []
     for i, t in enumerate(todo, 1):
-        task = wa.Task(**{k: t[k] for k in ("schema", "table", "filter_column", "lookup", "where")})
+        task = XTask(**{k: t[k] for k in ("schema", "table", "filter_column", "lookup", "where")},
+                     dest=t.get("dest"), cols=tuple(t["cols"]) if t.get("cols") else None, agg=t.get("agg"))
+        _CURRENT["task"] = task
         wa.FETCH_ROWS = max(2_000, min(100_000, CELLS_PER_BATCH // max(1, t["ncols"])))
         t0 = time.monotonic()
         try:
@@ -233,7 +377,8 @@ def run(con, plan: dict, only: str | None, force: bool) -> int:
                                "_manifest.json. available_at = captured_at_utc = run time (vendor snapshot, not "
                                "point-in-time: use the table's own announcement/filing dates downstream).")
         secs = time.monotonic() - t0
-        log.info("[%d/%d] %s: %s rows, %d file(s), %.0f s (%s rows/s)", i, len(todo), task.name, f"{man['rows']:,}",
+        _CURRENT.pop("task", None)
+        log.info("[%d/%d] %s: %s rows, %d file(s), %.0f s (%s rows/s)", i, len(todo), task.prefix, f"{man['rows']:,}",
                  len(man["files"]), secs, f"{man['rows'] / max(secs, 1):,.0f}")
     if failed:
         log.error("%d task(s) failed: %s", len(failed), ", ".join(failed))
@@ -249,7 +394,7 @@ def main() -> int:
     p.add_argument("mode", choices=["discover", "plan", "run"])
     p.add_argument("--only", default=None)
     p.add_argument("--force", action="store_true")
-    p.add_argument("--group", choices=["main", "extra", "extra2"], default="main")
+    p.add_argument("--group", choices=["main", "extra", "extra2", "extra3", "rp2026", "rpsize", "extra4", "rpnaprobe"], default="main")
     a = p.parse_args()
     global GROUP, PLAN_KEY
     GROUP = a.group
