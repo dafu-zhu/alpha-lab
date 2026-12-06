@@ -34,6 +34,12 @@ It applies to every agent (Claude Code, Codex, Antigravity, Cursor), interactive
    to merge on GitHub. A "Don't merge" starts a change: the router hands the task to the first
    engineer with usage, who reads the user's explanation, posts a short plan in plain words,
    changes the same PR and sends it back through review and a new card.
+   After a merge, delete the branch on GitHub only (`gh pr merge --delete-branch`, then
+   `git fetch --prune`). Never remove a task's worktree folder or local branch, yours or another
+   agent's (no `git worktree remove`, no `git branch -D`): Paperclip ties each task to its
+   folder, and once it is gone every later run on that task fails ("original repository could
+   not be verified"), so a merged task can't be closed and everything behind it waits (Dec 6).
+   Paperclip removes a finished task's folder itself a day after it is done.
 7. **Data stays in the bucket** (`s3://qr-data-2026`): alpha-lab writes only under `alphalab/`,
    never into another dataset. The local mirror is a capped cache; don't bulk-sync to the PC.
 8. **Big data jobs never run on the user's PC.** Several agents share it with the user's own
