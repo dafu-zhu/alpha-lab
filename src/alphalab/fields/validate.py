@@ -45,7 +45,7 @@ def family_key(spec: FieldSpec) -> tuple:
 
     compustat_item: table + ytd/plain (+ the id prefix of a Compustat view, ``fnd6_newqv1300_<item>``);
     compustat_expr: table + ytd/cap/plain; compustat_events: table + the id prefix before the item; ibes_stat: fpi + stat; ibes_actual: pdicity; ibes_guidance: pdicity + stat; ibes_flag:
-    fpi; risk: kind + form; xbrl_fact: freq. Other families: (dataset, family).
+    fpi; risk: kind + form; xbrl_fact: freq; pv13_group: base. Other families: (dataset, family).
     """
     p, fam = spec.params, spec.family
     if fam == "compustat_item":
@@ -70,6 +70,8 @@ def family_key(spec: FieldSpec) -> tuple:
         sub = (f"fpi{p.get('fpi')}",)
     elif fam == "risk":
         sub = (p.get("kind"), p.get("form"))
+    elif fam == "pv13_group":  # min size and universe vary the same recipe
+        sub = (p.get("base"),)
     elif fam == "option_iv":  # call, put and mean share one source and recipe
         sub = ()
     elif fam == "option_hv":
@@ -92,6 +94,8 @@ def _group_label(key: tuple) -> str:
 
 
 def _probes(spec: FieldSpec) -> list[str]:
+    if spec.kind == "GROUP":  # a grouping has no level to rank: the pure group probe (batch 13)
+        return [f"group_mean(ts_sum(returns, 63), 1, {spec.id})"]
     f = f"vec_avg({spec.id})" if spec.kind == "VECTOR" else spec.id
     return [f"rank({f})", f"-rank(ts_delta({f}, 63))"]
 

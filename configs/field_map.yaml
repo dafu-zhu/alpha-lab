@@ -26952,7 +26952,7 @@ call_breakeven_10:
     side: call
     tenor: 10
   status:
-  - unvalidated
+  - replicated
 call_breakeven_1080:
   dataset: option9
   kind: MATRIX
@@ -26961,7 +26961,7 @@ call_breakeven_1080:
     side: call
     tenor: 1080
   status:
-  - unvalidated
+  - replicated
 call_breakeven_120:
   dataset: option9
   kind: MATRIX
@@ -26970,7 +26970,7 @@ call_breakeven_120:
     side: call
     tenor: 120
   status:
-  - unvalidated
+  - replicated
 call_breakeven_150:
   dataset: option9
   kind: MATRIX
@@ -26979,7 +26979,7 @@ call_breakeven_150:
     side: call
     tenor: 150
   status:
-  - unvalidated
+  - replicated
 call_breakeven_180:
   dataset: option9
   kind: MATRIX
@@ -26988,7 +26988,7 @@ call_breakeven_180:
     side: call
     tenor: 180
   status:
-  - unvalidated
+  - replicated
 call_breakeven_20:
   dataset: option9
   kind: MATRIX
@@ -26997,7 +26997,7 @@ call_breakeven_20:
     side: call
     tenor: 20
   status:
-  - unvalidated
+  - replicated
 call_breakeven_270:
   dataset: option9
   kind: MATRIX
@@ -27006,7 +27006,7 @@ call_breakeven_270:
     side: call
     tenor: 270
   status:
-  - unvalidated
+  - replicated
 call_breakeven_30:
   dataset: option9
   kind: MATRIX
@@ -27015,7 +27015,7 @@ call_breakeven_30:
     side: call
     tenor: 30
   status:
-  - unvalidated
+  - replicated
 call_breakeven_360:
   dataset: option9
   kind: MATRIX
@@ -27024,7 +27024,7 @@ call_breakeven_360:
     side: call
     tenor: 360
   status:
-  - unvalidated
+  - replicated
 call_breakeven_60:
   dataset: option9
   kind: MATRIX
@@ -27033,7 +27033,7 @@ call_breakeven_60:
     side: call
     tenor: 60
   status:
-  - unvalidated
+  - replicated
 call_breakeven_720:
   dataset: option9
   kind: MATRIX
@@ -27042,7 +27042,7 @@ call_breakeven_720:
     side: call
     tenor: 720
   status:
-  - unvalidated
+  - replicated
 call_breakeven_90:
   dataset: option9
   kind: MATRIX
@@ -27051,7 +27051,7 @@ call_breakeven_90:
     side: call
     tenor: 90
   status:
-  - unvalidated
+  - replicated
 forward_price_10:
   dataset: option9
   kind: MATRIX
@@ -27059,7 +27059,7 @@ forward_price_10:
   params:
     tenor: 10
   status:
-  - unvalidated
+  - brain_only
 forward_price_1080:
   dataset: option9
   kind: MATRIX
@@ -27067,7 +27067,7 @@ forward_price_1080:
   params:
     tenor: 1080
   status:
-  - unvalidated
+  - brain_only
 forward_price_120:
   dataset: option9
   kind: MATRIX
@@ -27075,7 +27075,7 @@ forward_price_120:
   params:
     tenor: 120
   status:
-  - unvalidated
+  - brain_only
 forward_price_150:
   dataset: option9
   kind: MATRIX
@@ -27083,7 +27083,7 @@ forward_price_150:
   params:
     tenor: 150
   status:
-  - unvalidated
+  - brain_only
 forward_price_180:
   dataset: option9
   kind: MATRIX
@@ -27091,7 +27091,7 @@ forward_price_180:
   params:
     tenor: 180
   status:
-  - unvalidated
+  - brain_only
 forward_price_20:
   dataset: option9
   kind: MATRIX
@@ -27099,7 +27099,7 @@ forward_price_20:
   params:
     tenor: 20
   status:
-  - unvalidated
+  - brain_only
 forward_price_270:
   dataset: option9
   kind: MATRIX
@@ -27107,7 +27107,7 @@ forward_price_270:
   params:
     tenor: 270
   status:
-  - unvalidated
+  - brain_only
 forward_price_30:
   dataset: option9
   kind: MATRIX
@@ -27115,7 +27115,7 @@ forward_price_30:
   params:
     tenor: 30
   status:
-  - unvalidated
+  - brain_only
 forward_price_360:
   dataset: option9
   kind: MATRIX
@@ -27123,7 +27123,7 @@ forward_price_360:
   params:
     tenor: 360
   status:
-  - unvalidated
+  - brain_only
 forward_price_60:
   dataset: option9
   kind: MATRIX
@@ -27131,7 +27131,7 @@ forward_price_60:
   params:
     tenor: 60
   status:
-  - unvalidated
+  - brain_only
 forward_price_720:
   dataset: option9
   kind: MATRIX
@@ -27139,7 +27139,7 @@ forward_price_720:
   params:
     tenor: 720
   status:
-  - unvalidated
+  - brain_only
 forward_price_90:
   dataset: option9
   kind: MATRIX
@@ -27147,7 +27147,7 @@ forward_price_90:
   params:
     tenor: 90
   status:
-  - unvalidated
+  - brain_only
 option_breakeven_10:
   dataset: option9
   kind: MATRIX
@@ -27381,7 +27381,7 @@ pcr_vol_10:
     measure: vol
     tenor: '10'
   status:
-  - unvalidated
+  - approximated
 pcr_vol_1080:
   dataset: option9
   kind: MATRIX
@@ -27390,7 +27390,7 @@ pcr_vol_1080:
     measure: vol
     tenor: '1080'
   status:
-  - unvalidated
+  - approximated
 pcr_vol_120:
   dataset: option9
   kind: MATRIX
@@ -27399,7 +27399,7 @@ pcr_vol_120:
     measure: vol
     tenor: '120'
   status:
-  - unvalidated
+  - approximated
 pcr_vol_150:
   dataset: option9
   kind: MATRIX
@@ -27408,7 +27408,7 @@ pcr_vol_150:
     measure: vol
     tenor: '150'
   status:
-  - unvalidated
+  - approximated
 pcr_vol_180:
   dataset: option9
   kind: MATRIX
@@ -27417,7 +27417,7 @@ pcr_vol_180:
     measure: vol
     tenor: '180'
   status:
-  - unvalidated
+  - approximated
 pcr_vol_20:
   dataset: option9
   kind: MATRIX
@@ -27426,7 +27426,7 @@ pcr_vol_20:
     measure: vol
     tenor: '20'
   status:
-  - unvalidated
+  - approximated
 pcr_vol_270:
   dataset: option9
   kind: MATRIX
@@ -27435,7 +27435,7 @@ pcr_vol_270:
     measure: vol
     tenor: '270'
   status:
-  - unvalidated
+  - approximated
 pcr_vol_30:
   dataset: option9
   kind: MATRIX
@@ -27444,7 +27444,7 @@ pcr_vol_30:
     measure: vol
     tenor: '30'
   status:
-  - unvalidated
+  - approximated
 pcr_vol_360:
   dataset: option9
   kind: MATRIX
@@ -27453,7 +27453,7 @@ pcr_vol_360:
     measure: vol
     tenor: '360'
   status:
-  - unvalidated
+  - approximated
 pcr_vol_60:
   dataset: option9
   kind: MATRIX
@@ -27462,7 +27462,7 @@ pcr_vol_60:
     measure: vol
     tenor: '60'
   status:
-  - unvalidated
+  - approximated
 pcr_vol_720:
   dataset: option9
   kind: MATRIX
@@ -27471,7 +27471,7 @@ pcr_vol_720:
     measure: vol
     tenor: '720'
   status:
-  - unvalidated
+  - approximated
 pcr_vol_90:
   dataset: option9
   kind: MATRIX
@@ -27480,7 +27480,7 @@ pcr_vol_90:
     measure: vol
     tenor: '90'
   status:
-  - unvalidated
+  - approximated
 pcr_vol_all:
   dataset: option9
   kind: MATRIX
@@ -27489,7 +27489,7 @@ pcr_vol_all:
     measure: vol
     tenor: all
   status:
-  - unvalidated
+  - approximated
 put_breakeven_10:
   dataset: option9
   kind: MATRIX
@@ -27598,3 +27598,1212 @@ put_breakeven_90:
     tenor: 90
   status:
   - unvalidated
+primary_sector_focused_company_count:
+  dataset: pv13
+  kind: MATRIX
+  family: brain_only
+  params: {}
+  status:
+  - brain_only
+pv13_1l_scibr:
+  dataset: pv13
+  kind: GROUP
+  family: brain_only
+  params: {}
+  status:
+  - brain_only
+pv13_2l_scibr:
+  dataset: pv13
+  kind: GROUP
+  family: brain_only
+  params: {}
+  status:
+  - brain_only
+pv13_3l_scibr:
+  dataset: pv13
+  kind: GROUP
+  family: brain_only
+  params: {}
+  status:
+  - brain_only
+pv13_4l_scibr:
+  dataset: pv13
+  kind: GROUP
+  family: brain_only
+  params: {}
+  status:
+  - brain_only
+pv13_5l_scibr:
+  dataset: pv13
+  kind: GROUP
+  family: brain_only
+  params: {}
+  status:
+  - brain_only
+pv13_6l_scibr:
+  dataset: pv13
+  kind: GROUP
+  family: brain_only
+  params: {}
+  status:
+  - brain_only
+pv13_com_page_rank:
+  dataset: pv13
+  kind: MATRIX
+  family: brain_only
+  params: {}
+  status:
+  - brain_only
+pv13_com_rk_au:
+  dataset: pv13
+  kind: MATRIX
+  family: brain_only
+  params: {}
+  status:
+  - brain_only
+pv13_custretsig_retsig:
+  dataset: pv13
+  kind: MATRIX
+  family: brain_only
+  params: {}
+  status:
+  - brain_only
+pv13_di_5l:
+  dataset: pv13
+  kind: GROUP
+  family: brain_only
+  params: {}
+  status:
+  - brain_only
+pv13_di_6l:
+  dataset: pv13
+  kind: GROUP
+  family: brain_only
+  params: {}
+  status:
+  - brain_only
+pv13_h2_min2_1k_sector:
+  dataset: pv13
+  kind: GROUP
+  family: brain_only
+  params: {}
+  status:
+  - brain_only
+pv13_h2_sector:
+  dataset: pv13
+  kind: GROUP
+  family: brain_only
+  params: {}
+  status:
+  - brain_only
+pv13_h_f1_sector:
+  dataset: pv13
+  kind: GROUP
+  family: brain_only
+  params: {}
+  status:
+  - brain_only
+pv13_h_f3_sector:
+  dataset: pv13
+  kind: GROUP
+  family: brain_only
+  params: {}
+  status:
+  - brain_only
+pv13_h_min10_all_sector:
+  dataset: pv13
+  kind: GROUP
+  family: pv13_group
+  params:
+    base: gics_naics
+    min: 10
+    universe: ALL
+  status:
+  - replicated
+pv13_h_min10_top3000_sector:
+  dataset: pv13
+  kind: GROUP
+  family: pv13_group
+  params:
+    base: gics_naics
+    min: 10
+    universe: TOP3000
+  status:
+  - replicated
+pv13_h_min20_top3000_sector:
+  dataset: pv13
+  kind: GROUP
+  family: pv13_group
+  params:
+    base: gics_naics
+    min: 20
+    universe: TOP3000
+  status:
+  - replicated
+pv13_h_min22_1000_sector:
+  dataset: pv13
+  kind: GROUP
+  family: pv13_group
+  params:
+    base: gics_naics
+    min: 22
+    universe: TOP1000
+  status:
+  - replicated
+pv13_h_min24_500_sector:
+  dataset: pv13
+  kind: GROUP
+  family: pv13_group
+  params:
+    base: gics_naics
+    min: 24
+    universe: TOP500
+  status:
+  - replicated
+pv13_h_min2_3000_sector:
+  dataset: pv13
+  kind: GROUP
+  family: pv13_group
+  params:
+    base: gics_naics
+    min: 2
+    universe: TOP3000
+  status:
+  - replicated
+pv13_h_min2_focused_pureplay_3000_sector:
+  dataset: pv13
+  kind: GROUP
+  family: brain_only
+  params: {}
+  status:
+  - brain_only
+pv13_h_min2_focused_sector:
+  dataset: pv13
+  kind: GROUP
+  family: brain_only
+  params: {}
+  status:
+  - brain_only
+pv13_h_min30_3000_mapped_sector:
+  dataset: pv13
+  kind: GROUP
+  family: brain_only
+  params: {}
+  status:
+  - brain_only
+pv13_h_min51_f3_sector:
+  dataset: pv13
+  kind: GROUP
+  family: brain_only
+  params: {}
+  status:
+  - brain_only
+pv13_h_min52_1k_sector:
+  dataset: pv13
+  kind: GROUP
+  family: pv13_group
+  params:
+    base: gics_naics
+    min: 52
+    universe: TOP1000
+  status:
+  - replicated
+pv13_h_min52_3000_sector:
+  dataset: pv13
+  kind: GROUP
+  family: pv13_group
+  params:
+    base: gics_naics
+    min: 52
+    universe: TOP3000
+  status:
+  - replicated
+pv13_h_min5_3000_sector:
+  dataset: pv13
+  kind: GROUP
+  family: pv13_group
+  params:
+    base: gics_naics
+    min: 5
+    universe: TOP3000
+  status:
+  - replicated
+pv13_h_min5_500_sector:
+  dataset: pv13
+  kind: GROUP
+  family: pv13_group
+  params:
+    base: gics_naics
+    min: 5
+    universe: TOP500
+  status:
+  - replicated
+pv13_hierarchy23_513_sector:
+  dataset: pv13
+  kind: GROUP
+  family: brain_only
+  params: {}
+  status:
+  - brain_only
+pv13_hierarchy23_sector:
+  dataset: pv13
+  kind: GROUP
+  family: brain_only
+  params: {}
+  status:
+  - brain_only
+pv13_hierarchy2_513_sector:
+  dataset: pv13
+  kind: GROUP
+  family: brain_only
+  params: {}
+  status:
+  - brain_only
+pv13_hierarchy2_min2_1k_513_sector:
+  dataset: pv13
+  kind: GROUP
+  family: brain_only
+  params: {}
+  status:
+  - brain_only
+pv13_hierarchy_f1_513_sector:
+  dataset: pv13
+  kind: GROUP
+  family: brain_only
+  params: {}
+  status:
+  - brain_only
+pv13_hierarchy_f2_513_sector:
+  dataset: pv13
+  kind: GROUP
+  family: brain_only
+  params: {}
+  status:
+  - brain_only
+pv13_hierarchy_f2_sector:
+  dataset: pv13
+  kind: GROUP
+  family: brain_only
+  params: {}
+  status:
+  - brain_only
+pv13_hierarchy_f3_513_sector:
+  dataset: pv13
+  kind: GROUP
+  family: brain_only
+  params: {}
+  status:
+  - brain_only
+pv13_hierarchy_f4_513_sector:
+  dataset: pv13
+  kind: GROUP
+  family: brain_only
+  params: {}
+  status:
+  - brain_only
+pv13_hierarchy_f4_sector:
+  dataset: pv13
+  kind: GROUP
+  family: brain_only
+  params: {}
+  status:
+  - brain_only
+pv13_hierarchy_min100_2000_513_sector:
+  dataset: pv13
+  kind: GROUP
+  family: brain_only
+  params: {}
+  status:
+  - brain_only
+pv13_hierarchy_min100_corr21_513_sector:
+  dataset: pv13
+  kind: GROUP
+  family: brain_only
+  params: {}
+  status:
+  - brain_only
+pv13_hierarchy_min100_corr21_sector:
+  dataset: pv13
+  kind: GROUP
+  family: brain_only
+  params: {}
+  status:
+  - brain_only
+pv13_hierarchy_min10_1000_513_sector:
+  dataset: pv13
+  kind: GROUP
+  family: brain_only
+  params: {}
+  status:
+  - brain_only
+pv13_hierarchy_min10_2k_513_sector:
+  dataset: pv13
+  kind: GROUP
+  family: brain_only
+  params: {}
+  status:
+  - brain_only
+pv13_hierarchy_min10_2k_sector:
+  dataset: pv13
+  kind: GROUP
+  family: brain_only
+  params: {}
+  status:
+  - brain_only
+pv13_hierarchy_min10_3k_all_sector:
+  dataset: pv13
+  kind: GROUP
+  family: brain_only
+  params: {}
+  status:
+  - brain_only
+pv13_hierarchy_min10_513_sector:
+  dataset: pv13
+  kind: GROUP
+  family: brain_only
+  params: {}
+  status:
+  - brain_only
+pv13_hierarchy_min10_industry_3000_513_sector:
+  dataset: pv13
+  kind: GROUP
+  family: brain_only
+  params: {}
+  status:
+  - brain_only
+pv13_hierarchy_min10_industry_3000_sector:
+  dataset: pv13
+  kind: GROUP
+  family: brain_only
+  params: {}
+  status:
+  - brain_only
+pv13_hierarchy_min10_sector:
+  dataset: pv13
+  kind: GROUP
+  family: brain_only
+  params: {}
+  status:
+  - brain_only
+pv13_hierarchy_min10_sector_3000_513_sector:
+  dataset: pv13
+  kind: GROUP
+  family: brain_only
+  params: {}
+  status:
+  - brain_only
+pv13_hierarchy_min10_sector_3000_sector:
+  dataset: pv13
+  kind: GROUP
+  family: brain_only
+  params: {}
+  status:
+  - brain_only
+pv13_hierarchy_min10_top3000_513_sector:
+  dataset: pv13
+  kind: GROUP
+  family: brain_only
+  params: {}
+  status:
+  - brain_only
+pv13_hierarchy_min20_3k_513_sector:
+  dataset: pv13
+  kind: GROUP
+  family: brain_only
+  params: {}
+  status:
+  - brain_only
+pv13_hierarchy_min20_3k_sector:
+  dataset: pv13
+  kind: GROUP
+  family: brain_only
+  params: {}
+  status:
+  - brain_only
+pv13_hierarchy_min20_513_sector:
+  dataset: pv13
+  kind: GROUP
+  family: brain_only
+  params: {}
+  status:
+  - brain_only
+pv13_hierarchy_min20_f3_513_sector:
+  dataset: pv13
+  kind: GROUP
+  family: brain_only
+  params: {}
+  status:
+  - brain_only
+pv13_hierarchy_min20_sector:
+  dataset: pv13
+  kind: GROUP
+  family: brain_only
+  params: {}
+  status:
+  - brain_only
+pv13_hierarchy_min20_top3000_513_sector:
+  dataset: pv13
+  kind: GROUP
+  family: brain_only
+  params: {}
+  status:
+  - brain_only
+pv13_hierarchy_min22_1000_513_sector:
+  dataset: pv13
+  kind: GROUP
+  family: brain_only
+  params: {}
+  status:
+  - brain_only
+pv13_hierarchy_min22_513_sector:
+  dataset: pv13
+  kind: GROUP
+  family: brain_only
+  params: {}
+  status:
+  - brain_only
+pv13_hierarchy_min22_sector:
+  dataset: pv13
+  kind: GROUP
+  family: brain_only
+  params: {}
+  status:
+  - brain_only
+pv13_hierarchy_min25_513_sector:
+  dataset: pv13
+  kind: GROUP
+  family: brain_only
+  params: {}
+  status:
+  - brain_only
+pv13_hierarchy_min25_sector:
+  dataset: pv13
+  kind: GROUP
+  family: brain_only
+  params: {}
+  status:
+  - brain_only
+pv13_hierarchy_min2_1000_513_sector:
+  dataset: pv13
+  kind: GROUP
+  family: brain_only
+  params: {}
+  status:
+  - brain_only
+pv13_hierarchy_min2_3000_513_sector:
+  dataset: pv13
+  kind: GROUP
+  family: brain_only
+  params: {}
+  status:
+  - brain_only
+pv13_hierarchy_min2_513_sector:
+  dataset: pv13
+  kind: GROUP
+  family: brain_only
+  params: {}
+  status:
+  - brain_only
+pv13_hierarchy_min2_focused_only_513_sector:
+  dataset: pv13
+  kind: GROUP
+  family: brain_only
+  params: {}
+  status:
+  - brain_only
+pv13_hierarchy_min2_focused_only_sector:
+  dataset: pv13
+  kind: GROUP
+  family: brain_only
+  params: {}
+  status:
+  - brain_only
+pv13_hierarchy_min2_focused_pureplay_3000_513_sector:
+  dataset: pv13
+  kind: GROUP
+  family: brain_only
+  params: {}
+  status:
+  - brain_only
+pv13_hierarchy_min2_focused_pureplay_513_sector:
+  dataset: pv13
+  kind: GROUP
+  family: brain_only
+  params: {}
+  status:
+  - brain_only
+pv13_hierarchy_min2_focused_pureplay_sector:
+  dataset: pv13
+  kind: GROUP
+  family: brain_only
+  params: {}
+  status:
+  - brain_only
+pv13_hierarchy_min2_pureplay_only_513_sector:
+  dataset: pv13
+  kind: GROUP
+  family: brain_only
+  params: {}
+  status:
+  - brain_only
+pv13_hierarchy_min2_pureplay_only_sector:
+  dataset: pv13
+  kind: GROUP
+  family: brain_only
+  params: {}
+  status:
+  - brain_only
+pv13_hierarchy_min2_sector:
+  dataset: pv13
+  kind: GROUP
+  family: brain_only
+  params: {}
+  status:
+  - brain_only
+pv13_hierarchy_min30_3000_513_sector:
+  dataset: pv13
+  kind: GROUP
+  family: brain_only
+  params: {}
+  status:
+  - brain_only
+pv13_hierarchy_min30_3000_mapped_513_sector:
+  dataset: pv13
+  kind: GROUP
+  family: brain_only
+  params: {}
+  status:
+  - brain_only
+pv13_hierarchy_min30_513_sector:
+  dataset: pv13
+  kind: GROUP
+  family: brain_only
+  params: {}
+  status:
+  - brain_only
+pv13_hierarchy_min30_sector:
+  dataset: pv13
+  kind: GROUP
+  family: brain_only
+  params: {}
+  status:
+  - brain_only
+pv13_hierarchy_min40_3000_513_sector:
+  dataset: pv13
+  kind: GROUP
+  family: brain_only
+  params: {}
+  status:
+  - brain_only
+pv13_hierarchy_min50_f3_513_sector:
+  dataset: pv13
+  kind: GROUP
+  family: brain_only
+  params: {}
+  status:
+  - brain_only
+pv13_hierarchy_min51_f1_513_sector:
+  dataset: pv13
+  kind: GROUP
+  family: brain_only
+  params: {}
+  status:
+  - brain_only
+pv13_hierarchy_min51_f1_sector:
+  dataset: pv13
+  kind: GROUP
+  family: brain_only
+  params: {}
+  status:
+  - brain_only
+pv13_hierarchy_min51_f2_513_sector:
+  dataset: pv13
+  kind: GROUP
+  family: brain_only
+  params: {}
+  status:
+  - brain_only
+pv13_hierarchy_min51_f2_sector:
+  dataset: pv13
+  kind: GROUP
+  family: brain_only
+  params: {}
+  status:
+  - brain_only
+pv13_hierarchy_min51_f3_513_sector:
+  dataset: pv13
+  kind: GROUP
+  family: brain_only
+  params: {}
+  status:
+  - brain_only
+pv13_hierarchy_min51_f4_513_sector:
+  dataset: pv13
+  kind: GROUP
+  family: brain_only
+  params: {}
+  status:
+  - brain_only
+pv13_hierarchy_min51_f4_sector:
+  dataset: pv13
+  kind: GROUP
+  family: brain_only
+  params: {}
+  status:
+  - brain_only
+pv13_hierarchy_min52_1k_513_sector:
+  dataset: pv13
+  kind: GROUP
+  family: brain_only
+  params: {}
+  status:
+  - brain_only
+pv13_hierarchy_min52_2k_513_sector:
+  dataset: pv13
+  kind: GROUP
+  family: brain_only
+  params: {}
+  status:
+  - brain_only
+pv13_hierarchy_min52_2k_sector:
+  dataset: pv13
+  kind: GROUP
+  family: brain_only
+  params: {}
+  status:
+  - brain_only
+pv13_hierarchy_min52_513_sector:
+  dataset: pv13
+  kind: GROUP
+  family: brain_only
+  params: {}
+  status:
+  - brain_only
+pv13_hierarchy_min52_sector:
+  dataset: pv13
+  kind: GROUP
+  family: brain_only
+  params: {}
+  status:
+  - brain_only
+pv13_hierarchy_min54_3000_sector:
+  dataset: pv13
+  kind: GROUP
+  family: brain_only
+  params: {}
+  status:
+  - brain_only
+pv13_hierarchy_min5_1000_513_sector:
+  dataset: pv13
+  kind: GROUP
+  family: brain_only
+  params: {}
+  status:
+  - brain_only
+pv13_hierarchy_min5_3000_513_sector:
+  dataset: pv13
+  kind: GROUP
+  family: brain_only
+  params: {}
+  status:
+  - brain_only
+pv13_hierarchy_min5_513_sector:
+  dataset: pv13
+  kind: GROUP
+  family: brain_only
+  params: {}
+  status:
+  - brain_only
+pv13_hierarchy_min5_corr21_1000_513_sector:
+  dataset: pv13
+  kind: GROUP
+  family: brain_only
+  params: {}
+  status:
+  - brain_only
+pv13_hierarchy_min5_f3g2_sector:
+  dataset: pv13
+  kind: GROUP
+  family: brain_only
+  params: {}
+  status:
+  - brain_only
+pv13_hierarchy_min5_sector:
+  dataset: pv13
+  kind: GROUP
+  family: brain_only
+  params: {}
+  status:
+  - brain_only
+pv13_hierarchy_sector:
+  dataset: pv13
+  kind: GROUP
+  family: brain_only
+  params: {}
+  status:
+  - brain_only
+pv13_hierarchys32_513_sector:
+  dataset: pv13
+  kind: GROUP
+  family: brain_only
+  params: {}
+  status:
+  - brain_only
+pv13_hierarchys32_sector:
+  dataset: pv13
+  kind: GROUP
+  family: brain_only
+  params: {}
+  status:
+  - brain_only
+pv13_new_1l_scibr:
+  dataset: pv13
+  kind: GROUP
+  family: brain_only
+  params: {}
+  status:
+  - brain_only
+pv13_new_2l_scibr:
+  dataset: pv13
+  kind: GROUP
+  family: brain_only
+  params: {}
+  status:
+  - brain_only
+pv13_new_3l_scibr:
+  dataset: pv13
+  kind: GROUP
+  family: brain_only
+  params: {}
+  status:
+  - brain_only
+pv13_new_4l_scibr:
+  dataset: pv13
+  kind: GROUP
+  family: brain_only
+  params: {}
+  status:
+  - brain_only
+pv13_new_5l_scibr:
+  dataset: pv13
+  kind: GROUP
+  family: brain_only
+  params: {}
+  status:
+  - brain_only
+pv13_new_6l_scibr:
+  dataset: pv13
+  kind: GROUP
+  family: brain_only
+  params: {}
+  status:
+  - brain_only
+pv13_ompetitorgraphrank_hub_rank:
+  dataset: pv13
+  kind: MATRIX
+  family: brain_only
+  params: {}
+  status:
+  - brain_only
+pv13_r2_liquid_min10_sector:
+  dataset: pv13
+  kind: GROUP
+  family: brain_only
+  params: {}
+  status:
+  - brain_only
+pv13_r2_liquid_min2_sector:
+  dataset: pv13
+  kind: GROUP
+  family: brain_only
+  params: {}
+  status:
+  - brain_only
+pv13_r2_liquid_min5_sector:
+  dataset: pv13
+  kind: GROUP
+  family: brain_only
+  params: {}
+  status:
+  - brain_only
+pv13_r2_min10_1000_sector:
+  dataset: pv13
+  kind: GROUP
+  family: pv13_group
+  params:
+    base: gics
+    min: 10
+    universe: TOP1000
+  status:
+  - replicated
+pv13_r2_min10_3000_sector:
+  dataset: pv13
+  kind: GROUP
+  family: pv13_group
+  params:
+    base: gics
+    min: 10
+    universe: TOP3000
+  status:
+  - replicated
+pv13_r2_min20_1000_sector:
+  dataset: pv13
+  kind: GROUP
+  family: pv13_group
+  params:
+    base: gics
+    min: 20
+    universe: TOP1000
+  status:
+  - replicated
+pv13_r2_min20_3000_sector:
+  dataset: pv13
+  kind: GROUP
+  family: pv13_group
+  params:
+    base: gics
+    min: 20
+    universe: TOP3000
+  status:
+  - replicated
+pv13_r2_min2_1000_sector:
+  dataset: pv13
+  kind: GROUP
+  family: pv13_group
+  params:
+    base: gics
+    min: 2
+    universe: TOP1000
+  status:
+  - replicated
+pv13_r2_min2_3000_sector:
+  dataset: pv13
+  kind: GROUP
+  family: pv13_group
+  params:
+    base: gics
+    min: 2
+    universe: TOP3000
+  status:
+  - replicated
+pv13_r2_min5_1000_sector:
+  dataset: pv13
+  kind: GROUP
+  family: pv13_group
+  params:
+    base: gics
+    min: 5
+    universe: TOP1000
+  status:
+  - replicated
+pv13_r2_min5_3000_sector:
+  dataset: pv13
+  kind: GROUP
+  family: pv13_group
+  params:
+    base: gics
+    min: 5
+    universe: TOP3000
+  status:
+  - replicated
+pv13_rcsed_6l:
+  dataset: pv13
+  kind: GROUP
+  family: brain_only
+  params: {}
+  status:
+  - brain_only
+pv13_revere_city:
+  dataset: pv13
+  kind: MATRIX
+  family: brain_only
+  params: {}
+  status:
+  - brain_only
+pv13_revere_company_total:
+  dataset: pv13
+  kind: MATRIX
+  family: brain_only
+  params: {}
+  status:
+  - brain_only
+pv13_revere_comproduct_company:
+  dataset: pv13
+  kind: MATRIX
+  family: brain_only
+  params: {}
+  status:
+  - brain_only
+pv13_revere_country:
+  dataset: pv13
+  kind: MATRIX
+  family: brain_only
+  params: {}
+  status:
+  - brain_only
+pv13_revere_index_cap:
+  dataset: pv13
+  kind: MATRIX
+  family: brain_only
+  params: {}
+  status:
+  - brain_only
+pv13_revere_index_value:
+  dataset: pv13
+  kind: MATRIX
+  family: brain_only
+  params: {}
+  status:
+  - brain_only
+pv13_revere_key_sector_total:
+  dataset: pv13
+  kind: MATRIX
+  family: brain_only
+  params: {}
+  status:
+  - brain_only
+pv13_revere_level:
+  dataset: pv13
+  kind: MATRIX
+  family: brain_only
+  params: {}
+  status:
+  - brain_only
+pv13_revere_parent:
+  dataset: pv13
+  kind: MATRIX
+  family: brain_only
+  params: {}
+  status:
+  - brain_only
+pv13_revere_term:
+  dataset: pv13
+  kind: MATRIX
+  family: brain_only
+  params: {}
+  status:
+  - brain_only
+pv13_revere_term_sector_total:
+  dataset: pv13
+  kind: MATRIX
+  family: brain_only
+  params: {}
+  status:
+  - brain_only
+pv13_revere_zipcode:
+  dataset: pv13
+  kind: MATRIX
+  family: brain_only
+  params: {}
+  status:
+  - brain_only
+pv13_reveremap:
+  dataset: pv13
+  kind: MATRIX
+  family: brain_only
+  params: {}
+  status:
+  - brain_only
+pv13_rha2_min10_1000_513_sector:
+  dataset: pv13
+  kind: GROUP
+  family: brain_only
+  params: {}
+  status:
+  - brain_only
+pv13_rha2_min10_3000_513_sector:
+  dataset: pv13
+  kind: GROUP
+  family: brain_only
+  params: {}
+  status:
+  - brain_only
+pv13_rha2_min10_513_sector:
+  dataset: pv13
+  kind: GROUP
+  family: brain_only
+  params: {}
+  status:
+  - brain_only
+pv13_rha2_min10_sector:
+  dataset: pv13
+  kind: GROUP
+  family: brain_only
+  params: {}
+  status:
+  - brain_only
+pv13_rha2_min20_3000_513_sector:
+  dataset: pv13
+  kind: GROUP
+  family: brain_only
+  params: {}
+  status:
+  - brain_only
+pv13_rha2_min20_513_sector:
+  dataset: pv13
+  kind: GROUP
+  family: brain_only
+  params: {}
+  status:
+  - brain_only
+pv13_rha2_min20_sector:
+  dataset: pv13
+  kind: GROUP
+  family: brain_only
+  params: {}
+  status:
+  - brain_only
+pv13_rha2_min2_1000_513_sector:
+  dataset: pv13
+  kind: GROUP
+  family: brain_only
+  params: {}
+  status:
+  - brain_only
+pv13_rha2_min2_3000_513_sector:
+  dataset: pv13
+  kind: GROUP
+  family: brain_only
+  params: {}
+  status:
+  - brain_only
+pv13_rha2_min2_513_sector:
+  dataset: pv13
+  kind: GROUP
+  family: brain_only
+  params: {}
+  status:
+  - brain_only
+pv13_rha2_min2_sector:
+  dataset: pv13
+  kind: GROUP
+  family: brain_only
+  params: {}
+  status:
+  - brain_only
+pv13_rha2_min30_3000_513_sector:
+  dataset: pv13
+  kind: GROUP
+  family: brain_only
+  params: {}
+  status:
+  - brain_only
+pv13_rha2_min40_3000_513_sector:
+  dataset: pv13
+  kind: GROUP
+  family: brain_only
+  params: {}
+  status:
+  - brain_only
+pv13_rha2_min5_1000_513_sector:
+  dataset: pv13
+  kind: GROUP
+  family: brain_only
+  params: {}
+  status:
+  - brain_only
+pv13_rha2_min5_3000_513_sector:
+  dataset: pv13
+  kind: GROUP
+  family: brain_only
+  params: {}
+  status:
+  - brain_only
+pv13_rha2_min5_513_sector:
+  dataset: pv13
+  kind: GROUP
+  family: brain_only
+  params: {}
+  status:
+  - brain_only
+pv13_rha2_min5_sector:
+  dataset: pv13
+  kind: GROUP
+  family: brain_only
+  params: {}
+  status:
+  - brain_only
+pv13_ustomergraphrank_auth_rank:
+  dataset: pv13
+  kind: MATRIX
+  family: brain_only
+  params: {}
+  status:
+  - brain_only
+pv13_ustomergraphrank_hub_rank:
+  dataset: pv13
+  kind: MATRIX
+  family: brain_only
+  params: {}
+  status:
+  - brain_only
+pv13_ustomergraphrank_page_rank:
+  dataset: pv13
+  kind: MATRIX
+  family: brain_only
+  params: {}
+  status:
+  - brain_only
+rel_num_all:
+  dataset: pv13
+  kind: MATRIX
+  family: brain_only
+  params: {}
+  status:
+  - brain_only
+rel_num_comp:
+  dataset: pv13
+  kind: MATRIX
+  family: brain_only
+  params: {}
+  status:
+  - brain_only
+rel_num_cust:
+  dataset: pv13
+  kind: MATRIX
+  family: brain_only
+  params: {}
+  status:
+  - brain_only
+rel_num_part:
+  dataset: pv13
+  kind: MATRIX
+  family: brain_only
+  params: {}
+  status:
+  - brain_only
+rel_ret_all:
+  dataset: pv13
+  kind: MATRIX
+  family: brain_only
+  params: {}
+  status:
+  - brain_only
+rel_ret_comp:
+  dataset: pv13
+  kind: MATRIX
+  family: brain_only
+  params: {}
+  status:
+  - brain_only
+rel_ret_cust:
+  dataset: pv13
+  kind: MATRIX
+  family: brain_only
+  params: {}
+  status:
+  - brain_only
+rel_ret_part:
+  dataset: pv13
+  kind: MATRIX
+  family: brain_only
+  params: {}
+  status:
+  - brain_only
+single_sector_pureplay_company_count:
+  dataset: pv13
+  kind: MATRIX
+  family: brain_only
+  params: {}
+  status:
+  - brain_only

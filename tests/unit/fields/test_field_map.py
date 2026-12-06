@@ -38,6 +38,10 @@ ROWS = [
     ("fn_comp_opt_q", "fundamental2", "MATRIX"),
     ("fn_unmapped_a", "fundamental2", "MATRIX"),
     ("fn_comprehensive_income_net_of_tax_q", "fundamental2", "MATRIX"),
+    ("pv13_h_min2_3000_sector", "pv13", "GROUP"),
+    ("pv13_r2_min20_1000_sector", "pv13", "GROUP"),
+    ("pv13_h_f1_sector", "pv13", "GROUP"),
+    ("rel_ret_comp", "pv13", "MATRIX"),
     ("implied_volatility_call_120", "option8", "MATRIX"),
     ("parkinson_volatility_30", "option8", "MATRIX"),
     ("pcr_oi_all", "option9", "MATRIX"),
@@ -165,7 +169,7 @@ def test_plan_statuses(tmp_path):
 def test_seed_skips_non_m3_datasets(seeded):
     assert "country" not in seeded and "close" not in seeded
     assert {s.dataset for s in seeded.values()} == {"fundamental6", "analyst4", "model51", "fundamental2", "option8",
-                                                     "option9", "news18"}
+                                                     "option9", "news18", "pv13"}
 
 
 def _seed_rows(tmp_path, rows):
@@ -290,6 +294,17 @@ def test_seed_maps_xbrl_fundamental2_fields_ahead_of_compustat(seeded):
     s = seeded["fn_comprehensive_income_net_of_tax_q"]  # in both configs: the XBRL route wins
     assert (s.family, s.params) == ("xbrl_fact", {"freq": "q"})
     assert family_key(s) == ("fundamental2", "xbrl_fact", "q")
+
+
+def test_seed_maps_pv13_sector_groups_and_nothing_else_of_pv13(seeded):
+    from alphalab.fields.validate import _probes
+
+    h, r2 = seeded["pv13_h_min2_3000_sector"], seeded["pv13_r2_min20_1000_sector"]
+    assert (h.kind, h.family, h.params) == ("GROUP", "pv13_group",
+                                            {"base": "gics_naics", "min": 2, "universe": "TOP3000"})
+    assert family_key(r2) == ("pv13", "pv13_group", "gics") and r2.status == ("unvalidated",)
+    assert _probes(h) == ["group_mean(ts_sum(returns, 63), 1, pv13_h_min2_3000_sector)"]
+    assert seeded["pv13_h_f1_sector"].family == seeded["rel_ret_comp"].family == "brain_only"
 
 
 def test_fnd2_xbrl_config_loads():

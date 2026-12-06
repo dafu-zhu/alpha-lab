@@ -33,6 +33,8 @@ FAMILIES: dict[str, dict[str, set | None]] = {
     "option_forward": {"tenor": None},  # stdopd forward (build/features_option9)
     "ravenpack": {"score": None, "group": None},  # RavenPack DJ+PR daily means (build/features_news18)
     "xbrl_fact": {"freq": {"a", "q"}},  # SEC companyfacts, tags in configs/fnd2_xbrl.yaml (build/features_fnd2)
+    # GICS / GICS x NAICS-6 groups rolled up below k universe members (build/features_pv13)
+    "pv13_group": {"base": {"gics", "gics_naics"}, "min": None, "universe": {"TOP3000", "TOP1000", "TOP500", "ALL"}},
     "brain_only": {},
 }
 
@@ -41,7 +43,7 @@ FAMILIES: dict[str, dict[str, set | None]] = {
 class FieldSpec:
     id: str
     dataset: str
-    kind: Literal["MATRIX", "VECTOR"]
+    kind: Literal["MATRIX", "VECTOR", "GROUP"]
     family: str
     params: dict
     status: tuple[str, ...]
@@ -51,7 +53,7 @@ def _validate(spec: FieldSpec) -> None:
     def bad(msg: str) -> ValueError:
         return ValueError(f"field {spec.id!r}: {msg}")
 
-    if spec.kind not in ("MATRIX", "VECTOR"):
+    if spec.kind not in ("MATRIX", "VECTOR", "GROUP"):
         raise bad(f"unknown kind {spec.kind!r}")
     allowed = FAMILIES.get(spec.family)
     if allowed is None:

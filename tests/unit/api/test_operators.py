@@ -1421,6 +1421,15 @@ class TestGroupOperators:
         # fin: (100*1) / 1 = 100
         assert abs(result["C"][0] - 100.0) < 0.01
 
+    def test_group_mean_takes_a_constant_weight(self) -> None:
+        """BRAIN's group_mean(x, 1, g): a constant weight is the plain group mean, missing values left out."""
+        x = pl.DataFrame({"Date": [date(2024, 1, 1)], "A": [10.0], "B": [20.0], "C": [100.0], "D": [None]})
+        group = pl.DataFrame({"Date": [date(2024, 1, 1)], "A": ["tech"], "B": ["tech"], "C": ["fin"], "D": ["tech"]})
+        ones = x.with_columns(pl.lit(1.0).alias(c) for c in ("A", "B", "C", "D"))
+        result = group_mean(x, 1, group)
+        assert result.equals(group_mean(x, ones, group))
+        assert result["A"][0] == pytest.approx(15.0) and result["C"][0] == pytest.approx(100.0)
+
     def test_group_backfill(self) -> None:
         """Test filling NaN with winsorized group mean."""
         x = pl.DataFrame({
