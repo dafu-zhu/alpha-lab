@@ -15,7 +15,7 @@ import time
 from pathlib import Path
 
 HOME = Path.home()
-GUARDED = HOME / "apps/tradingview/datalake/bin/thetadata-guarded"
+GUARDED = HOME / "apps/tradesk/datalake/bin/thetadata-guarded"
 loader = importlib.machinery.SourceFileLoader("thetadata_guarded", str(GUARDED))
 spec = importlib.util.spec_from_loader("thetadata_guarded", loader)
 tg = importlib.util.module_from_spec(spec)
