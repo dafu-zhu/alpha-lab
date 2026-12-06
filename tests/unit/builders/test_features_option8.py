@@ -2,6 +2,8 @@ from __future__ import annotations
 
 import datetime as dt
 import io
+import subprocess
+import sys
 from unittest import mock
 
 import numpy as np
@@ -327,3 +329,11 @@ def test_cli_passes_the_skew_memory_settings_to_option8_only():
         build.assert_called_once_with("client", range(2021, 2022), None)  # the module defaults apply
     with pytest.raises(SystemExit):
         cli._run_subcommand(["build", "features", "--dataset", "pv1", "--workers", "1"])
+
+
+def test_cli_sets_the_allocator_option_before_polars_loads():
+    # jemalloc reads _RJEM_MALLOC_CONF once, when polars loads: the CLI module must set it without importing polars
+    code = ("import os, sys; os.environ.pop('_RJEM_MALLOC_CONF', None); import alphalab.cli; "
+            "print('polars' in sys.modules, os.environ['_RJEM_MALLOC_CONF'])")
+    out = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, check=True).stdout.split()
+    assert out[0] == "False" and "dirty_decay_ms:0" in out[1]

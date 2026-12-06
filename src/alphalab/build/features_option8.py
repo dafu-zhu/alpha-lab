@@ -31,7 +31,9 @@ Rules (Quantcha VOL methodology; the ATM implied vols come from OptionMetrics' s
   cap: ``workers`` parts are read at a time, each part goes through ``skew_brackets`` in slices of
   ``skew_chunk_rows`` rows (a whole 5M-row part needs about 2.4 GB), and the year's partials are combined in
   ``skew_buckets`` secid buckets (``build_features_option8`` arguments and CLI flags). The three settings change
-  memory, not values.
+  memory, not values. The cap also needs polars' allocator to hand freed memory back: ``alab`` sets
+  ``_RJEM_MALLOC_CONF`` for that (see ``alphalab.cli``); set it yourself before importing polars when calling the
+  builder from Python.
 * OptionMetrics ``secid`` -> ``sec_id`` through ``id_map`` rows ``id_type == "om_secid"`` valid on the date; a
   name-day reached from two secids keeps the lower secid.
 """

@@ -27,6 +27,13 @@ import sys
 import time
 from pathlib import Path
 
+# Polars' bundled jemalloc keeps freed memory by default, and under the server's MemoryMax=3G that retention, not live
+# data, is what runs a build out of memory (the option8 skew build of 2022 was killed at 3.0 GB; with eager purging a
+# 5M-row part plus a year's spot prices takes 0.48 GB instead of 1.07 GB). jemalloc reads this once, when polars
+# loads, so it is set before any polars import (keep polars out of this module's top-level imports); an explicit
+# setting wins.
+os.environ.setdefault("_RJEM_MALLOC_CONF", "background_thread:true,dirty_decay_ms:0,muzzy_decay_ms:0")
+
 import requests
 from dotenv import load_dotenv
 
