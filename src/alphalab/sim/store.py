@@ -32,7 +32,8 @@ import polars as pl
 # (× _cumfacshr_t / _cumfacshr_anchor); every other field (cap, returns, groups, factors) is never adjusted
 PRICE_FIELDS = ("open", "high", "low", "close", "vwap", "_vwap_all", "dividend")
 VOLUME_FIELDS = ("volume", "adv20", "sharesout")
-UNIVERSES = ("TOP3000", "TOP2000", "TOP1000", "TOP500", "TOP200")
+RANKED_UNIVERSES = ("TOP3000", "TOP2000", "TOP1000", "TOP500", "TOP200")  # built under a UniverseRule
+UNIVERSES = (*RANKED_UNIVERSES, "TOPSP500")  # TOPSP500: CRSP membership, valid through its meta's coverage_end
 _YEAR_CACHE = 48
 _WINDOW_CACHE = 6
 
@@ -367,18 +368,31 @@ class FeatureStore:
                     f"{want}; rebuild the universes with `alab build universe` (it uses configs/sim_conventions.yaml)"
                 )
 
+    def _check_coverage(self, key: str, end: date) -> None:
+        """Raise unless ``universe/<key>/year=<end's year>`` exists and its meta's ``coverage_end`` is on or after
+        ``end`` (a window past the source's coverage would silently hold no members)."""
+        meta = self.root / "universe" / key.lower() / f"year={end.year}.meta.json"
+        cover = json.loads(meta.read_text()).get("coverage_end") if meta.exists() else None
+        if cover is None or date.fromisoformat(cover) < end:
+            known = f"its source covers through {cover}" if cover else f"there is no {meta.name} with a coverage_end"
+            raise ValueError(f"universe {key} has no membership for a window ending {end}: {known}")
+
     def universe(self, name: str, start: date, end: date, rule=None) -> pl.DataFrame:
         """Boolean membership mask of universe ``name`` on the window (frame layout as ``load``).
 
-        ``rule`` (a ``UniverseRule``; the engine passes ``conv.universe_rule``): a file-backed universe must record
-        exactly this rule in its year meta JSON, else ``ValueError`` (no check when None). Universes served from
-        memory (``with_universes``) are exempt.
+        ``rule`` (a ``UniverseRule``; the engine passes ``conv.universe_rule``): a file-backed ranked universe
+        (``RANKED_UNIVERSES``) must record exactly this rule in its year meta JSON, else ``ValueError`` (no check when
+        None). A file-backed TOPSP500 is not ranked: instead the window must end on or before its meta's
+        ``coverage_end``, else ``ValueError``. Universes served from memory (``with_universes``) are exempt from both.
         """
         key = name.upper()
         if key not in UNIVERSES:
             raise KeyError(f"unknown universe {name!r}; valid: {', '.join(UNIVERSES)}")
-        if rule is not None and key not in self._memory:
-            self._check_rule(key, start, end, rule)
+        if key not in self._memory:
+            if key not in RANKED_UNIVERSES:
+                self._check_coverage(key, end)
+            elif rule is not None:
+                self._check_rule(key, start, end, rule)
 
         def make():
             sessions, cols = self._window(start, end)
