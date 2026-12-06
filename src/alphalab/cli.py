@@ -13,7 +13,7 @@ Commands:
     alab build equity-daily     Build equity_daily panel (CRSP CIZ + TAQ vwap), upload to alphalab/panel/
     alab build universe         Build TOPN universes from equity_daily, upload to alphalab/universe/
     alab build universe-sp500   Build TOPSP500 from the CRSP S&P 500 membership archive, upload to alphalab/universe/topsp500/
-    alab build features         Build BRAIN pv1 wide features (--dataset pv1|fundamental6 (+ its VECTOR fields)|fundamental2|analyst4|model51|option8|option9|news18|pv13 [--years 2009-2026]; option8: [--workers 1 --skew-buckets 16 --skew-chunk-rows 1000000]), upload to alphalab/features/
+    alab build features         Build BRAIN pv1 wide features (--dataset pv1|fundamental6 (+ its VECTOR fields)|fundamental2|analyst4|model51|option8|option9|news18|pv13 [--years 2009-2026]; option8: [--workers 1 --skew-buckets 64 --skew-chunk-rows 1000000]), upload to alphalab/features/
     alab pool add|today|show|record  Private factor pool: evaluate and admit, daily BRAIN-UI export, inspect, record feedback
     alab sim calibrate         Grid-search simulator conventions against BRAIN ([--grid-size smoke] [--dry-run] [--resume]); exit 1 on FAIL
     alab sim alpha101           Simulate the 101 Formulaic Alphas, write/upload alphalab/reports/alpha101_baseline_<date>.parquet ([--smoke]); exit 1 unless all run and trade
@@ -27,11 +27,12 @@ import sys
 import time
 from pathlib import Path
 
-# Polars' bundled jemalloc keeps freed memory by default, and under the server's MemoryMax=3G that retention, not live
-# data, is what runs a build out of memory (the option8 skew build of 2022 was killed at 3.0 GB; with eager purging a
-# 5M-row part plus a year's spot prices takes 0.48 GB instead of 1.07 GB). jemalloc reads this once, when polars
-# loads, so it is set before any polars import (keep polars out of this module's top-level imports); an explicit
-# setting wins.
+# Polars configures its bundled jemalloc with dirty_decay_ms:500,muzzy_decay_ms:-1, so freed memory is never fully
+# handed back, and under the server's MemoryMax=3G that retention, not live data, runs a build out of memory (the
+# option8 skew build of 2022 was killed at 3.0 GB; with eager purging a 5M-row part plus a year's spot prices takes
+# 0.48 GB instead of 1.07 GB). Polars appends this variable to its own settings when it loads, so these win; it is
+# read once, so it is set before any polars import (keep polars out of this module's top-level imports). An explicit
+# setting is kept.
 os.environ.setdefault("_RJEM_MALLOC_CONF", "background_thread:true,dirty_decay_ms:0,muzzy_decay_ms:0")
 
 import requests
@@ -226,7 +227,7 @@ def _configure_build_features(parser) -> None:
     parser.add_argument("--fields", help="Comma-separated subset of fields to rebuild (default: all)")
     skew = parser.add_argument_group("option8 skew memory (defaults fit the server's MemoryMax=3G; values unchanged)")
     skew.add_argument("--workers", type=int, help="Archive parts read at a time (default 1)")
-    skew.add_argument("--skew-buckets", type=int, help="Secid buckets for the year's combine (default 16)")
+    skew.add_argument("--skew-buckets", type=int, help="Secid buckets for the year's combine (default 64)")
     skew.add_argument("--skew-chunk-rows", type=int, help="Rows of a part per bracket pass (default 1000000)")
 
 

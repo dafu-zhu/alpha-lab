@@ -80,7 +80,8 @@ _BKEYS = ["secid", "date", "exdate", "cp_flag", "m", "side"]
 # polars already uses every core inside a slice, so a second worker barely speeds up a year but adds about 0.6 GB.
 SKEW_WORKERS = 1  # archive parts in memory at once
 SKEW_CHUNK_ROWS = 1_000_000  # rows of a part per skew_brackets call
-SKEW_BUCKETS = 16  # secid buckets when combining a year's bracket partials
+SKEW_BUCKETS = 64  # secid buckets when combining a year's bracket partials: skew_fields briefly needs about
+# 0.45 GB per million bracket rows, and a 2022 bucket holds 3.5M of them at 16 buckets, 0.9M at 64
 
 
 def map_secid(df: pl.DataFrame, id_map: pl.DataFrame) -> pl.DataFrame:
