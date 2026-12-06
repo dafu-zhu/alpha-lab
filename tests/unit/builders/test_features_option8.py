@@ -1,14 +1,18 @@
 from __future__ import annotations
 
 import datetime as dt
+import io
 
 import numpy as np
 import polars as pl
 import pytest
+from polars.testing import assert_frame_equal
 
 from alphalab.build.features_option8 import (
     HV_WINDOWS,
     IV_FIELDS,
+    OM_PREFIX,
+    SKEW_FIELDS,
     combine_brackets,
     hv_fields,
     iv_fields,
@@ -17,6 +21,8 @@ from alphalab.build.features_option8 import (
     pcr_fields,
     skew_brackets,
     skew_fields,
+    skew_year,
+    spot_prices,
 )
 
 D = dt.date
@@ -182,12 +188,89 @@ def test_combined_brackets_of_split_slices_equal_the_whole():
     rng = np.random.default_rng(1)
     rows = [(s, d, e, cp, float(k), float(rng.uniform(0.2, 0.6)))
             for s in (1, 2) for e in (e1, e2) for cp in ("C", "P") for k in range(70, 135, 5)]
+    rows += [(1, d, e1, "C", 90.0, 0.9), (1, d, e1, "C", 90.0, 0.1)]  # a strike quoted several times
     order = rng.permutation(len(rows))
     spot = _spot([(1, d, 101.0), (2, d, 97.5)])
     whole = skew_brackets(_opt(rows), spot)
     parts = [skew_brackets(_opt([rows[i] for i in idx]), spot) for idx in np.array_split(order, 3)]
     split = combine_brackets(pl.concat(parts))
     key = ["secid", "date", "exdate", "cp_flag", "m", "side"]
-    assert split.sort(key).equals(whole.sort(key))
+    assert_frame_equal(split.sort(key), whole.sort(key))
     a = skew_fields(split, spot).sort("secid")
     assert a.height == 2 and a["implied_volatility_mean_skew_30"].null_count() == 0
+
+
+def test_combined_brackets_average_a_strike_quoted_in_several_slices_by_quote_count():
+    d, e = D(2021, 3, 1), D(2021, 3, 31)
+    spot = _spot([(1, d, 100.0)])
+    s1 = [(1, d, e, "C", 95, 0.30), (1, d, e, "C", 95, 0.30), (1, d, e, "C", 85, 0.50)]
+    s2 = [(1, d, e, "C", 95, 0.60)]  # the same winning strike, in another part of the archive
+    whole = skew_brackets(_opt(s1 + s2), spot)
+    split = combine_brackets(pl.concat([skew_brackets(_opt(s1), spot), skew_brackets(_opt(s2), spot)]))
+    key = ["secid", "date", "exdate", "cp_flag", "m", "side"]
+    assert_frame_equal(split.sort(key), whole.sort(key))
+    got = {(r["m"], r["side"]): (r["strike"], r["iv"], r["n"]) for r in split.iter_rows(named=True)}
+    assert got[(0.9, "hi")] == (95.0, pytest.approx(0.40), 3)  # all three quotes, not the winning slice's two
+    assert got[(0.9, "lo")] == (85.0, pytest.approx(0.50), 1)
+
+
+def test_non_finite_implied_volatility_strike_and_close_are_dropped():
+    d, e = D(2021, 3, 1), D(2021, 3, 31)
+    nan, inf = float("nan"), float("inf")
+    closes = pl.DataFrame([(1.0, d, -7.5), (2.0, d, nan), (3.0, d, inf), (4.0, d, 0.0)],
+                          schema=["secid", "date", "close"], orient="row")
+    assert spot_prices(closes).rows() == [(1, d, 7.5)]  # |close|; NaN, inf and 0 are not prices
+    rows = (_chain(d, e, "C", [(85, 0.40), (95, nan), (105, inf), (115, 0.24)])
+            + [(1, d, e, "C", inf, 0.30)]  # a non-finite strike
+            + _chain(d, e, "P", [(85, 0.45), (115, 0.30)]))
+    b = skew_brackets(_opt(rows), _spot([(1, d, 100.0)]))
+    got = {(r["cp_flag"], r["m"], r["side"]): r["strike"] for r in b.iter_rows(named=True)}
+    assert got[("C", 0.9, "hi")] == 115.0 and got[("C", 1.1, "lo")] == 85.0  # 95, 105 and inf are gone
+    assert b["iv"].is_finite().all() and b["strike"].is_finite().all()
+
+
+class _Key:
+    def __init__(self, key: str):
+        self.key = key
+
+
+class _BytesLake:
+    """In-memory lake: ``list_keys`` / ``get_bytes`` over parquet blobs."""
+
+    def __init__(self, frames: dict[str, pl.DataFrame]):
+        self.blobs = {}
+        for k, df in frames.items():
+            buf = io.BytesIO()
+            df.write_parquet(buf)
+            self.blobs[k] = buf.getvalue()
+
+    def list_keys(self, prefix: str) -> list[_Key]:
+        return [_Key(k) for k in sorted(self.blobs) if k.startswith(prefix)]
+
+    def get_bytes(self, key: str) -> bytes:
+        return self.blobs[key]
+
+
+def test_skew_year_streams_parts_sharing_a_basename_and_a_close_repeated_across_parts():
+    d, e1, e2 = D(2021, 3, 1), D(2021, 3, 19), D(2021, 4, 16)
+    rng = np.random.default_rng(7)
+    rows = [(s, d, e, cp, float(k), float(rng.uniform(0.2, 0.6)))
+            for s in (1, 2) for e in (e1, e2) for cp in ("C", "P") for k in range(70, 135, 5)]
+    half = len(rows) // 2
+    closes = pl.DataFrame([(1.0, d, 101.0), (2.0, d, -97.5)], schema=["secid", "date", "close"], orient="row")
+    slim = f"{OM_PREFIX}opprcd_slim2021/"
+    lake = _BytesLake({
+        slim + "a/part-0000.parquet": _opt(rows[:half]),  # two parts with one basename
+        slim + "b/part-0000.parquet": _opt(rows[half:]),
+        f"{OM_PREFIX}secprd2021/part-0000.parquet": closes,
+        f"{OM_PREFIX}secprd2021/part-0001.parquet": closes.head(1),  # secid 1's close again, in another part
+    })
+    id_map = pl.DataFrame({"sec_id": [10, 20], "id_type": ["om_secid"] * 2, "id_value": ["1", "2"],
+                           "valid_from": [D(2000, 1, 1)] * 2, "valid_to": [None, None]},
+                          schema_overrides={"valid_to": pl.Date})
+    got = skew_year(lake, 2021, id_map, workers=2)
+    spot = _spot([(1, d, 101.0), (2, d, 97.5)])
+    want = map_secid(skew_fields(skew_brackets(_opt(rows), spot), spot), id_map).sort("date", "sec_id")
+    assert got.height == 2 and got[SKEW_FIELDS[0]].null_count() == 0
+    assert_frame_equal(got.select(want.columns), want)
+    assert skew_year(lake, 2022, id_map) is None  # no archive for the year

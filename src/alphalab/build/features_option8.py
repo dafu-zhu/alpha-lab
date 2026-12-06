@@ -24,9 +24,10 @@ Rules (Quantcha VOL methodology; the ATM implied vols come from OptionMetrics' s
   only for the put IV), linear interpolation in strike between the two strikes straddling the target, or the strike
   nearest the target when all strikes lie on one side; then linear interpolation in days to expiry (``dte`` >= 1)
   between the two expiries straddling N, or the nearest expiry when all lie on one side; then mean = (call + put) / 2,
-  null unless both exist. Contracts with a null or non-positive IV or a non-standard settlement (``ss_flag`` != "0")
-  are dropped; several quotes at one strike are averaged. Per-file bracket partials (``skew_brackets``) combine
-  exactly (``combine_brackets``), so the archive is read one part at a time.
+  null unless both exist. Contracts without a finite positive IV and strike, or with a non-standard settlement
+  (``ss_flag`` != "0"), are dropped; several quotes at one strike are averaged. Per-file bracket partials
+  (``skew_brackets``) carry that quote count, so they combine exactly (``combine_brackets``) however the archive
+  splits a strike's quotes across files, and the archive is read one part at a time.
 * OptionMetrics ``secid`` -> ``sec_id`` through ``id_map`` rows ``id_type == "om_secid"`` valid on the date; a
   name-day reached from two secids keeps the lower secid.
 """
@@ -136,34 +137,42 @@ def pcr_fields(opv: pl.DataFrame) -> pl.DataFrame:
 
 
 def spot_prices(secprd: pl.DataFrame) -> pl.DataFrame:
-    """``secprd`` rows -> ``secid, date, spot`` (|close| > 0)."""
+    """``secprd`` rows -> ``secid, date, spot`` (|close| finite and > 0)."""
     return (secprd.select(pl.col("secid").cast(pl.Int64), "date", pl.col("close").abs().alias("spot"))
-            .filter(pl.col("spot") > 0).unique(["secid", "date"], keep="first"))
+            .filter(pl.col("spot").is_finite() & (pl.col("spot") > 0)).unique(["secid", "date"], keep="first"))
 
 
 def _pick(lazy: pl.LazyFrame) -> pl.LazyFrame:
-    """Per bracket key the strike nearest the target: the highest ``lo`` strike, the lowest ``hi`` strike."""
+    """Per bracket key the strike nearest the target: the highest ``lo`` strike, the lowest ``hi`` strike. ``iv`` is
+    the mean of its ``n`` quotes, so quotes of one strike split across slices pool by count, not by which slice won."""
     order = pl.when(pl.col("side") == "lo").then(-pl.col("strike")).otherwise(pl.col("strike"))
-    return lazy.with_columns(order.alias("_ord")).group_by(_BKEYS).agg(
-        pl.col("strike").sort_by("_ord").first(), pl.col("iv").sort_by("_ord").first())
+    hit = pl.col("_ord") == pl.col("_ord").min()
+    return (lazy.with_columns(order.alias("_ord")).group_by(_BKEYS)
+            .agg(pl.col("strike").filter(hit).first(),
+                 (pl.col("iv").filter(hit) * pl.col("n").filter(hit)).sum().alias("_sum"),
+                 pl.col("n").filter(hit).sum())
+            .select(*_BKEYS, "strike", (pl.col("_sum") / pl.col("n")).alias("iv"), "n"))
 
 
 def skew_brackets(opt: pl.DataFrame, spot: pl.DataFrame, moneyness: tuple[float, ...] = SKEW_MONEYNESS) -> pl.DataFrame:
     """Bracketing strikes of one ``opprcd`` slice: per secid, date, expiry, side, target ``m`` (strike / spot) and
-    ``side`` ("lo": strike <= m * spot, "hi": strike >= m * spot) the nearest strike and its IV."""
+    ``side`` ("lo": strike <= m * spot, "hi": strike >= m * spot) the nearest strike, the mean IV of its quotes and
+    their count ``n`` (``combine_brackets`` needs the count to pool slices)."""
+    iv, k = pl.col("impl_volatility"), pl.col("strike_price")
     x = (opt.lazy()
-         .filter(pl.col("impl_volatility").is_not_null() & (pl.col("impl_volatility") > 0) & (pl.col("ss_flag") == "0")
+         .filter(iv.is_finite() & (iv > 0) & k.is_finite() & (pl.col("ss_flag") == "0")
                  & ((pl.col("exdate") - pl.col("date")).dt.total_days() >= 1))
          .select(pl.col("secid").cast(pl.Int64), "date", "exdate", "cp_flag",
-                 (pl.col("strike_price") / 1000).alias("strike"), "impl_volatility")
-         .group_by("secid", "date", "exdate", "cp_flag", "strike").agg(pl.col("impl_volatility").mean().alias("iv"))
+                 (k / 1000).alias("strike"), "impl_volatility")
+         .group_by("secid", "date", "exdate", "cp_flag", "strike")
+         .agg(pl.col("impl_volatility").mean().alias("iv"), pl.len().alias("n"))
          .join(spot.lazy(), on=["secid", "date"], how="inner"))
     parts = []
     for m in moneyness:
         target = pl.col("spot") * m
         for side, keep in (("lo", pl.col("strike") <= target), ("hi", pl.col("strike") >= target)):
             parts.append(x.filter(keep).select("secid", "date", "exdate", "cp_flag", pl.lit(m).alias("m"),
-                                               pl.lit(side).alias("side"), "strike", "iv"))
+                                               pl.lit(side).alias("side"), "strike", "iv", "n"))
     return _pick(pl.concat(parts)).collect()
 
 
@@ -290,14 +299,14 @@ def skew_year(client: LakeClient, year: int, id_map: pl.DataFrame, tenors: tuple
     if not keys or not spot_keys:
         return None
     spot = pl.concat([spot_prices(pl.read_parquet(io.BytesIO(client.get_bytes(k)), columns=["secid", "date", "close"]))
-                      for k in spot_keys])
+                      for k in spot_keys]).unique(["secid", "date"], keep="first")  # a name-day split across parts
     with tempfile.TemporaryDirectory(prefix="option8_skew_") as tmp:
-        def one(key: str) -> None:
+        def one(i: int, key: str) -> None:  # numbered, so two parts sharing a basename cannot overwrite
             opt = pl.read_parquet(io.BytesIO(client.get_bytes(key)), columns=SLIM_COLUMNS)
-            skew_brackets(opt, spot, moneyness).write_parquet(Path(tmp) / Path(key).name)
+            skew_brackets(opt, spot, moneyness).write_parquet(Path(tmp) / f"{i:05d}.parquet")
 
         with ThreadPoolExecutor(workers) as ex:
-            list(ex.map(one, keys))
+            list(ex.map(one, range(len(keys)), keys))
         files = sorted(Path(tmp).glob("*.parquet"))
         out = []
         for k in range(SKEW_BUCKETS):
@@ -365,7 +374,7 @@ def build_features_option8(client: LakeClient, years: range = DEFAULT_YEARS, fie
         if skew_want and (sk := skew_year(client, year, id_map)) is not None:
             rule = {"source": f"{OM_PREFIX}opprcd_slim{year} + secprd{year}", "recipe": "Quantcha 90%-110% skew"}
             for f in skew_want:
-                long = sk.select("date", "sec_id", f).filter(pl.col(f).is_not_null())
+                long = sk.select("date", "sec_id", f).filter(pl.col(f).is_finite())
                 if not long.is_empty():
                     write_wide(long, f, out_root, meta={**meta0, "rule": rule})
                     upload(f, year)
