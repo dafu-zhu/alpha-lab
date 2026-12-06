@@ -1,6 +1,50 @@
 # CLAUDE.md
 
 This file provides guidance to Claude Code (claude.ai/code) when working with code in this repository.
+It applies to every agent (Claude Code, Codex, Antigravity), interactive or in Paperclip.
+
+## Hard rules (every agent, every session)
+
+1. **BRAIN is read-only.** Only GET requests, only through the approved scripts
+   (`scripts/brain_catalog.py`, `scripts/brain_pnl.py`): the field catalog, alpha lists, PnL
+   recordsets. Never simulate, submit, create or edit an alpha on BRAIN, and never write code that
+   does (no POST to `/simulations` or `/alphas/.../submit`). The user runs every BRAIN simulation:
+   prepare the batch (expressions plus settings) as a local file and ask.
+2. **No BRAIN-derived data in this repo, which is public.** The field catalog, PnL, alpha
+   expressions, the factor pool and any number that came from BRAIN never go into a commit, a PR
+   description, a GitHub issue or a PR comment. Keep them local (gitignored) or in the private
+   bucket. Paperclip comments are private and may hold them.
+3. **Never print credentials:** `.env`, `~/.brain_credentials`, WRDS, ThetaData, Alpaca or AWS
+   keys. Don't open those files; the code reads them. Compare keys by hash only.
+4. **Never disturb the tradesk jobs on the server** (`~/apps/tradesk`, its containers and timers,
+   including the Alpaca options recorder, where a restart is a permanent data gap). Don't stop,
+   restart, rebuild, update or edit them, and don't take ThetaData's login from them
+   (`scripts/theta_wrapper.py` yields to them).
+5. **WRDS connections and server changes need the user's yes,** asked on the task as a
+   `request_confirmation` card whose title starts `WRDS: ` or `Server change: `, then wait. A server
+   change is installing or changing services, timers, packages, config or containers outside our
+   own job containers. School access (WRDS, ThetaData, Databento) ends 2026-12-09.
+6. **Merges need the user's yes** in this repo: open the PR, get it reviewed, then ask.
+7. **Data stays in the bucket** (`s3://qr-data-2026`): alpha-lab writes only under `alphalab/`,
+   never into another dataset. The local mirror is a capped cache; don't bulk-sync to the PC.
+
+## Working in Paperclip
+
+Paperclip (local, `https://zdf.tail1a5890.ts.net`, project "Alpha Lab") runs this project with the
+same team, loop and review rubric as the Event Study Engine (see `CLAUDE.md` in
+`dafu-zhu/event-study`). In short:
+- **Team:**
+  - Engineer (Claude) writes code and does every server or WRDS task.
+  - Lead (GPT) plans and assigns.
+  - Reviewer (Gemini) reviews and analyses.
+  - Developer (Claude via Antigravity) and Builder (GPT) stand in when Engineer is at its usage
+    limit.
+- **One task per run.** End every run at a clean point: branch pushed, a handoff comment saying
+  what is done, what is next and how to resume.
+- **Review:** must-fix is only wrong results, look-ahead, broken tests and broken rules (including
+  BRAIN-derived data in a diff or PR text). At most three other notes go in one follow-up task.
+- **Roadmap:** each milestone is a phase goal in Paperclip. Lead marks it active when planning it,
+  links every task to it, and marks it done when it closes.
 
 ## Project Overview
 
@@ -107,7 +151,8 @@ When evaluating alpha quality, use these thresholds:
 ### Implementation Guardrails
 
 - Do NOT suggest Docker, Kubernetes, microservices, or over-engineering unless specifically asked.
-- Do NOT suggest building BRAIN API wrappers — there is no official batch submission API.
+- BRAIN's official API may be used read-only through the approved scripts (hard rule 1); never
+  build anything that simulates or submits.
 - Prioritize PIT correctness in all data engineering work.
 - Respect existing patterns in the repo (polars, Arrow IPC, security_id-based storage).
 - Be honest about correlation gaps between free and premium data sources.
