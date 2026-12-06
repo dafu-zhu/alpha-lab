@@ -374,11 +374,13 @@ class FeatureStore:
         members)."""
         d = self.root / "universe" / key.lower()
         part, meta = d / f"year={end.year}.parquet", d / f"year={end.year}.meta.json"
-        cover = json.loads(meta.read_text()).get("coverage_end") if part.exists() and meta.exists() else None
+        prefix = f"universe {key} has no membership for a window ending {end}"
+        if not part.is_file():
+            raise ValueError(f"{prefix}: there is no {part.name}")
+        cover = json.loads(meta.read_text()).get("coverage_end") if meta.is_file() else None
         if cover is None or date.fromisoformat(cover) < end:
-            missing = part.name if not part.exists() else meta.name
-            known = f"its source covers through {cover}" if cover else f"there is no {missing} with a coverage_end"
-            raise ValueError(f"universe {key} has no membership for a window ending {end}: {known}")
+            known = f"its source covers through {cover}" if cover else f"there is no {meta.name} with a coverage_end"
+            raise ValueError(f"{prefix}: {known}")
 
     def universe(self, name: str, start: date, end: date, rule=None) -> pl.DataFrame:
         """Boolean membership mask of universe ``name`` on the window (frame layout as ``load``).
@@ -388,10 +390,8 @@ class FeatureStore:
         None). A file-backed TOPSP500 is not ranked: instead the window must end on or before its meta's
         ``coverage_end``, else ``ValueError``. Universes served from memory (``with_universes``) are exempt from both.
 
-        The columns are the window's TOP3000 members (as everywhere in the store), so a member of another universe
-        that is in TOP3000 on no session of the window has no column and is masked out. For TOPSP500 on the real
-        archive this drops a handful of member sessions from single-year windows and none from a multi-year one:
-        small enough to leave as is, since widening the columns would change every frame the store serves.
+        The columns include securities in TOP3000 on at least one session of the window. A TOPSP500 member that
+        never appears in TOP3000 during the window is omitted from the mask.
         """
         key = name.upper()
         if key not in UNIVERSES:
