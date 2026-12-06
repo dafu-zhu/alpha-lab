@@ -13,7 +13,7 @@ Commands:
     alab build equity-daily     Build equity_daily panel (CRSP CIZ + TAQ vwap), upload to alphalab/panel/
     alab build universe         Build TOPN universes from equity_daily, upload to alphalab/universe/
     alab build universe-sp500   Build TOPSP500 from the CRSP S&P 500 membership archive, upload to alphalab/universe/topsp500/
-    alab build features         Build BRAIN pv1 wide features (--dataset pv1|fundamental6 (+ its VECTOR fields)|fundamental2|analyst4|model51|option8|option9|news18|pv13 [--years 2009-2026]), upload to alphalab/features/
+    alab build features         Build BRAIN pv1 wide features (--dataset pv1|fundamental6 (+ its VECTOR fields)|fundamental2|analyst4|model51|option8|option9|news18|pv13 [--years 2009-2026]; option8: [--workers 1 --skew-buckets 64 --skew-chunk-rows 1000000]), upload to alphalab/features/
     alab pool add|today|show|record  Private factor pool: evaluate and admit, daily BRAIN-UI export, inspect, record feedback
     alab sim calibrate         Grid-search simulator conventions against BRAIN ([--grid-size smoke] [--dry-run] [--resume]); exit 1 on FAIL
     alab sim alpha101           Simulate the 101 Formulaic Alphas, write/upload alphalab/reports/alpha101_baseline_<date>.parquet ([--smoke]); exit 1 unless all run and trade
@@ -26,6 +26,14 @@ import shutil
 import sys
 import time
 from pathlib import Path
+
+# Polars configures its bundled jemalloc with dirty_decay_ms:500,muzzy_decay_ms:-1, so freed memory is never fully
+# handed back, and under the server's MemoryMax=3G that retention, not live data, runs a build out of memory (the
+# option8 skew build of 2022 was killed at 3.0 GB; with eager purging a 5M-row part plus a year's spot prices takes
+# 0.48 GB instead of 1.07 GB). Polars appends this variable to its own settings when it loads, so these win; it is
+# read once, so it is set before any polars import (keep polars out of this module's top-level imports). An explicit
+# setting is kept.
+os.environ.setdefault("_RJEM_MALLOC_CONF", "background_thread:true,dirty_decay_ms:0,muzzy_decay_ms:0")
 
 import requests
 from dotenv import load_dotenv
@@ -217,6 +225,10 @@ def _configure_build_features(parser) -> None:
     parser.add_argument("--dataset", required=True, choices=["pv1", "fundamental6", "fundamental2", "analyst4", "model51", "option8", "option9", "news18", "pv13"], help="Feature dataset to build")
     parser.add_argument("--years", default="2009-2026", help="Year or inclusive range, e.g. 2009-2026")
     parser.add_argument("--fields", help="Comma-separated subset of fields to rebuild (default: all)")
+    skew = parser.add_argument_group("option8 skew memory (defaults fit the server's MemoryMax=3G; values unchanged)")
+    skew.add_argument("--workers", type=int, help="Archive parts read at a time (default 1)")
+    skew.add_argument("--skew-buckets", type=int, help="Secid buckets for the year's combine (default 64)")
+    skew.add_argument("--skew-chunk-rows", type=int, help="Rows of a part per bracket pass (default 1000000)")
 
 
 def _cmd_build_features(args) -> int:
@@ -244,9 +256,13 @@ def _cmd_build_features(args) -> int:
     else:
         from alphalab.build.features_pv1 import build_features_pv1 as build
 
+    skew = {k: v for k, v in (("workers", args.workers), ("skew_buckets", args.skew_buckets),
+                              ("skew_chunk_rows", args.skew_chunk_rows)) if v is not None}
+    if skew and args.dataset != "option8":
+        raise SystemExit(f"--workers/--skew-buckets/--skew-chunk-rows apply to --dataset option8 only, not {args.dataset}")
     client, years = LakeClient.from_env(), _parse_years(args.years)
     fields = set(args.fields.split(",")) if args.fields else None
-    names = build(client, years, fields)
+    names = build(client, years, fields, **skew)
     if args.dataset == "fundamental6":  # the VECTOR (compustat_events) fields follow the MATRIX ones
         from alphalab.build.features_vector import build_features_vector
 

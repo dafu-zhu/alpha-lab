@@ -27,7 +27,13 @@ Rules (Quantcha VOL methodology; the ATM implied vols come from OptionMetrics' s
   null unless both exist. Contracts without a finite positive IV and strike, or with a non-standard settlement
   (``ss_flag`` != "0"), are dropped; several quotes at one strike are averaged. Per-file bracket partials
   (``skew_brackets``) carry that quote count, so they combine exactly (``combine_brackets``) however the archive
-  splits a strike's quotes across files, and the archive is read one part at a time.
+  splits a strike's quotes across files or across the row slices a part is cut into. Memory, for the server's 3 GB
+  cap: ``workers`` parts are read at a time, each part goes through ``skew_brackets`` in slices of
+  ``skew_chunk_rows`` rows (a whole 5M-row part needs about 2.4 GB), and the year's partials are combined in
+  ``skew_buckets`` secid buckets (``build_features_option8`` arguments and CLI flags). The three settings change
+  memory, not values. The cap also needs polars' allocator to hand freed memory back: ``alab`` sets
+  ``_RJEM_MALLOC_CONF`` for that (see ``alphalab.cli``); set it yourself before importing polars when calling the
+  builder from Python.
 * OptionMetrics ``secid`` -> ``sec_id`` through ``id_map`` rows ``id_type == "om_secid"`` valid on the date; a
   name-day reached from two secids keeps the lower secid.
 """
@@ -70,7 +76,12 @@ FIELDS = IV_FIELDS + HV_FIELDS + PCR_FIELDS + SKEW_FIELDS
 SKEW_MONEYNESS = (0.9, 1.1)  # strike / spot: skew = mean IV(0.9) - mean IV(1.1)
 SLIM_COLUMNS = ["secid", "date", "exdate", "cp_flag", "strike_price", "impl_volatility", "ss_flag"]
 _BKEYS = ["secid", "date", "exdate", "cp_flag", "m", "side"]
-SKEW_BUCKETS = 8  # secid buckets when combining a year's bracket partials (memory)
+# Memory settings of the skew build (values do not depend on them), for the server's MemoryMax=3G. One part at a time:
+# polars already uses every core inside a slice, so a second worker barely speeds up a year but adds about 0.6 GB.
+SKEW_WORKERS = 1  # archive parts in memory at once
+SKEW_CHUNK_ROWS = 1_000_000  # rows of a part per skew_brackets call
+SKEW_BUCKETS = 64  # secid buckets when combining a year's bracket partials: skew_fields briefly needs about
+# 0.45 GB per million bracket rows, and a 2022 bucket holds 3.5M of them at 16 buckets, 0.9M at 64
 
 
 def map_secid(df: pl.DataFrame, id_map: pl.DataFrame) -> pl.DataFrame:
@@ -160,7 +171,7 @@ def skew_brackets(opt: pl.DataFrame, spot: pl.DataFrame, moneyness: tuple[float,
     their count ``n`` (``combine_brackets`` needs the count to pool slices)."""
     iv, k = pl.col("impl_volatility"), pl.col("strike_price")
     x = (opt.lazy()
-         .filter(iv.is_finite() & (iv > 0) & k.is_finite() & (pl.col("ss_flag") == "0")
+         .filter(iv.is_finite() & (iv > 0) & k.is_finite() & (k > 0) & (pl.col("ss_flag") == "0")
                  & ((pl.col("exdate") - pl.col("date")).dt.total_days() >= 1))
          .select(pl.col("secid").cast(pl.Int64), "date", "exdate", "cp_flag",
                  (k / 1000).alias("strike"), "impl_volatility")
@@ -290,10 +301,14 @@ def hv_fields(dates: list[dt.date], ret: np.ndarray, high: np.ndarray, low: np.n
 
 
 def skew_year(client: LakeClient, year: int, id_map: pl.DataFrame, tenors: tuple[int, ...] = IV_TENORS,
-              moneyness: tuple[float, ...] = SKEW_MONEYNESS, workers: int = 4) -> pl.DataFrame | None:
+              moneyness: tuple[float, ...] = SKEW_MONEYNESS, workers: int = SKEW_WORKERS,
+              chunk_rows: int = SKEW_CHUNK_ROWS, buckets: int = SKEW_BUCKETS) -> pl.DataFrame | None:
     """One year of skew fields (``date, sec_id`` + ``iv_<m>_<N>`` + skew) from ``opprcd_slim<year>``, or None
-    without that archive. Parts stream through memory (no mirror copy); their bracket partials go to a temporary
-    directory and are combined in secid buckets."""
+    without that archive. ``workers`` parts stream through memory at a time (no mirror copy), each in ``chunk_rows``
+    row slices; the slices' bracket partials go to a temporary directory and are combined in ``buckets`` secid
+    buckets."""
+    if workers < 1 or chunk_rows < 1 or buckets < 1:
+        raise ValueError(f"workers, chunk_rows and buckets must be >= 1 (got {workers}, {chunk_rows}, {buckets})")
     keys = [k.key for k in client.list_keys(f"{OM_PREFIX}opprcd_slim{year}/") if k.key.endswith(".parquet")]
     spot_keys = [k.key for k in client.list_keys(f"{OM_PREFIX}secprd{year}/") if k.key.endswith(".parquet")]
     if not keys or not spot_keys:
@@ -303,16 +318,19 @@ def skew_year(client: LakeClient, year: int, id_map: pl.DataFrame, tenors: tuple
     with tempfile.TemporaryDirectory(prefix="option8_skew_") as tmp:
         def one(i: int, key: str) -> None:  # numbered, so two parts sharing a basename cannot overwrite
             opt = pl.read_parquet(io.BytesIO(client.get_bytes(key)), columns=SLIM_COLUMNS)
-            skew_brackets(opt, spot, moneyness).write_parquet(Path(tmp) / f"{i:05d}.parquet")
+            # one file per part (the year's combine scans every file per bucket, so many small files cost memory);
+            # the slices' partials carry quote counts and pool exactly in that combine
+            pl.concat([skew_brackets(opt.slice(r0, chunk_rows), spot, moneyness)
+                       for r0 in range(0, max(opt.height, 1), chunk_rows)]).write_parquet(Path(tmp) / f"{i:05d}.parquet")
 
         with ThreadPoolExecutor(workers) as ex:
             list(ex.map(one, range(len(keys)), keys))
         files = sorted(Path(tmp).glob("*.parquet"))
         out = []
-        for k in range(SKEW_BUCKETS):
-            b = combine_brackets(pl.scan_parquet(files).filter(pl.col("secid") % SKEW_BUCKETS == k).collect())
+        for k in range(buckets):
+            b = combine_brackets(pl.scan_parquet(files).filter(pl.col("secid") % buckets == k).collect())
             if b.height:
-                out.append(skew_fields(b, spot.filter(pl.col("secid") % SKEW_BUCKETS == k), tenors, moneyness))
+                out.append(skew_fields(b, spot.filter(pl.col("secid") % buckets == k), tenors, moneyness))
     return map_secid(pl.concat(out), id_map).sort("date", "sec_id") if out else None
 
 
@@ -320,8 +338,11 @@ def _wide_year(paths: dict[int, Path], years: list[int]) -> pl.DataFrame:
     return pl.concat([pl.read_parquet(paths[y]) for y in years if y in paths], how="diagonal").sort("date")
 
 
-def build_features_option8(client: LakeClient, years: range = DEFAULT_YEARS, fields: set[str] | None = None) -> list[str]:
-    """Build option8 into the local mirror year by year, uploading every file written to the same key."""
+def build_features_option8(client: LakeClient, years: range = DEFAULT_YEARS, fields: set[str] | None = None,
+                           workers: int = SKEW_WORKERS, skew_buckets: int = SKEW_BUCKETS,
+                           skew_chunk_rows: int = SKEW_CHUNK_ROWS) -> list[str]:
+    """Build option8 into the local mirror year by year, uploading every file written to the same key. ``workers``,
+    ``skew_buckets`` and ``skew_chunk_rows`` bound the skew build's memory (see ``skew_year``)."""
     want = [f for f in FIELDS if fields is None or f in fields]
     unknown = sorted(set(fields or ()) - set(FIELDS))
     if unknown:
@@ -371,7 +392,8 @@ def build_features_option8(client: LakeClient, years: range = DEFAULT_YEARS, fie
                     upload(f, year)
                 del iv
         skew_want = [f for f in want if f in SKEW_FIELDS]
-        if skew_want and (sk := skew_year(client, year, id_map)) is not None:
+        if skew_want and (sk := skew_year(client, year, id_map, workers=workers, chunk_rows=skew_chunk_rows,
+                                          buckets=skew_buckets)) is not None:
             rule = {"source": f"{OM_PREFIX}opprcd_slim{year} + secprd{year}", "recipe": "Quantcha 90%-110% skew"}
             for f in skew_want:
                 long = sk.select("date", "sec_id", f).filter(pl.col(f).is_finite())
