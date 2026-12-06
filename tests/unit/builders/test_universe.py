@@ -438,15 +438,15 @@ class _Lake:
         self.puts.append(key)
 
 
-def _sp500_lake(tmp_path, **status):
+def _sp500_lake(tmp_path, cal=CAL, **status):
     from tests.unit.sim.conftest import put_universe
 
     key = "alphalab/backfills/crsp/dsp500list_v2/crsp/dsp500list_v2.parquet"
     for rel, df in ((key, SP_INTERVALS), ("alphalab/master/id_map.parquet", SP_IDS),
-                    ("alphalab/master/calendar.parquet", pl.DataFrame({"date": CAL}))):
+                    ("alphalab/master/calendar.parquet", pl.DataFrame({"date": cal}))):
         (tmp_path / rel).parent.mkdir(parents=True, exist_ok=True)
         df.write_parquet(tmp_path / rel)
-    put_universe(tmp_path / "alphalab", "top3000", [(d, s) for d in CAL for s in range(1, 9)])
+    put_universe(tmp_path / "alphalab", "top3000", [(d, s) for d in cal for s in range(1, 9)])
     st = {"outcome": "published", "primary_key": key, "latest_covered_date": COVER.isoformat(),
           "latest_is_lower_bound": False, **status}
     return _Lake(tmp_path, st)
@@ -477,11 +477,26 @@ def test_build_sp500_universe_writes_a_mask_the_store_serves_through_coverage(tm
         store.universe("TOPSP500", D(2015, 3, 2), D(2015, 3, 16))
 
 
+def test_build_sp500_universe_clamps_the_recorded_coverage_to_the_calendar(tmp_path):
+    import json
+
+    from alphalab.build.universe import build_sp500_universe
+    from alphalab.sim.store import FeatureStore
+
+    last = D(2015, 3, 6)  # the calendar stops before the archive's last covered date
+    lake = _sp500_lake(tmp_path, cal=[d for d in CAL if d <= last])
+    members, _ = build_sp500_universe(lake, years=range(2014, 2016))
+    meta = json.loads((tmp_path / "alphalab/universe/topsp500/year=2015.meta.json").read_text())
+    assert meta["coverage_end"] == last.isoformat() and members["date"].max() == last
+    assert FeatureStore(tmp_path / "alphalab").universe("TOPSP500", D(2015, 3, 2), last)["3"].all()
+
+
 def test_build_sp500_universe_needs_a_published_archive(tmp_path):
     import pytest
 
     from alphalab.build.universe import build_sp500_universe
 
-    for status in ({"outcome": "unavailable"}, {"latest_covered_date": None}, {"latest_is_lower_bound": True}):
+    for status in ({"outcome": "unavailable"}, {"latest_covered_date": None}, {"latest_is_lower_bound": True},
+                   {"primary_key": None}):
         with pytest.raises(ValueError):
             build_sp500_universe(_sp500_lake(tmp_path, **status))

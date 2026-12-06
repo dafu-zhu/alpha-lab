@@ -441,9 +441,11 @@ def build_sp500(
 
 def build_sp500_universe(client: LakeClient, years=OUTPUT_YEARS) -> tuple[pl.DataFrame, list[Path]]:
     """Build ``universe/topsp500/`` from the published CRSP S&P 500 membership archive (its status JSON names the
-    table and the last covered date)."""
+    table and the last covered date). The recorded ``coverage_end`` is the last session the files really hold
+    members for: the archive's last covered date clamped to the calendar's last session."""
     status = client.read_json(SP500_STATUS_KEY)
-    if not status or status.get("outcome") != "published" or not status.get("latest_covered_date"):
+    if (not status or status.get("outcome") != "published" or not status.get("primary_key")
+            or not status.get("latest_covered_date")):
         raise ValueError(f"{SP500_STATUS_KEY} does not describe a published S&P 500 membership archive")
     if status.get("latest_is_lower_bound"):
         raise ValueError(f"{SP500_STATUS_KEY}: the last covered date is only a lower bound")
@@ -452,11 +454,14 @@ def build_sp500_universe(client: LakeClient, years=OUTPUT_YEARS) -> tuple[pl.Dat
     id_map = pl.read_parquet(client.mirror(ID_MAP_KEY))
     calendar = pl.read_parquet(client.mirror(CALENDAR_KEY))["date"].sort().to_list()
     members, unmapped = build_sp500(intervals, id_map, calendar, coverage_end)
-    log.info("TOPSP500 through %s: %d member sessions, %d unmapped", coverage_end, members.height, unmapped)
+    # build_sp500 emits nothing past the calendar, so record that end: extending the calendar later without
+    # rebuilding must not let FeatureStore accept a window the files hold no members for
+    covered = min(coverage_end, calendar[-1]) if calendar else coverage_end
+    log.info("TOPSP500 through %s: %d member sessions, %d unmapped", covered, members.height, unmapped)
     info = {
         "universe": "TOPSP500",
         "source": SP500_SOURCE,
-        "coverage_end": coverage_end.isoformat(),
+        "coverage_end": covered.isoformat(),
         "unmapped_member_sessions": unmapped,
         "inputs": {"intervals": key, "status": SP500_STATUS_KEY, "id_map": ID_MAP_KEY, "calendar": CALENDAR_KEY},
     }
