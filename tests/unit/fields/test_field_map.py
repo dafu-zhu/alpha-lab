@@ -327,7 +327,7 @@ def test_seed_maps_built_option_and_news_fields(seeded):
     assert (iv.family, iv.params) == ("option_iv", {"side": "call", "tenor": 120})
     assert family_key(iv) == ("option8", "option_iv")  # call, put, mean: one family
     assert seeded["parkinson_volatility_30"].params == {"kind": "parkinson", "window": 30}
-    skew = seeded["implied_volatility_mean_skew_30"]  # per-contract quotes: 2019-2023 only
+    skew = seeded["implied_volatility_mean_skew_30"]  # per-contract quotes end with the WRDS archive
     assert (skew.family, skew.params, skew.status) == ("option_skew", {"tenor": 30}, ("unvalidated", "history_only"))
     assert seeded["pcr_oi_all"].params == {"measure": "oi", "tenor": "all"}
     assert seeded["call_breakeven_10"].params == {"side": "call", "tenor": 10}  # option9 per-tenor (opprcd)

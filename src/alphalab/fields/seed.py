@@ -267,7 +267,7 @@ def seed_field_map(catalog_csv: Path, ibes_measures: set[str],
                 family, params = "compustat_item", {"table": m["table"], "item": m["item"]}
             elif ds in ("option8", "option9", "news18") and (rec := _built_recipe(fid)):
                 family, params = rec
-                # RavenPack ends with the WRDS archive; the skew's per-contract quotes cover 2019-2023 only
+                # RavenPack and the skew's per-contract quotes (2009 to 2025-08-29) end with the WRDS archive
                 history = ("history_only",) if ds == "news18" or family == "option_skew" else ()
             elif ds == "pv13" and kind == "GROUP" and (rec := _pv13_recipe(fid)):
                 family, params = "pv13_group", rec
