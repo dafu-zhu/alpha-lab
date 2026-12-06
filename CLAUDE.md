@@ -43,8 +43,13 @@ same team, loop and review rubric as the Event Study Engine (see `CLAUDE.md` in
   what is done, what is next and how to resume.
 - **Review:** must-fix is only wrong results, look-ahead, broken tests and broken rules (including
   BRAIN-derived data in a diff or PR text). At most three other notes go in one follow-up task.
-- **Roadmap:** each milestone is a phase goal in Paperclip. Lead marks it active when planning it,
-  links every task to it, and marks it done when it closes.
+- **Phases (the Roadmap), the same rule as every project:** phases are numbered 1, 2, 3 with no
+  codes or gaps, titled `<n> · <what you get, in 2 to 5 plain words>` with a one-sentence
+  description, and are next, now or done. One phase is one milestone: Lead plans it, links every
+  task to it (the task's goal), makes "Plan phase <n+1>" its last task, and marks it done when
+  its tasks close. Task titles carry no codes. Current phases: 1 · Foundation (done, was M0 to
+  M2), 2 · Copy BRAIN's data fields (now, was M3), 3 · Automated alpha search (was M4),
+  4 · Nightly runs and daily picks (was M5), 5 · Keep data fresh after Dec 9.
 
 ## Project Overview
 
