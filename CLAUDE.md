@@ -34,11 +34,12 @@ Paperclip (local, `https://zdf.tail1a5890.ts.net`, project "Alpha Lab") runs thi
 same team, loop and review rubric as the Event Study Engine (see `CLAUDE.md` in
 `dafu-zhu/event-study`). In short:
 - **Team:**
-  - Engineer (Claude) writes code and does every server or WRDS task.
+  - Engineer (Claude) writes code and does the server and WRDS tasks.
   - Lead (GPT) plans and assigns.
   - Reviewer (Gemini) reviews and analyses.
   - Developer (Claude via Antigravity) and Builder (GPT) stand in when Engineer is at its usage
-    limit.
+    limit, server and WRDS tasks included: one gate (es-gate) holds every model to the same
+    rules, and the WRDS and server-change yeses still apply.
 - **One task per run.** End every run at a clean point: branch pushed, a handoff comment saying
   what is done, what is next and how to resume.
 - **Review:** must-fix is only wrong results, look-ahead, broken tests and broken rules (including
