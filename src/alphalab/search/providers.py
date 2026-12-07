@@ -10,14 +10,20 @@ folder outside any checkout, with a clean configuration, and without an API key 
 drops every ``ANTHROPIC_*`` and ``OPENAI_*`` variable, ``CODEX_API_KEY`` and the ``CLAUDE_CODE_USE_*`` switches to
 other clouds), so a call can only use the signed-in subscription.
 
-- ``ClaudeCli``: ``claude -p --output-format stream-json --verbose --max-turns 1 --no-session-persistence
-  --json-schema <schema> --tools "" --safe-mode --strict-mcp-config --disable-slash-commands --system-prompt <short>``
-  (never ``--bare``, which ignores the subscription login). The stream's init event must report the subscription
-  login (``apiKeySource`` "none"); each ``rate_limit_event`` gives the usage windows' utilization (0 to 1), reset time
-  and status.
-- ``CodexCli``: ``codex exec --json --output-schema <file> -o <file> --ephemeral --skip-git-repo-check --sandbox
-  read-only --ignore-user-config --ignore-rules --color never -C <folder> -``. Its stream carries no usage windows,
-  so only its limit messages close it.
+Before the prompt is sent, each call asks the CLI for its login under the same environment and folder, and refuses
+(``ProviderUnavailable``, nothing sent) any login but the subscription one, including one it cannot read:
+
+- ``ClaudeCli``: ``claude auth status --json`` must say ``loggedIn`` true, ``authMethod`` "claude.ai" and
+  ``apiProvider`` "firstParty", with no ``apiKeySource`` other than "none". The call is then ``claude -p
+  --output-format stream-json --verbose --max-turns 1 --no-session-persistence --json-schema <schema> --tools ""
+  --safe-mode --strict-mcp-config --disable-slash-commands --system-prompt <short>`` (never ``--bare``, which ignores
+  the subscription login). Its stream must also hold an init event on the subscription login
+  (``apiKeySource`` "none"), else the answer is refused; each ``rate_limit_event`` gives the usage windows'
+  utilization (0 to 1), reset time and status.
+- ``CodexCli``: ``codex login status`` must print exactly "Logged in using ChatGPT" (Codex can keep a cached
+  API-key login whatever the config). The call is then ``codex exec --json --output-schema <file> -o <file>
+  --ephemeral --skip-git-repo-check --sandbox read-only --ignore-user-config --ignore-rules --color never -C
+  <folder> -``. Its stream carries no usage windows, so only its limit messages close it.
 
 After each call a provider leaves a ``CallReport`` in ``last_report`` (usage windows, token counts, exit status, a
 short redacted note). A call that gives no answer raises ``ProviderLimit`` on a limit message ("You've hit your
@@ -35,19 +41,24 @@ call):
 3. ``ProviderLimit`` and ``ProviderUnavailable`` close the provider the same way (until the reset they give, else for
    the router's life) and pass the request on; ``ProviderError`` passes it on and leaves the provider open.
 4. An answer that is not schema-valid or fails the candidate checks (``InvalidResponse``, ``InvalidCandidate``) is
-   refused: nothing is saved, no other provider is asked, the error propagates.
+   refused: nothing is saved, no other provider is asked, and the error propagates with the same type but a fixed
+   message naming only the provider and what was wrong (``InvalidResponse.field``, or the number of failed checks),
+   since the checks' own messages quote the answer. Those go, redacted, only to the provider log.
 5. When no provider answered and every provider is closed, the run is stopped (``RunState.stop``) and
    ``ProvidersExhausted`` names the earliest known reopening. When some provider is still open (it failed, or the
    reset it gave has already passed), a ``ProviderError`` naming each failure propagates and the run goes on.
 
 PRIVATE: every call (provider, outcome, usage windows, tokens, cost, the gate after it, a redacted note) and the stop
-go to the run's provider log (``RunState.record_provider_call``), which lives with the run's private records. A
-router restores, per provider, the closure of its latest log entry when that reset is still ahead, so a resumed run
-does not ask a closed provider. Exception messages name the provider and what happened, never what a CLI printed;
-a note keeps at most ``NOTE_CHARS`` of it, with anything that looks like a key or token replaced.
+go to the run's provider log (``RunState.record_provider_call``), which lives with the run's private records. An
+accepted generation is saved together with its log entry in one transaction, and a stop with its entry, so a saved
+generation never loses the closure its call reported. A router restores, per provider, the closure of its latest
+log entry when that reset is still ahead, so a resumed run does not ask a closed provider. Exception messages name
+the provider and what happened, never what a CLI printed or a provider answered; a note keeps at most
+``NOTE_CHARS`` of it, with anything that looks like a key or token replaced.
 """
 from __future__ import annotations
 
+import contextlib
 import json
 import math
 import os
@@ -71,17 +82,22 @@ from alphalab.search.generation import (
     InvalidResponse,
     VariantGrid,
     build_request,
+    generate,
     generate_for_run,
 )
-from alphalab.search.run_state import RunClosed, RunState
+from alphalab.search.run_state import ProviderCall, RunClosed, RunState
 
 GATE = 0.80  # utilization of a usage window at which the router stops using a provider until the window resets
 CLAUDE = "claude"
 CODEX = "codex"
 ROUTER = "router"  # the provider log's name for the router's own entries (a stop)
 DEFAULT_TIMEOUT = 600.0  # seconds per call
+LOGIN_TIMEOUT = 60.0  # seconds for the login check before a call
 NOTE_CHARS = 300  # what a log note keeps of a CLI's output
 SUBSCRIPTION_LOGIN = "none"  # Claude's apiKeySource when the session uses the subscription login, not an API key
+CLAUDE_LOGIN = {"loggedIn": True, "authMethod": "claude.ai", "apiProvider": "firstParty"}  # claude auth status --json
+CODEX_LOGIN = "Logged in using ChatGPT"  # codex login status, the whole output
+NOT_SUBSCRIPTION = "is not on the subscription login (a call could bill an API key)"
 SYSTEM_PROMPT = ("You write WorldQuant BRAIN FASTEXPR expressions for research hypotheses. Answer with the requested "
                  "JSON object only.")
 CODEX_PREAMBLE = ("Answer from this message alone: do not run commands, read files or browse. Reply with the JSON "
@@ -167,6 +183,15 @@ def _word(value: Any, limit: int = 40) -> str:
     return value[:limit] if isinstance(value, str) else ""
 
 
+def _mode(value: Any) -> str:
+    """A login field's value for the log: a flag, a short mode name, else only its type."""
+    if isinstance(value, bool):
+        return str(value)
+    if isinstance(value, str) and _WINDOW_NAME.fullmatch(value):
+        return value
+    return "absent" if value is None else f"<{type(value).__name__}>"
+
+
 def json_lines(text: str) -> list[dict]:
     """The JSON objects in ``text``, one per line; any other line is skipped. Never raises."""
     out = []
@@ -213,20 +238,25 @@ class UsageWindow:
                 "status": self.status}
 
 
+_WINDOW_NAME = re.compile(r"[A-Za-z0-9_.-]{1,40}")
+
+
 def usage_windows(info: Any) -> list[UsageWindow]:
     """The usage windows in a Claude ``rate_limit_event``'s ``rate_limit_info``: each of ``unifiedWindows``, and the
     top-level one (``rateLimitType``, ``utilization``, ``resetsAt``, ``status``) when it is not among them or closes
-    it. Anything unreadable is left out; never raises."""
+    it. Anything unreadable is left out, and a window name other than 1-40 letters, digits, ``_``, ``.`` or ``-`` is
+    dropped (names reach closure reasons); never raises."""
     if not isinstance(info, Mapping):
         return []
     out: dict[str, UsageWindow] = {}
     unified = info.get("unifiedWindows")
     if isinstance(unified, Mapping):
         for name, w in unified.items():
-            if isinstance(name, str) and name and isinstance(w, Mapping):
-                out[name[:40]] = UsageWindow(name[:40], _fraction(w.get("utilization")), _utc(w.get("resetsAt")),
-                                             _word(w.get("status")))
-    name = _word(info.get("rateLimitType")) or "unified"
+            if isinstance(name, str) and _WINDOW_NAME.fullmatch(name) and isinstance(w, Mapping):
+                out[name] = UsageWindow(name, _fraction(w.get("utilization")), _utc(w.get("resetsAt")),
+                                        _word(w.get("status")))
+    name = info.get("rateLimitType")
+    name = name if isinstance(name, str) and _WINDOW_NAME.fullmatch(name) else "unified"
     top = UsageWindow(name, _fraction(info.get("utilization")), _utc(info.get("resetsAt")), _word(info.get("status")))
     if name not in out:
         if top.utilization is not None or top.status:
@@ -371,14 +401,41 @@ class _CliProvider:
     def _read(self, result: CliResult, folder: Path, report: CallReport) -> Mapping[str, Any] | str:
         raise NotImplementedError
 
+    def _login_args(self) -> list[str]:
+        raise NotImplementedError
+
+    def _login_ok(self, result: CliResult) -> tuple[bool, str]:
+        """Whether the login check's output shows the subscription login, and a short summary of it for the log
+        (fixed words and the CLI's own mode names, never an account, email or key)."""
+        raise NotImplementedError
+
+    def check_login(self, folder: Path, env: Mapping[str, str], report: CallReport) -> None:
+        """Ask the CLI for its login (no prompt is sent); raise ``ProviderUnavailable`` unless it is the
+        subscription login."""
+        try:
+            result = self.runner([*self.command, *self._login_args()], "", folder, env, min(self.timeout,
+                                                                                            LOGIN_TIMEOUT))
+        except subprocess.TimeoutExpired:
+            report.note = "login check timed out"
+            raise ProviderUnavailable(self.name, "could not confirm its subscription login") from None
+        except OSError as e:
+            report.note = redact(f"{type(e).__name__}: {e}")
+            raise ProviderUnavailable(self.name, f"could not start {self.command[0]!r}") from None
+        ok, summary = self._login_ok(result)
+        if not ok:
+            report.note = redact(f"login check: {summary}")
+            raise ProviderUnavailable(self.name, NOT_SUBSCRIPTION)
+
     def generate(self, request: GenerationRequest) -> Mapping[str, Any] | str:
         report = self.last_report = CallReport(self.name)
         with tempfile.TemporaryDirectory(prefix="alphalab-gen-", ignore_cleanup_errors=True) as td:
             folder = Path(td)
+            env = clean_env(self.env)
+            self.check_login(folder, env, report)  # before anything is sent
             argv = [*self.command, *self._args(request, folder)]
             start = time.monotonic()
             try:
-                result = self.runner(argv, self._stdin(request), folder, clean_env(self.env), self.timeout)
+                result = self.runner(argv, self._stdin(request), folder, env, self.timeout)
             except subprocess.TimeoutExpired:
                 report.seconds = round(time.monotonic() - start, 3)
                 raise ProviderError(self.name, f"gave no answer within {self.timeout:g} s") from None
@@ -425,6 +482,21 @@ class ClaudeCli(_CliProvider):
                 "--strict-mcp-config", "--disable-slash-commands", "--system-prompt", SYSTEM_PROMPT]
         return args + (["--model", self.model] if self.model else [])
 
+    def _login_args(self) -> list[str]:
+        return ["auth", "status", "--json"]
+
+    def _login_ok(self, result: CliResult) -> tuple[bool, str]:
+        try:
+            status = json.loads(result.stdout)
+        except (ValueError, RecursionError):
+            return False, f"exit status {result.returncode}, not JSON"
+        if not isinstance(status, Mapping):
+            return False, f"exit status {result.returncode}, not a JSON object"
+        seen = {k: status.get(k) for k in (*CLAUDE_LOGIN, "apiKeySource")}
+        ok = (result.returncode == 0 and all(type(seen[k]) is type(v) and seen[k] == v for k, v in CLAUDE_LOGIN.items())
+              and seen["apiKeySource"] in (None, SUBSCRIPTION_LOGIN))
+        return ok, f"exit status {result.returncode}, " + ", ".join(f"{k} {_mode(v)}" for k, v in seen.items())
+
     def _read(self, result: CliResult, folder: Path, report: CallReport) -> Mapping[str, Any] | str:
         events = json_lines(result.stdout)
         windows: dict[str, UsageWindow] = {}
@@ -435,11 +507,10 @@ class ClaudeCli(_CliProvider):
         final = next((e for e in reversed(events) if e.get("type") == "result"), None) or {}
         report.usage = token_counts(final.get("usage"))
         report.cost_usd = _fraction(final.get("total_cost_usd"))
-        init = next((e for e in events if e.get("type") == "system" and e.get("subtype") == "init"), {})
-        login = init.get("apiKeySource", SUBSCRIPTION_LOGIN)
-        if login != SUBSCRIPTION_LOGIN:
-            report.note = redact(f"apiKeySource {_word(login) or type(login).__name__}")
-            raise ProviderUnavailable(self.name, "is not on the subscription login (the call would bill an API key)")
+        init = next((e for e in events if e.get("type") == "system" and e.get("subtype") == "init"), None)
+        if init is not None and init.get("apiKeySource") != SUBSCRIPTION_LOGIN:
+            report.note = f"init apiKeySource {_mode(init.get('apiKeySource'))}"
+            raise ProviderUnavailable(self.name, NOT_SUBSCRIPTION)
         answer: Mapping[str, Any] | str | None = None
         if result.returncode == 0 and final.get("subtype") == "success" and final.get("is_error") in (False, None):
             structured, text = final.get("structured_output"), final.get("result")
@@ -452,6 +523,9 @@ class ClaudeCli(_CliProvider):
             failure = "\n".join([result.stderr, text if isinstance(text, str) else ""])
             what = f"gave no answer (exit status {result.returncode}, {'an error result' if final else 'no result'})"
             self._no_answer(report, failure, what, limited=final.get("api_error_status") == 429)
+        if init is None:  # an answer from a session whose login the stream never showed: refused
+            report.note = "no init event"
+            raise ProviderUnavailable(self.name, NOT_SUBSCRIPTION)
         self._reported(report, result.stderr)
         return answer
 
@@ -469,6 +543,22 @@ class CodexCli(_CliProvider):
                 "--skip-git-repo-check", "--sandbox", "read-only", "--ignore-user-config", "--ignore-rules",
                 "--color", "never", "-C", str(folder)]
         return args + (["-m", self.model] if self.model else []) + ["-"]
+
+    def _login_args(self) -> list[str]:
+        return ["login", "status"]
+
+    def _login_ok(self, result: CliResult) -> tuple[bool, str]:
+        text = "\n".join(t.strip() for t in (result.stdout, result.stderr) if t.strip())
+        ok = result.returncode == 0 and text == CODEX_LOGIN
+        if ok:
+            summary = CODEX_LOGIN
+        elif "api key" in text.lower():
+            summary = "logged in with an API key"  # the CLI prints part of the key: never kept
+        elif "not logged in" in text.lower():
+            summary = "not logged in"
+        else:
+            summary = "another or unreadable login"
+        return ok, f"exit status {result.returncode}, {summary}"
 
     def _stdin(self, request: GenerationRequest) -> str:
         return CODEX_PREAMBLE + request.prompt()
@@ -591,18 +681,20 @@ class SubscriptionRouter:
         feedback: str = "",
     ) -> Generation:
         """The saved generation ``attempt`` of ``hypothesis_id`` when the run has one (no provider is asked), else a
-        new one from the first open provider that answers, saved with that provider's name and logged; raises
-        ``InvalidResponse`` or ``InvalidCandidate`` for a refused answer, ``ProvidersExhausted`` after stopping the
-        run when every provider is closed, ``ProviderError`` when an open provider failed."""
-        kw = dict(catalog=catalog, operators=operators, extra_fields=extra_fields, grid=grid, limit=limit,
-                  attempt=attempt, feedback=feedback)
-        if state.generation(hypothesis_id, attempt) is not None:
-            return generate_for_run(state, hypothesis_id, self.providers[0], **kw)  # the saved one: no call
+        new one from the first open provider that answers, saved with that provider's name and its log entry in one
+        transaction; raises ``InvalidResponse`` or ``InvalidCandidate`` (fixed messages) for a refused answer,
+        ``ProvidersExhausted`` after stopping the run when every provider is closed, ``ProviderError`` when an open
+        provider failed."""
+        if state.generation(hypothesis_id, attempt) is not None:  # the saved one, checked: no call
+            return generate_for_run(state, hypothesis_id, self.providers[0], catalog=catalog, operators=operators,
+                                    extra_fields=extra_fields, grid=grid, limit=limit, attempt=attempt,
+                                    feedback=feedback)
         if state.status == "finished":
             raise RunClosed(f"run {state.config.run_id} is finished")
         # a bad hypothesis, field or operator list raises here, before any provider is asked
-        build_request(state.config.hypothesis(hypothesis_id), state.config.snapshot.fields, catalog=catalog,
-                      operators=operators, extra_fields=extra_fields, grid=grid, feedback=feedback)
+        request = build_request(state.config.hypothesis(hypothesis_id), state.config.snapshot.fields,
+                                catalog=catalog, operators=operators, extra_fields=extra_fields, grid=grid,
+                                feedback=feedback)
         self.restore(state)
         failures: list[ProviderError] = []
         for p in self.providers:
@@ -611,23 +703,29 @@ class SubscriptionRouter:
             if hasattr(p, "last_report"):
                 p.last_report = None
             try:
-                gen = generate_for_run(state, hypothesis_id, p, **kw)
+                gen = generate(request, p, state.config.settings, state.config.snapshot, limit=limit,
+                               attempt=attempt)
             except ProviderError as e:
                 outcome = ("limit" if isinstance(e, ProviderLimit) else
                            "unavailable" if isinstance(e, ProviderUnavailable) else "error")
                 self._log(state, p, hypothesis_id, attempt, outcome, e)
                 failures.append(e)
                 continue
-            except InvalidResponse as e:
-                self._log(state, p, hypothesis_id, attempt, "invalid_response", e)
-                raise
-            except InvalidCandidate as e:
-                self._log(state, p, hypothesis_id, attempt, "invalid_candidate", e)
-                raise
+            except (InvalidResponse, InvalidCandidate) as e:
+                outcome = "invalid_response" if isinstance(e, InvalidResponse) else "invalid_candidate"
+                self._log(state, p, hypothesis_id, attempt, outcome, e)
+                raise refused(p.name, e) from None
             except BaseException as e:
                 self._log(state, p, hypothesis_id, attempt, "error", e)
                 raise
-            self._log(state, p, hypothesis_id, attempt, "accepted")
+            call = ProviderCall(hypothesis_id, attempt, p.name, "accepted", self._gate(p))
+            try:
+                state.save_generation(hypothesis_id, attempt, gen.provider, gen.to_dict(), call=call)
+            except BaseException as e:  # not saved: still log the call and its closure when the log can be written
+                with contextlib.suppress(Exception):
+                    state.record_provider_call(hypothesis_id, attempt, p.name, "unsaved",
+                                               {**(call.detail or {}), "error": redact(f"{type(e).__name__}: {e}")})
+                raise
             return gen
         closures = {p.name: self.closure(p.name) for p in self.providers}
         if all(c is not None for c in closures.values()):
@@ -638,6 +736,11 @@ class SubscriptionRouter:
     def _log(self, state: RunState, provider: Any, hypothesis_id: str, attempt: int, outcome: str,
              error: BaseException | None = None) -> None:
         """Apply the gate to what the call reported, then append the call to the run's provider log."""
+        state.record_provider_call(hypothesis_id, attempt, provider.name, outcome, self._gate(provider, error))
+
+    def _gate(self, provider: Any, error: BaseException | None = None) -> dict:
+        """Apply the gate to what the call reported (and to an unavailable provider's error); the log entry's
+        detail: the report, the gate and the closure after the call."""
         report = getattr(provider, "last_report", None)
         report = report if isinstance(report, CallReport) else None
         over = [w for w in (report.windows if report else ()) if w.over(self.gate)]
@@ -653,15 +756,39 @@ class SubscriptionRouter:
                   "closed_until": _iso(now.until) if now else None, "reason": now.reason if now else ""}
         if error is not None:
             detail["error"] = redact(f"{type(error).__name__}: {error}")
-        state.record_provider_call(hypothesis_id, attempt, provider.name, outcome, detail)
+        return detail
 
     def _stop(self, state: RunState, hypothesis_id: str, attempt: int,
               closures: Mapping[str, Closure]) -> ProvidersExhausted:
-        """Every provider is closed: log it, stop the run and return the ``ProvidersExhausted`` to raise."""
+        """Every provider is closed: stop the run with its log entry (one transaction) and return the
+        ``ProvidersExhausted`` to raise."""
         known = [c.until for c in closures.values() if c.until is not None]
         reopens = min(known) if known else None
-        state.record_provider_call(hypothesis_id, attempt, ROUTER, "stopped",
-                                   {"reopens_at": _iso(reopens),
-                                    "providers": {n: c.to_dict() for n, c in closures.items()}})
-        state.stop()
+        state.stop(ProviderCall(hypothesis_id, attempt, ROUTER, "stopped",
+                                {"reopens_at": _iso(reopens),
+                                 "providers": {n: c.to_dict() for n, c in closures.items()}}))
         return ProvidersExhausted(state.config.run_id, reopens, closures)
+
+
+_REFUSED = {
+    "json": "the answer is not readable JSON",
+    "object": "the answer is not a JSON object",
+    "keys": "the answer's keys are not the schema's",
+    "expression": "expression is not a non-empty string within the length limit",
+    "rationale": "rationale is not a non-empty string within the length limit",
+    "expected_sign": "expected_sign is not 1 or -1",
+    "window": "window is not null or one of the grid's windows, or does not fit the expression",
+}
+
+
+def refused(provider: str, error: InvalidResponse | InvalidCandidate) -> InvalidResponse | InvalidCandidate:
+    """The refusal to show a caller: the same type, with a fixed message naming the provider and what was wrong
+    (the field, or how many checks failed), never the answer. The checks' own messages quote it; they go, redacted,
+    only to the provider log."""
+    if isinstance(error, InvalidCandidate):
+        n = len(error.problems)
+        return InvalidCandidate([f"{provider}: answer refused: the expression failed {n} candidate check"
+                                 f"{'' if n == 1 else 's'} (details in the run's provider log)"])
+    field = error.field if error.field in _REFUSED else ""
+    return InvalidResponse(f"{provider}: answer refused: {_REFUSED.get(field, 'it does not match the schema')}",
+                           field)

@@ -4,23 +4,34 @@ limits, a clean stop when neither can answer.
 Synthetic fixture only: made-up fields, expressions and citations, and fake CLI output. No real CLI is run."""
 from __future__ import annotations
 
+import contextlib
 import json
 import re
+import sqlite3
 import subprocess
 import sys
 import tempfile
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
+from unittest import mock
 
 import pytest
 from hypothesis import HealthCheck, given
 from hypothesis import settings as hyp_settings
 from hypothesis import strategies as st
 
-from alphalab.search.generation import InvalidCandidate, InvalidResponse, VariantGrid, build_request, response_schema
+from alphalab.search.generation import (
+    InvalidCandidate,
+    InvalidResponse,
+    VariantGrid,
+    build_request,
+    parse_response,
+    response_schema,
+)
 from alphalab.search.providers import (
     CODEX_PREAMBLE,
     GATE,
+    NOT_SUBSCRIPTION,
     NOTE_CHARS,
     ROUTER,
     SYSTEM_PROMPT,
@@ -34,6 +45,7 @@ from alphalab.search.providers import (
     ProviderUnavailable,
     SubscriptionRouter,
     UsageWindow,
+    _REFUSED,
     _utc,
     redact,
     scan_messages,
@@ -80,21 +92,43 @@ class Clock:
         self.t += timedelta(**kw)
 
 
-class FakeCli:
-    """Plays a CLI: each call takes the next reply (a ``CliResult``, an exception to raise, or a callable given the
-    argv and folder that returns one) and records argv, stdin, folder and environment. A call with no reply left
-    fails the test."""
+CLAUDE_LOGIN_OK = CliResult(0, json.dumps({"loggedIn": True, "authMethod": "claude.ai", "apiProvider": "firstParty",
+                                           "email": "someone@example.com", "orgName": "Synthetic Org",
+                                           "subscriptionType": "max"}), "")
+CODEX_LOGIN_OK = CliResult(0, "", "Logged in using ChatGPT\n")
+_LOGIN_ARGS = (("auth", "status", "--json"), ("login", "status"))
 
-    def __init__(self, *replies):
+
+def _is_login(argv) -> bool:
+    return any(tuple(argv[-len(a):]) == a for a in _LOGIN_ARGS)
+
+
+class FakeCli:
+    """Plays a CLI: each generation call takes the next reply (a ``CliResult``, an exception to raise, or a callable
+    given the argv and folder that returns one) and records argv, stdin, folder and environment; a call with no reply
+    left fails the test. A login check gets ``login`` (default: the subscription login of the CLI it is asked as)
+    and is recorded in ``logins``; ``order`` lists both kinds in order."""
+
+    def __init__(self, *replies, login=None):
         self.replies = list(replies)
+        self.login = login
         self.calls: list[dict] = []
+        self.logins: list[dict] = []
+        self.order: list[str] = []
 
     def __call__(self, argv, stdin, cwd, env, timeout):
-        self.calls.append({"argv": list(argv), "stdin": stdin, "cwd": Path(cwd), "env": dict(env), "timeout": timeout,
-                           "folder_was_empty": not any(f.name != "schema.json" for f in Path(cwd).iterdir())})
-        if not self.replies:
-            raise AssertionError("CLI called with no reply left")
-        r = self.replies.pop(0)
+        seen = {"argv": list(argv), "stdin": stdin, "cwd": Path(cwd), "env": dict(env), "timeout": timeout,
+                "folder_was_empty": not any(f.name != "schema.json" for f in Path(cwd).iterdir())}
+        if _is_login(argv):
+            self.logins.append(seen)
+            self.order.append("login")
+            r = self.login or (CODEX_LOGIN_OK if tuple(argv[-2:]) == ("login", "status") else CLAUDE_LOGIN_OK)
+        else:
+            self.calls.append(seen)
+            self.order.append("call")
+            if not self.replies:
+                raise AssertionError("CLI called with no reply left")
+            r = self.replies.pop(0)
         if isinstance(r, BaseException):
             raise r
         return r(list(argv), Path(cwd)) if callable(r) else r
@@ -189,6 +223,10 @@ def test_claude_answers_through_its_subscription_session_with_structured_output(
     assert call["stdin"] == _request().prompt()
     assert call["folder_was_empty"] and REPO not in call["cwd"].resolve().parents and not call["cwd"].exists()
     assert set(call["env"]) == {"PATH", "HOME", "CLAUDE_CODE_OAUTH_TOKEN"}  # no API key, endpoint or other cloud
+    # the login was checked first, in the same folder and environment, with nothing sent
+    [login] = claude.logins
+    assert claude.order == ["login", "call"] and login["argv"] == ["claude", "auth", "status", "--json"]
+    assert login["stdin"] == "" and login["cwd"] == call["cwd"] and login["env"] == call["env"]
 
     [logged] = state.provider_calls()
     assert (logged["provider"], logged["outcome"], logged["hypothesis_id"], logged["attempt"]) == \
@@ -216,6 +254,7 @@ def test_codex_answers_through_its_signed_in_session_with_the_same_schema(tmp_pa
         assert flag in argv
     assert seen == [response_schema(VariantGrid())]
     assert codex.calls[0]["stdin"] == CODEX_PREAMBLE + _request().prompt()
+    assert codex.order == ["login", "call"] and codex.logins[0]["argv"] == ["codex", "login", "status"]
     assert _outcomes(state) == [("codex", "accepted")]
     assert state.provider_calls()[0]["detail"]["usage"]["output_tokens"] == 40
 
@@ -249,25 +288,38 @@ def _claude_text(text: str) -> CliResult:
     return CliResult(0, "\n".join(map(json.dumps, events)), "")
 
 
-@pytest.mark.parametrize("reply, error, outcome", [
-    (_claude_text("Here is my idea: rank the returns."), InvalidResponse, "invalid_response"),
-    (_claude_text('{"expression": "rank(syn_ret)"'), InvalidResponse, "invalid_response"),
-    (claude_reply({**GOOD, "window": 7}), InvalidResponse, "invalid_response"),
-    (claude_reply({**GOOD, "note": "extra"}), InvalidResponse, "invalid_response"),
-    (claude_reply({**GOOD, "expected_sign": 0}), InvalidResponse, "invalid_response"),
-    (claude_reply({**GOOD, "expression": "rank(not_a_field)", "window": None}), InvalidCandidate,
-     "invalid_candidate"),
-    (claude_reply({**GOOD, "expression": "rank(ts_delay(syn_ret, -1))", "window": None}), InvalidCandidate,
-     "invalid_candidate"),
+_REFUSAL = re.compile(r"(claude|codex): answer refused: ("  # the fixed messages and nothing else
+                      + "|".join(map(re.escape, [*_REFUSED.values(), "it does not match the schema"]))
+                      + r"|the expression failed \d+ candidate checks? \(details in the run's provider log\))")
+
+
+@pytest.mark.parametrize("reply, error, field", [
+    (_claude_text("Here is my idea: rank the returns."), InvalidResponse, "json"),
+    (_claude_text('{"expression": "rank(syn_ret)"'), InvalidResponse, "json"),
+    (claude_reply({**GOOD, "window": 7}), InvalidResponse, "window"),
+    (claude_reply({**GOOD, "note": "extra"}), InvalidResponse, "keys"),
+    (claude_reply({**GOOD, "expected_sign": 0}), InvalidResponse, "expected_sign"),
+    (claude_reply({**GOOD, "expected_sign": f"Bearer {'Q' * 30}"}), InvalidResponse, "expected_sign"),
+    (claude_reply({**GOOD, "expression": "rank(not_a_field)", "window": None}), InvalidCandidate, None),
+    (claude_reply({**GOOD, "expression": "rank(ts_delay(syn_ret, -1))", "window": None}), InvalidCandidate, None),
 ])
 def test_an_answer_off_the_schema_or_failing_the_checks_is_refused_and_no_one_else_is_asked(tmp_path, reply, error,
-                                                                                              outcome):
+                                                                                              field):
     state = RunState.open(_config(), tmp_path)
     router = _router(FakeCli(reply), codex := FakeCli())
-    with pytest.raises(error):
+    with pytest.raises(error) as info:
         router.generate_for_run(state, "H1")
-    assert state.generations() == [] and codex.calls == []
+    message = str(info.value)
+    assert _REFUSAL.fullmatch(message), message  # fixed words: nothing the answer held
+    for content in ("idea", "rank", "not_a_field", "extra", "note", "QQQQ", "7"):
+        assert content not in message
+    if field is not None:
+        assert info.value.field == field
+    assert info.value.__suppress_context__  # the checks' own message is not chained into a traceback
+    assert state.generations() == [] and codex.calls == [] and codex.logins == []
+    outcome = "invalid_response" if error is InvalidResponse else "invalid_candidate"
     assert _outcomes(state) == [("claude", outcome)]
+    assert "QQQQ" not in json.dumps(state.provider_calls())  # the log keeps the details, keys redacted
     assert router.closure("claude") is None  # a bad answer is not a limit
     assert state.status == "running"
 
@@ -374,6 +426,61 @@ def test_a_cli_that_cannot_start_or_is_not_on_the_subscription_login_is_closed(t
         assert len(claude.calls) == 1 and router.closure("claude").until is None
     assert [o for p, o in _outcomes(state) if p == "claude"] == ["unavailable"] * 3
     assert "bill an API key" in state.provider_calls("claude")[1]["detail"]["error"]
+
+
+def _claude_login(**changes) -> CliResult:
+    status = {**json.loads(CLAUDE_LOGIN_OK.stdout), **changes}
+    return CliResult(0, json.dumps({k: v for k, v in status.items() if v is not ...}), "")
+
+
+KEY = "sk-proj-" + "K" * 32
+
+
+@pytest.mark.parametrize("login", [
+    _claude_login(authMethod="api_key"), _claude_login(authMethod="console"), _claude_login(loggedIn=False),
+    _claude_login(loggedIn=1), _claude_login(apiProvider="bedrock"), _claude_login(apiProvider=...),
+    _claude_login(authMethod=...), _claude_login(apiKeySource="ANTHROPIC_API_KEY"),
+    _claude_login(apiKeySource="apiKeyHelper"), CliResult(1, CLAUDE_LOGIN_OK.stdout, ""),
+    CliResult(0, "Login method: Claude account", ""), CliResult(0, "[]", ""),
+    subprocess.TimeoutExpired(["claude"], 60),
+])
+def test_claude_on_any_login_but_the_subscription_is_refused_before_the_prompt_is_sent(tmp_path, login):
+    state = RunState.open(_config(), tmp_path)
+    claude = FakeCli(claude_reply(), login=login)
+    router = _router(claude, FakeCli(codex_reply()))
+    assert router.generate_for_run(state, "H1").provider == "codex"
+    assert claude.order == ["login"] and claude.calls == []  # the prompt never went out
+    assert router.closure("claude").until is None and _outcomes(state)[0] == ("claude", "unavailable")
+    log = json.dumps(state.provider_calls())
+    assert "someone@example.com" not in log and "Synthetic Org" not in log  # the account stays out of the log
+
+
+@pytest.mark.parametrize("login", [
+    CliResult(0, "", f"Logged in using an API key - {KEY[:8]}***{KEY[-4:]}\n"),
+    CliResult(0, f"Logged in using an API key - {KEY}\n", ""), CliResult(1, "", "Not logged in\n"),
+    CliResult(1, "", "Logged in using ChatGPT\n"), CliResult(0, "", "Logged in using ChatGPT\nbut also something\n"),
+    CliResult(0, "", ""), subprocess.TimeoutExpired(["codex"], 60), FileNotFoundError(2, "No such file"),
+])
+def test_codex_on_a_cached_api_key_or_any_other_login_is_refused_before_the_prompt_is_sent(tmp_path, login):
+    state = RunState.open(_config(), tmp_path)
+    codex = FakeCli(codex_reply(), login=login)
+    router = SubscriptionRouter([CodexCli(runner=codex)], clock=Clock())
+    with pytest.raises(ProvidersExhausted):
+        router.generate_for_run(state, "H1")
+    assert codex.order == ["login"] and codex.calls == []
+    assert _outcomes(state) == [("codex", "unavailable"), (ROUTER, "stopped")]
+    log = json.dumps(state.provider_calls())
+    assert KEY not in log and "KKKK" not in log and "sk-proj" not in log
+
+
+def test_an_answer_whose_stream_never_shows_the_subscription_login_is_refused(tmp_path):
+    state = RunState.open(_config(), tmp_path)
+    reply = claude_reply()
+    no_init = CliResult(0, "\n".join(line for line in reply.stdout.splitlines() if '"init"' not in line), "")
+    router = _router(claude := FakeCli(no_init), FakeCli(codex_reply()))
+    assert router.generate_for_run(state, "H1").provider == "codex"
+    assert len(claude.calls) == 1 and router.closure("claude").until is None
+    assert state.provider_calls("claude")[0]["detail"]["note"] == "no init event"
 
 
 def test_a_timeout_passes_the_request_on(tmp_path):
@@ -493,11 +600,84 @@ def test_the_log_lives_with_the_private_run_records():
         RunState.open(_config(), REPO / "tmp-runs")
 
 
+# -- a saved generation keeps its log entry --------------------------------------------------------------------------
+
+
+class FailingWrites:
+    """Makes the run's write transactions numbered in ``at`` (1 = the first while active) fail after their writes,
+    so they roll back, as a full disk or a lost file lock would."""
+
+    def __init__(self, at=()):
+        self.at, self.count, self.active = set(at), 0, True
+        self._tx = RunState._tx
+
+    def __enter__(self):
+        outer = self
+
+        @contextlib.contextmanager
+        def tx(state):
+            with outer._tx(state) as c:
+                yield c
+                if outer.active:
+                    outer.count += 1
+                    if outer.count in outer.at:
+                        raise sqlite3.OperationalError("injected write failure")
+
+        self._patch = mock.patch.object(RunState, "_tx", tx)
+        self._patch.start()
+        return self
+
+    def __exit__(self, *exc):
+        self._patch.stop()
+
+
+@pytest.mark.parametrize("failing", [1, 2])
+def test_a_failed_write_after_a_reply_at_85_percent_leaves_no_generation_without_its_closure(tmp_path, failing):
+    """The review's reproduction: a write after Claude's reply at 85% fails (the first: the save; the second: what
+    came after it, the log entry when the two were apart). A generation is kept only with its entry, the closure is
+    logged either way, and a resumed run does not ask Claude before the reset."""
+    state, clock = RunState.open(_config(), tmp_path), Clock()
+    reset = T0 + timedelta(hours=2)
+    router = _router(FakeCli(claude_reply(windows={"five_hour": (0.85, reset)})), FakeCli(), clock)
+    with FailingWrites(at={failing}), contextlib.suppress(sqlite3.OperationalError):
+        router.generate_for_run(state, "H1")
+    resumed = RunState.open(_config(), tmp_path)
+    [logged] = resumed.provider_calls()
+    saved = [(g["hypothesis_id"], g["attempt"], g["provider"]) for g in resumed.generations()]
+    if logged["outcome"] == "accepted":
+        assert saved == [(logged["hypothesis_id"], logged["attempt"], logged["provider"])] == [("H1", 0, "claude")]
+    else:
+        assert (logged["provider"], logged["outcome"], saved) == ("claude", "unsaved", [])
+    assert logged["detail"]["closed_until"] == reset.isoformat()
+    claude, codex = FakeCli(), FakeCli(codex_reply())
+    assert _router(claude, codex, clock).generate_for_run(resumed, "H2").provider == "codex"
+    assert claude.order == []  # not even its login was checked: it is closed until the reset
+
+
+def test_when_every_write_fails_nothing_is_kept_half_written(tmp_path):
+    state = RunState.open(_config(), tmp_path)
+    router = _router(FakeCli(claude_reply(windows={"five_hour": (0.85, T0 + timedelta(hours=2))})), FakeCli())
+    with FailingWrites(at={1, 2}), pytest.raises(sqlite3.OperationalError):
+        router.generate_for_run(state, "H1")
+    resumed = RunState.open(_config(), tmp_path)
+    assert resumed.generations() == [] and resumed.provider_calls() == []  # asked again next time: the call repeats
+
+    # a stop and its reason are written together too
+    stopping = SubscriptionRouter([CodexCli(runner=FakeCli(login=CliResult(1, "", "Not logged in")))], clock=Clock())
+    with FailingWrites(at={2}), pytest.raises(sqlite3.OperationalError):  # 1: the unavailable entry, 2: the stop
+        stopping.generate_for_run(resumed, "H1")
+    assert resumed.status == "running" and _outcomes(resumed) == [("codex", "unavailable")]
+
+
 # -- a real subprocess -----------------------------------------------------------------------------------------------
 
 
 _FAKE_CLI = r'''
 import json, os, sys, time
+if sys.argv[-3:] == ["auth", "status", "--json"]:
+    print(json.dumps({"loggedIn": True, "authMethod": "claude.ai", "apiProvider": "firstParty",
+                      "keys_seen": sorted(k for k in os.environ if k.upper().endswith("API_KEY"))}))
+    sys.exit(0)
 if "--sleep" in sys.argv:
     time.sleep(30)
 prompt = sys.stdin.read()
@@ -577,7 +757,20 @@ _LINE = _EVENT.map(json.dumps) | st.text(max_size=40) | _JSON.map(json.dumps)
 
 _MESSAGE = re.compile(r"(claude|codex): (gave no answer \(exit status -?\d+(, an error result|, no result)?\)"
                       r"|reported its usage limit(; resets [0-9T:+-]+)?|is not signed in"
-                      r"|is not on the subscription login \(the call would bill an API key\))")
+                      r"|is not on the subscription login \(a call could bill an API key\)"
+                      r"|could not confirm its subscription login|could not start '[^']*')")
+
+
+def _subscription_init(lines):
+    """Whether a Claude stream's first init event shows the subscription login."""
+    for line in lines:
+        try:
+            e = json.loads(line)
+        except ValueError:
+            continue
+        if isinstance(e, dict) and e.get("type") == "system" and e.get("subtype") == "init":
+            return e.get("apiKeySource") == "none"
+    return False
 
 
 @PROPERTY
@@ -592,9 +785,51 @@ def test_property_any_cli_output_is_an_answer_or_a_provider_error_never_a_crash(
         assert _MESSAGE.fullmatch(str(e)), str(e)  # built from fixed words, never from what the CLI printed
     else:
         assert isinstance(answer, (str, dict))
+        assert codex or _subscription_init(lines)  # Claude: only from a session that showed the subscription
     assert isinstance(provider.last_report, CallReport)
     json.dumps(provider.last_report.to_dict())
     assert len(provider.last_report.note) <= NOTE_CHARS
+
+
+_LOGIN_TEXT = st.sampled_from(["Logged in using ChatGPT", "Logged in using an API key - " + KEY[:8] + "***",
+                               "Not logged in", "", "Logged in using ChatGPT\nLogged in using an API key"]) | st.text(
+    max_size=40)
+_LOGIN_JSON = st.fixed_dictionaries({}, optional={
+    "loggedIn": st.sampled_from([True, False, 1, "true", None]), "authMethod": st.sampled_from(
+        ["claude.ai", "api_key", "oauth_token", "", None, 0]), "apiProvider": st.sampled_from(
+        ["firstParty", "bedrock", "vertex", None]), "apiKeySource": st.sampled_from(
+        ["none", "ANTHROPIC_API_KEY", "apiKeyHelper", None, False]), "email": st.just("someone@example.com"),
+    "apiKey": st.just(KEY), "extra": _JSON})
+
+
+@PROPERTY
+@given(data=st.data(), rc=st.sampled_from([0, 0, 1, -9]), codex=st.booleans())
+def test_property_the_prompt_is_sent_only_after_the_subscription_login_is_confirmed(data, rc, codex):
+    if codex:
+        out, err = data.draw(st.sampled_from([("", "x"), ("x", ""), ("x", "x")]), label="where")
+        text = data.draw(_LOGIN_TEXT, label="login text")
+        login = CliResult(rc, text if out else "", text if err else "")
+        subscription = rc == 0 and text.strip() == "Logged in using ChatGPT" and not (out and err)  # one line only
+    else:
+        status = data.draw(_LOGIN_JSON | _JSON, label="login json")
+        raw = json.dumps(status) if data.draw(st.booleans(), label="as json") else data.draw(st.text(max_size=30))
+        login = CliResult(rc, raw, "")
+        subscription = (rc == 0 and isinstance(status, dict) and raw == json.dumps(status)
+                        and status.get("loggedIn") is True and status.get("authMethod") == "claude.ai"
+                        and status.get("apiProvider") == "firstParty" and status.get("apiKeySource") in (None, "none"))
+    cli = FakeCli(codex_reply() if codex else claude_reply(), login=login)
+    provider = (CodexCli if codex else ClaudeCli)(runner=cli)
+    try:
+        provider.generate(_request(grid=ONE))
+    except ProviderUnavailable as e:
+        assert not subscription and str(e) == f"{provider.name}: {NOT_SUBSCRIPTION}"
+        assert cli.calls == []  # refused before the prompt was sent
+    else:
+        assert subscription and len(cli.calls) == 1
+    assert cli.order[0] == "login" and len(cli.logins) == 1
+    note = json.dumps(provider.last_report.to_dict())
+    assert KEY not in note and KEY[:8] not in note and "someone@example.com" not in note
+
 
 
 _BODY = st.text(alphabet="ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789_-", min_size=12, max_size=40)
@@ -618,9 +853,11 @@ def test_property_a_reported_share_is_read_whatever_surrounds_it(text, share, ap
     assert signal.used is not None and signal.used >= share / 100 - 1e-12
 
 
+_ANSWERED = st.tuples(st.just("answer"), st.sampled_from([None, 0.1, 0.79, GATE, 0.95, 1.0, 1.3]),
+                      st.sampled_from(["allowed", "allowed_warning", "rejected"]),
+                      st.sampled_from([None, -60, 60, 300, 6000]))
 _OUTCOMES = st.one_of(
-    st.tuples(st.just("answer"), st.sampled_from([None, 0.1, 0.79, GATE, 0.95, 1.0, 1.3]),
-              st.sampled_from(["allowed", "allowed_warning", "rejected"]), st.sampled_from([None, -60, 60, 300, 6000])),
+    _ANSWERED,
     st.tuples(st.just("limit"), st.sampled_from([None, -10, 60, 300])),
     st.just(("error",)), st.just(("unavailable",)), st.just(("invalid",)))
 _LOGGED = {"answer": "accepted", "limit": "limit", "error": "error", "unavailable": "unavailable",
@@ -632,12 +869,12 @@ class Scripted:
     """A provider whose every call draws its outcome: an answer with a usage window, a limit, an error, a lost
     login or a bad answer. Records (name, time, outcome) per call."""
 
-    def __init__(self, name: str, data, clock: Clock, calls: list):
-        self.name, self.data, self.clock, self.calls = name, data, clock, calls
+    def __init__(self, name: str, data, clock: Clock, calls: list, outcomes=_OUTCOMES):
+        self.name, self.data, self.clock, self.calls, self.outcomes = name, data, clock, calls, outcomes
         self.last_report: CallReport | None = None
 
     def generate(self, request):
-        outcome = self.data.draw(_OUTCOMES, label=f"{self.name} call")
+        outcome = self.data.draw(self.outcomes, label=f"{self.name} call")
         self.calls.append((self.name, self.clock(), outcome))
         kind, now = outcome[0], self.clock()
         if kind == "answer":
@@ -725,3 +962,108 @@ def test_property_the_router_asks_in_order_never_a_closed_provider_and_stops_onl
                 c = router.closure(p.name)
                 is_open = reopen[p.name] is not None and reopen[p.name] <= now
                 assert (c is None) == is_open and (c is None or c.until == reopen[p.name])
+
+
+# -- properties: a refusal shows none of the answer ------------------------------------------------------------------
+
+
+_MARK = st.text(alphabet="ABCDEFGHJKLMNPRSTUVWXYZ", min_size=6, max_size=16).map(lambda s: "QZ" + s)
+
+
+def _bad_answer(shape: str, m: str):
+    """An answer off the schema or failing the checks, with the marker ``m`` wherever the shape puts it."""
+    low = m.lower()
+    return {
+        "text": f"Here is my idea {m}: rank the returns.",
+        "cut": json.dumps({**GOOD, "rationale": m})[:-3],
+        "list": json.dumps([m, GOOD]),
+        "extra_key": {**GOOD, m: m},
+        "missing": {"expression": m, "rationale": m},
+        "sign": {**GOOD, "expected_sign": m},
+        "sign_object": {**GOOD, "expected_sign": {m: [m]}},
+        "window": {**GOOD, "window": m},
+        "window_value": {**GOOD, "window": 7, "rationale": m},
+        "expression_type": {**GOOD, "expression": [m]},
+        "rationale_type": {**GOOD, "rationale": {m: 1}},
+        "too_long": {**GOOD, "rationale": m * 400},
+        "field": {**GOOD, "expression": f"rank({low})", "window": None, "rationale": m},
+        "operator": {**GOOD, "expression": f"{low}(syn_ret)", "window": None},
+        "syntax": {**GOOD, "expression": f"rank(syn_ret)) {m}", "window": None},
+        "forward": {**GOOD, "expression": f"rank(ts_delay(syn_ret, -1)) + 0 * rank({low})", "window": None},
+    }[shape]
+
+
+_SHAPES = ["text", "cut", "list", "extra_key", "missing", "sign", "sign_object", "window", "window_value",
+           "expression_type", "rationale_type", "too_long", "field", "operator", "syntax", "forward"]
+
+
+@PROPERTY
+@given(m=_MARK, shape=st.sampled_from(_SHAPES), first=st.sampled_from(["claude", "codex"]))
+def test_property_a_refused_answer_keeps_its_type_and_shows_none_of_its_content(m, shape, first):
+    answer = _bad_answer(shape, m)
+    try:  # what the checks themselves say: the type and field the refusal must keep
+        parse_response(answer, ONE)
+    except InvalidResponse as e:
+        expected, field = InvalidResponse, e.field
+    else:
+        expected, field = InvalidCandidate, None
+    asked = FakeCli(claude_reply(answer) if first == "claude" else codex_reply(answer))
+    other = FakeCli()
+    pair = (ClaudeCli(runner=asked), CodexCli(runner=other)) if first == "claude" else \
+        (CodexCli(runner=asked), ClaudeCli(runner=other))
+    with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as td:
+        state = RunState.open(_config(), td)
+        with pytest.raises((InvalidResponse, InvalidCandidate)) as info:
+            SubscriptionRouter(pair, clock=Clock()).generate_for_run(state, "H1", grid=ONE)
+        e = info.value
+        assert type(e) is expected
+        if field is not None:
+            assert e.field == field
+        shown = [str(e), repr(e), *map(str, e.args), *getattr(e, "problems", []), getattr(e, "field", "")]
+        assert not any(m in s or m.lower() in s for s in shown), shown
+        assert _REFUSAL.fullmatch(str(e)), str(e)
+        assert e.__cause__ is None and e.__suppress_context__  # the checks' message is not chained either
+        assert state.generations() == [] and other.order == []  # nothing saved, no fallback
+        assert [o for _, o in _outcomes(state)] == ["invalid_response" if expected is InvalidResponse
+                                                     else "invalid_candidate"]
+
+
+# -- properties: a failed write never splits a generation from its log entry -----------------------------------------
+
+
+_MOSTLY_ANSWERS = st.one_of(_ANSWERED, _ANSWERED, _OUTCOMES)
+
+
+@hyp_settings(max_examples=120, deadline=None, suppress_health_check=[HealthCheck.too_slow])
+@given(data=st.data(), requests=st.integers(1, 6), failing=st.sets(st.integers(1, 8), min_size=1, max_size=3))
+def test_property_after_any_failed_write_a_saved_generation_has_its_entry_and_its_closure(data, requests, failing):
+    """Writes numbered in ``failing`` fail and roll back while the router answers requests; then the run is reopened.
+    Every saved generation has exactly one ``accepted`` entry for the same call and vice versa, and a new router
+    keeps closed every provider that an answer, saved or logged, closed until a time still ahead."""
+    clock, calls = Clock(), []
+    providers = [Scripted(n, data, clock, calls, _MOSTLY_ANSWERS) for n in ("claude", "codex")]
+    with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as td:
+        state = RunState.open(_config(), td)
+        router = SubscriptionRouter(providers, clock=clock)
+        with FailingWrites(at=failing):
+            for attempt in range(requests):
+                clock.advance(minutes=data.draw(st.sampled_from([0, 30, 400]), label="minutes"))
+                with contextlib.suppress(Exception):
+                    router.generate_for_run(state, "H1", attempt=attempt, grid=ONE)
+        resumed = RunState.open(_config(), td)
+        log = resumed.provider_calls()
+        saved = sorted((g["hypothesis_id"], g["attempt"], g["provider"]) for g in resumed.generations())
+        accepted = sorted((c["hypothesis_id"], c["attempt"], c["provider"]) for c in log if c["outcome"] == "accepted")
+        assert saved == accepted
+        assert all(c["outcome"] != "accepted" or c["detail"]["gate"] == GATE for c in log)
+
+        fresh = SubscriptionRouter(providers, clock=clock)
+        fresh.restore(resumed)
+        now = clock()
+        for p in providers:
+            closing = [c for c in resumed.provider_calls(p.name) if c["outcome"] in ("accepted", "unsaved")]
+            if closing and (until := _utc(closing[-1]["detail"]["closed_until"])) is not None and until > now:
+                later = [c for c in resumed.provider_calls(p.name) if c["seq"] > closing[-1]["seq"]]
+                if not later:  # nothing logged after it: the closure must come back
+                    c = fresh.closure(p.name)
+                    assert c is not None and c.until == until

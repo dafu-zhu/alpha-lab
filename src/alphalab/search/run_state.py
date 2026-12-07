@@ -31,7 +31,9 @@ never stopped.
 Generations: the candidates a provider proposed for a hypothesis (``alphalab.search.generation``) are saved once per
 (hypothesis, attempt) with ``save_generation``, so a resumed run reuses them instead of asking the provider again.
 A generation charges nothing; its candidates are charged when claimed as trials. Each call to a provider, answered or
-not, is appended to the provider log (``record_provider_call``); it charges nothing either.
+not, is appended to the provider log (``record_provider_call``); it charges nothing either. A generation and the
+log entry of the call that produced it are written in one transaction (``save_generation(..., call=...)``), as are a
+stop and its log entry (``stop(call=...)``), so a saved generation never lacks its entry.
 
 Layout: ``<root>/<run_id>/run.db`` (SQLite).
 
@@ -174,6 +176,11 @@ def _positive_int(kind: str, value: Any) -> None:
         raise ValueError(f"{kind} must be a positive integer, got {value!r}")
 
 
+def _check_attempt(attempt: Any) -> None:
+    if isinstance(attempt, bool) or not isinstance(attempt, int) or attempt < 0:
+        raise ValueError(f"attempt must be a non-negative integer, got {attempt!r}")
+
+
 def normalize_expression(expression: str) -> str:
     """The expression without whitespace (the same normalization as the factor pool's dedup key)."""
     return re.sub(r"\s+", "", expression)
@@ -306,6 +313,19 @@ class RunConfig:
 
     def fingerprint(self) -> str:
         return _sha1(self.to_dict())
+
+
+@dataclass(frozen=True)
+class ProviderCall:
+    """One provider log entry: a call to a generation provider (or the router's stop) for generation ``attempt`` of
+    ``hypothesis_id``, its ``outcome`` (a short word such as ``accepted`` or ``limit``) and a JSON-serializable
+    ``detail``."""
+
+    hypothesis_id: str
+    attempt: int
+    provider: str
+    outcome: str
+    detail: Mapping[str, Any] | None = None
 
 
 def trial_key(expression: str, settings: SimSettings, snapshot: SnapshotRef) -> str:
@@ -548,15 +568,22 @@ class RunState:
 
     # -- generations -----------------------------------------------------------------------------------------------
 
-    def save_generation(self, hypothesis_id: str, attempt: int, provider: str, record: Mapping[str, Any]) -> None:
+    def save_generation(self, hypothesis_id: str, attempt: int, provider: str, record: Mapping[str, Any], *,
+                        call: ProviderCall | None = None) -> None:
         """Save the generation ``attempt`` (0: the base, then revisions) of ``hypothesis_id``: the provider's name and
         the generator's JSON-serializable ``record``. Written once: the same record again is a no-op, a different one
-        raises ``RunStateError``; a finished run raises ``RunClosed``."""
+        raises ``RunStateError``; a finished run raises ``RunClosed``. ``call``, the provider log entry of the call
+        that produced it (same hypothesis, attempt and provider), is appended in the same transaction: both are
+        written or neither."""
         self.config.hypothesis(hypothesis_id)
-        if isinstance(attempt, bool) or not isinstance(attempt, int) or attempt < 0:
-            raise ValueError(f"attempt must be a non-negative integer, got {attempt!r}")
+        _check_attempt(attempt)
         if not isinstance(provider, str) or not provider.strip():
             raise ValueError("provider is empty")
+        if call is not None:
+            self._check_call(call)
+            if (call.hypothesis_id, call.attempt, call.provider) != (hypothesis_id, attempt, provider):
+                raise ValueError(f"the log entry is for {call.provider}'s generation {call.attempt} of "
+                                 f"{call.hypothesis_id}, not {provider}'s generation {attempt} of {hypothesis_id}")
         body = _canon(dict(record))
         with self._tx() as c:
             row = c.execute("SELECT provider, record FROM generations WHERE hypothesis_id=? AND attempt=?",
@@ -565,13 +592,16 @@ class RunState:
                 if (row["provider"], row["record"]) != (provider, body):
                     raise RunStateError(f"run {self.config.run_id} already saved generation {attempt} of "
                                         f"hypothesis {hypothesis_id} (from {row['provider']}) with another record")
-                return
-            if c.execute("SELECT status FROM run").fetchone()["status"] == "finished":
+            elif c.execute("SELECT status FROM run").fetchone()["status"] == "finished":
                 raise RunClosed(f"run {self.config.run_id} is finished")
             now = _now()
-            c.execute("INSERT INTO generations (hypothesis_id, attempt, provider, record, created_at) VALUES "
-                      "(?,?,?,?,?)", (hypothesis_id, attempt, provider, body, now))
-            c.execute("UPDATE run SET updated_at=?", (now,))
+            if row is None:
+                c.execute("INSERT INTO generations (hypothesis_id, attempt, provider, record, created_at) VALUES "
+                          "(?,?,?,?,?)", (hypothesis_id, attempt, provider, body, now))
+            if call is not None:
+                self._insert_call(c, call, now)
+            if row is None or call is not None:  # the same record again, alone, changes nothing
+                c.execute("UPDATE run SET updated_at=?", (now,))
 
     def generation(self, hypothesis_id: str, attempt: int = 0) -> dict | None:
         """The saved record of generation ``attempt`` of ``hypothesis_id``, or None."""
@@ -594,23 +624,32 @@ class RunState:
 
     # -- provider log ------------------------------------------------------------------------------------------------
 
+    def _check_call(self, call: ProviderCall) -> None:
+        """Refuse a bad log entry before any transaction starts."""
+        self.config.hypothesis(call.hypothesis_id)
+        _check_attempt(call.attempt)
+        for kind, value in (("provider", call.provider), ("outcome", call.outcome)):
+            if not isinstance(value, str) or not value.strip():
+                raise ValueError(f"{kind} is empty")
+        _canon(dict(call.detail or {}))  # raises when the detail is not JSON-serializable
+
+    @staticmethod
+    def _insert_call(c: sqlite3.Connection, call: ProviderCall, now: str) -> int:
+        return c.execute("INSERT INTO provider_calls (hypothesis_id, attempt, provider, outcome, detail, created_at)"
+                         " VALUES (?,?,?,?,?,?)", (call.hypothesis_id, call.attempt, call.provider, call.outcome,
+                                                   _canon(dict(call.detail or {})), now)).lastrowid
+
     def record_provider_call(self, hypothesis_id: str, attempt: int, provider: str, outcome: str,
                              detail: Mapping[str, Any] | None = None) -> int:
         """Append a call to a generation provider for generation ``attempt`` of ``hypothesis_id`` to the run's
         provider log: the provider's name, the ``outcome`` (a short word such as ``accepted`` or ``limit``) and a
         JSON-serializable ``detail``. Returns its ``seq``. Kept on a finished run too: a call that was made is
         logged."""
-        self.config.hypothesis(hypothesis_id)
-        if isinstance(attempt, bool) or not isinstance(attempt, int) or attempt < 0:
-            raise ValueError(f"attempt must be a non-negative integer, got {attempt!r}")
-        for kind, value in (("provider", provider), ("outcome", outcome)):
-            if not isinstance(value, str) or not value.strip():
-                raise ValueError(f"{kind} is empty")
-        body = _canon(dict(detail or {}))
+        call = ProviderCall(hypothesis_id, attempt, provider, outcome, detail)
+        self._check_call(call)
         with self._tx() as c:
             now = _now()
-            seq = c.execute("INSERT INTO provider_calls (hypothesis_id, attempt, provider, outcome, detail, created_at)"
-                            " VALUES (?,?,?,?,?,?)", (hypothesis_id, attempt, provider, outcome, body, now)).lastrowid
+            seq = self._insert_call(c, call, now)
             c.execute("UPDATE run SET updated_at=?", (now,))
         return seq
 
@@ -650,10 +689,16 @@ class RunState:
     def remaining(self) -> int:
         return self.config.budget - self.spent
 
-    def stop(self) -> None:
-        """Record that the run stopped before finishing (it resumes on the next ``open``)."""
+    def stop(self, call: ProviderCall | None = None) -> None:
+        """Record that the run stopped before finishing (it resumes on the next ``open``); with ``call``, append that
+        provider log entry (the reason) in the same transaction."""
+        if call is not None:
+            self._check_call(call)
         with self._tx() as c:
-            c.execute("UPDATE run SET status='stopped', updated_at=? WHERE status != 'finished'", (_now(),))
+            now = _now()
+            if call is not None:
+                self._insert_call(c, call, now)
+            c.execute("UPDATE run SET status='stopped', updated_at=? WHERE status != 'finished'", (now,))
 
     def finish(self) -> None:
         """Close the run: it takes no new trials. Every claimed trial must be done or failed."""
