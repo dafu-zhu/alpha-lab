@@ -833,3 +833,101 @@ def test_files_of_a_year_after_the_calendar_do_not_change_the_default_selection(
                              universe_override=universe)
         assert run.dates == short.dates and run.dates[-1] == date(2021, 12, 16)
         assert run.weights.equals(short.weights) and "9" not in run.weights.columns
+
+
+@settings(max_examples=24, deadline=None)
+@given(
+    stage=st.sampled_from(("before_windows", "after_windows", "during_universes")),
+    target=st.sampled_from(("returns", "deleted_returns", "selection_calendar", "holdout_calendar", "later_calendar")),
+    change=st.integers(1, 100),
+)
+def test_a_rebuild_during_load_cannot_change_pinned_inputs(base, stage, target, change):
+    import alphalab.search.snapshot as loader
+
+    with tempfile.TemporaryDirectory() as tmp, pytest.MonkeyPatch.context() as patch:
+        root = shutil.copytree(base, Path(tmp) / "alphalab", copy_function=os.link)
+        caller = FeatureStore(root)
+
+        def snapshot():
+            return load_snapshot("hist-test", caller, CONV, field_map=FIELD_MAP, exclude=EXCLUDE)
+
+        before = snapshot()
+        days = list(CAL)
+
+        def rebuild():
+            if target in ("returns", "deleted_returns"):
+                path = root / "features" / "returns" / "year=2024.parquet"
+                if target == "deleted_returns":
+                    path.unlink()
+                else:
+                    rebuilt = pl.read_parquet(path).with_columns(pl.lit(float(change)).alias("1"))
+                    path.unlink()
+                    rebuilt.write_parquet(path)
+                return
+            if target == "selection_calendar":
+                days.remove(SELECTION[change])
+            elif target == "holdout_calendar":
+                days.append(date(2024, 1, 20))
+            else:
+                days.append(date(2025, 1, 1) + timedelta(days=change))
+            (root / "master" / "calendar.parquet").unlink()
+            write_calendar(root, days)
+
+        name = "_check_universes" if stage == "during_universes" else "_windows"
+        original = getattr(loader, name)
+
+        def with_rebuild(*args):
+            if stage == "before_windows":
+                rebuild()
+            result = original(*args)
+            if stage != "before_windows":
+                rebuild()
+            return result
+
+        patch.setattr(loader, name, with_rebuild)
+        if target in ("returns", "deleted_returns"):
+            with pytest.raises(InputChanged, match="features/returns/year=2024"):
+                snapshot()
+            return
+
+        loaded = snapshot()
+        patch.undo()
+        fresh = snapshot()
+        assert loaded.selection == before.selection and loaded.holdout == before.holdout
+        assert loaded.inputs == before.inputs and loaded.holdout_inputs == before.holdout_inputs
+        assert loaded.store.sessions(date.min, loaded.holdout.bound).tolist() == DATA
+        assert loaded.simulate("rank(close)").pnl.equals(before.simulate("rank(close)").pnl)
+        assert (fresh.key() != before.key()) == (target == "selection_calendar")
+        assert (fresh.holdout_key() != before.holdout_key()) == (target != "later_calendar")
+
+
+@settings(max_examples=16, deadline=None)
+@given(field=st.sampled_from(("fnd_eps", "returns", "close")),
+       year=st.integers(2017, 2024), warm=st.booleans(), number=st.integers(101, 1000))
+def test_reusing_a_store_keeps_the_first_snapshots_objects(base, field, year, warm, number):
+    with tempfile.TemporaryDirectory() as tmp:
+        root = shutil.copytree(base, Path(tmp) / "alphalab", copy_function=os.link)
+        store = FeatureStore(root)
+        path = root / "features" / field / f"year={year}.parquet"
+        original = pl.read_parquet(path)
+        day = original["date"][0]
+        expected = original["1"][0]
+        first = load_snapshot("one", store, CONV, field_map=FIELD_MAP, exclude=EXCLUDE)
+        if warm:
+            assert first.store.load(field, day, day)["1"][0] == expected
+
+        path.unlink()
+        original.with_columns(pl.lit(float(number)).alias("1")).write_parquet(path)
+        second = load_snapshot("two", store, CONV, field_map=FIELD_MAP, exclude=EXCLUDE)
+        assert first.store is not second.store and first.store is not store and second.store is not store
+        first_inputs = first.holdout_inputs if year == 2024 else first.inputs
+        second_inputs = second.holdout_inputs if year == 2024 else second.inputs
+        assert first_inputs[field] != second_inputs[field]
+        assert second.store.load(field, day, day)["1"][0] == float(number)
+        try:
+            current = first.store.load(field, day, day)["1"][0]
+        except InputChanged as exc:
+            assert not warm
+            assert f"features/{field}/year={year}.parquet" in str(exc)
+        else:
+            assert current == expected

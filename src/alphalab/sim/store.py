@@ -32,6 +32,8 @@ from typing import Literal
 import numpy as np
 import polars as pl
 
+from alphalab.lake.client import InputChanged
+
 # back-adjusted classes: per-share amounts (÷ adjfactor_t × adjfactor_anchor) and share counts
 # (× _cumfacshr_t / _cumfacshr_anchor); every other field (cap, returns, groups, factors) is never adjusted
 PRICE_FIELDS = ("open", "high", "low", "close", "vwap", "_vwap_all", "dividend")
@@ -104,12 +106,8 @@ def _fingerprint(path: Path) -> str:
     etag = _etag_file(path)
     if etag.is_file():
         return etag.read_text().strip()
-    return "sha1:" + hashlib.sha1(path.read_bytes()).hexdigest()
-
-
-class InputChanged(RuntimeError):
-    """A file this store fingerprinted (``calendar_fingerprint``, ``universe_files``, ``year_files``) is missing or
-    holds another object when it is read: its source changed after the fingerprint was taken."""
+    with path.open("rb") as source:
+        return "sha1:" + hashlib.file_digest(source, "sha1").hexdigest()
 
 
 def _local_years(d: Path) -> dict[int, Path]:
@@ -132,6 +130,7 @@ class FeatureStore:
         self._frames = _LRU(_WINDOW_CACHE)  # (kind, name, start, end, adjust) -> DataFrame
         self._meta = _LRU(32)  # (start, end) -> (sessions, sec_ids)
         self._calendar: np.ndarray | None = None
+        self._pinned_calendar: np.ndarray | None = None
         self._memory: dict[str, pl.DataFrame] = {}  # universe name -> long (date, sec_id); see with_universes
         self._kinds: dict[str, str] = {}  # field -> "MATRIX" | "VECTOR" (from the year meta JSON)
         self._ykinds: dict[tuple[str, int], str | None] = {}  # (field, year) -> kind of its year file's columns
@@ -144,6 +143,12 @@ class FeatureStore:
 
         client = LakeClient.from_env()
         return cls(client.local_path("alphalab"), client)
+
+    def snapshot_view(self) -> FeatureStore:
+        """An independent view of the same sources, with fresh listings, pins and read caches."""
+        view = FeatureStore(self.root, self._client)
+        view._memory = self._memory.copy()
+        return view
 
     def with_universes(self, universes: dict[str, pl.DataFrame]) -> FeatureStore:
         """A view of this store whose universes ``universes`` (name -> long ``date``, ``sec_id`` membership) are
@@ -161,6 +166,7 @@ class FeatureStore:
         view = FeatureStore(self.root, self._client)
         view._s3_fields, view._s3_years = self._s3_fields, self._s3_years
         view._years, view._calendar, view._memory = self._years, self._calendar, memory
+        view._pinned_calendar = self._pinned_calendar
         view._kinds, view._ykinds, view._pins = self._kinds, self._ykinds, self._pins
         return view
 
@@ -195,15 +201,25 @@ class FeatureStore:
         return etag is not None and path.exists() and side.is_file() and side.read_text().strip() != etag
 
     def _pin(self, rel: str, fp: str) -> str:
-        """Record ``fp`` as the fingerprint of ``rel``; a new or different one drops what this store cached, which may
-        have been read from another object."""
-        if self._pins.get(rel) != fp:
+        """Pin this object, invalidating reads cached before the pin was taken."""
+        want = self._pins.get(rel)
+        if want is None:
             self._pins[rel] = fp
             self._forget()
+        elif want != fp:
+            raise InputChanged(f"{rel} was fingerprinted as {want} but now holds {fp}: load the snapshot again")
         return fp
 
+    def _pin_years(self, directory: str, fingerprints: dict[int, str]) -> dict[int, str]:
+        paths = {f"{directory}/year={year}.parquet" for year in fingerprints}
+        for rel in self._pins:
+            if rel.startswith(f"{directory}/") and rel not in paths:
+                raise InputChanged(f"{rel} is gone after it was fingerprinted: load the snapshot again")
+        return {year: self._pin(f"{directory}/year={year}.parquet", fp)
+                for year, fp in sorted(fingerprints.items())}
+
     def _forget(self) -> None:
-        """Drop every cached read (calendar, universes, feature years and windows)."""
+        """Drop cached reads while retaining pinned calendar sessions."""
         self._calendar = None
         for cache in (self._uyears, self._urules, self._meta, self._years, self._ykinds, self._arrays, self._frames):
             cache.clear()
@@ -214,11 +230,27 @@ class FeatureStore:
         want = self._pins.get(rel)
         if want is None:
             return
-        got = _fingerprint(path) if path.is_file() else None
+        try:
+            got = _fingerprint(path) if path.is_file() else None
+        except FileNotFoundError:
+            got = None
         if got != want:
             now = "is gone" if got is None else f"now holds {got}"
             raise InputChanged(f"{rel} was fingerprinted as {want} but {now}: its source changed after the "
                                f"fingerprint was taken; load the snapshot again")
+
+    def _read_parquet(self, path: Path, *, columns: list[str] | None = None) -> pl.DataFrame:
+        try:
+            return pl.read_parquet(path, columns=columns)
+        finally:
+            # Builders can replace the file after the initial check, including during the read.
+            self._check_pin(path.relative_to(self.root).as_posix(), path)
+
+    def _read_parquet_schema(self, path: Path) -> dict[str, pl.DataType]:
+        try:
+            return pl.read_parquet_schema(path) if path.exists() else {}
+        finally:
+            self._check_pin(path.relative_to(self.root).as_posix(), path)
 
     def _file(self, field: str, name: str) -> Path:
         """Local path of ``features/<field>/<name>``, downloaded (with its year meta) when missing and a client is
@@ -228,11 +260,11 @@ class FeatureStore:
         from its fingerprint raises ``InputChanged``."""
         rel = f"features/{field}/{name}"
         path = self.root / rel
-        if self._copy_of_other(path, self._pins.get(rel) or self._listed(field, name)):
-            self._drop_copy(path, "S3 holds another object")
-        elif self._gone(field, name, path):
+        if self._gone(field, name, path):
             self._drop_copy(path, "its S3 object was deleted")
-        if not path.exists() and self._client is not None:
+        if self._client is not None and (
+            not path.exists() or self._copy_of_other(path, self._pins.get(rel) or self._listed(field, name))
+        ):
             self._client.mirror(f"alphalab/features/{field}/{name.split('.', 1)[0]}.")
         self._check_pin(rel, path)
         if path.exists():
@@ -241,10 +273,12 @@ class FeatureStore:
 
     # --- internals ---
     def _cal(self) -> np.ndarray:
+        if self._pinned_calendar is not None:
+            return self._pinned_calendar
         if self._calendar is None:
             path = self.root / "master" / "calendar.parquet"
             self._check_pin("master/calendar.parquet", path)
-            cal = pl.read_parquet(path, columns=["date"])["date"]
+            cal = self._read_parquet(path, columns=["date"])["date"]
             self._calendar = np.unique(cal.to_numpy())
         return self._calendar
 
@@ -262,8 +296,9 @@ class FeatureStore:
         def make():
             path = self._file(field, f"year={year}.parquet")
             if not path.exists():
+                self._check_pin(path.relative_to(self.root).as_posix(), path)
                 return None
-            df = pl.read_parquet(path)
+            df = self._read_parquet(path)
             sec = np.array(df.columns[1:], dtype=np.int64)
             dtype = df.schema[df.columns[1]] if len(sec) else pl.Float64
             vals = df.select(pl.exclude("date")).to_numpy(order="fortran").astype(np.float64, copy=False)
@@ -283,7 +318,7 @@ class FeatureStore:
                 self._check_pin(rel, p)
                 if not p.exists():
                     return None
-                df = pl.read_parquet(p, columns=["date", "sec_id"])
+                df = self._read_parquet(p, columns=["date", "sec_id"])
             return df["date"].to_numpy(), df["sec_id"].to_numpy().astype(np.int64)
 
         return self._uyears.lookup((name, year), make)
@@ -418,6 +453,7 @@ class FeatureStore:
         if bad := [k for k in keys if k not in UNIVERSES]:
             raise KeyError(f"unknown universe(s) {', '.join(bad)}; valid: {', '.join(UNIVERSES)}")
         self._pins.clear()
+        self._pinned_calendar = None
         self._forget()
         if self._client is None:
             return
@@ -427,6 +463,14 @@ class FeatureStore:
         self._forget()
         self._s3_years = None
         self._s3_year_etags()
+
+    def pin_calendar_sessions(self) -> None:
+        """Keep the observed sessions for this view's lifetime, including across file pin changes.
+
+        A snapshot can fingerprint subsets of these sessions for its windows. The calendar is small enough to
+        retain, so a later rebuild does not require rereading it or invalidate a window that uses the same sessions.
+        """
+        self._pinned_calendar = self._cal()
 
     def calendar_fingerprint(self) -> str:
         """Fingerprint of the master calendar file (its S3 ETag, or a hash of a local-only file). A later read of the
@@ -442,7 +486,7 @@ class FeatureStore:
         if key not in UNIVERSES:
             raise KeyError(f"unknown universe {name!r}; valid: {', '.join(UNIVERSES)}")
         paths = _local_years(self.root / "universe" / key.lower())
-        out = {y: self._pin(f"universe/{key.lower()}/{paths[y].name}", _fingerprint(paths[y])) for y in sorted(paths)}
+        out = self._pin_years(f"universe/{key.lower()}", {year: _fingerprint(path) for year, path in paths.items()})
         span = years if years is not None else range(min(paths), max(paths) + 1) if paths else range(0)
         if len(span) and rule is not None and key in RANKED_UNIVERSES:
             self._check_rule(key, span, rule)
@@ -484,7 +528,7 @@ class FeatureStore:
             out[year] = remote[year] if self._copy_of_other(path, remote.get(year)) else _fingerprint(path)
         for year, etag in remote.items():
             out.setdefault(year, etag)
-        return {y: self._pin(f"features/{field}/year={y}.parquet", out[y]) for y in sorted(out)}
+        return self._pin_years(f"features/{field}", out)
 
     def last_valued(self, field: str, start: date, end: date) -> date | None:
         """The last calendar session in [start, end] on which ``field``'s year files hold a value for any security,
@@ -533,7 +577,7 @@ class FeatureStore:
         """VECTOR or MATRIX from the column types of ``field``'s ``year`` file; None without a file or a security."""
         if (field, year) not in self._ykinds:
             path = self._file(field, f"year={year}.parquet")
-            types = [t for c, t in pl.read_parquet_schema(path).items() if c != "date"] if path.exists() else []
+            types = [t for c, t in self._read_parquet_schema(path).items() if c != "date"]
             self._ykinds[(field, year)] = (None if not types else
                                            "VECTOR" if isinstance(types[0], pl.List) else "MATRIX")
         return self._ykinds[(field, year)]
@@ -549,10 +593,10 @@ class FeatureStore:
         parts = []
         for y in self._session_years(start, end):
             path = self._file(field, f"year={y}.parquet")
-            if not path.exists():
+            have = self._read_parquet_schema(path)
+            if not have:
                 continue
-            have = set(pl.read_parquet_schema(path))
-            df = pl.read_parquet(path, columns=["date", *[n for n in names if n in have]])
+            df = self._read_parquet(path, columns=["date", *[n for n in names if n in have]])
             df = df.filter(pl.col("date").is_in(sessions.tolist()))
             parts.append(df.select(
                 "date", *[pl.col(n).cast(lst) if n in have else pl.lit(None, dtype=lst).alias(n) for n in names]

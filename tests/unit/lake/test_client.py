@@ -1,6 +1,7 @@
 """Unit tests for the S3 lake client (boto3 stubbed)."""
 
 import tempfile
+from io import BytesIO
 from pathlib import Path
 from unittest.mock import MagicMock
 
@@ -57,21 +58,18 @@ def test_mirror_skips_unchanged(lake, s3, tmp_path):
         ]},
     ]
 
-    def fake_download(bucket, key, filename):
-        with open(filename, "wb") as f:
-            f.write(b"d")
-
-    s3.download_file.side_effect = fake_download
+    s3.get_object.side_effect = lambda **kwargs: {"Body": BytesIO(b"d")}
     out = lake.mirror("a/")
     assert out == tmp_path / "a"
     assert (tmp_path / "a" / "1.parquet").exists()
     assert not (tmp_path / "a" / "skip.txt").exists()
-    assert s3.download_file.call_count == 1
+    s3.get_object.assert_called_once_with(Bucket="b", Key="a/1.parquet", IfMatch='"e1"')
     lake.mirror("a/")
-    assert s3.download_file.call_count == 1
+    assert s3.get_object.call_count == 1
     s3.get_paginator.return_value.paginate.return_value[0]["Contents"][0]["ETag"] = '"e9"'
     lake.mirror("a/")
-    assert s3.download_file.call_count == 2
+    assert s3.get_object.call_count == 2
+    s3.get_object.assert_called_with(Bucket="b", Key="a/1.parquet", IfMatch='"e9"')
 
 
 def test_mirror_redownloads_on_size_mismatch(lake, s3, tmp_path):
@@ -79,14 +77,10 @@ def test_mirror_redownloads_on_size_mismatch(lake, s3, tmp_path):
         {"Contents": [{"Key": "a/1.parquet", "Size": 5, "ETag": '"e1"'}]},
     ]
 
-    def fake_download(bucket, key, filename):
-        with open(filename, "wb") as f:
-            f.write(b"d")
-
-    s3.download_file.side_effect = fake_download
+    s3.get_object.side_effect = lambda **kwargs: {"Body": BytesIO(b"d")}
     lake.mirror("a/")
     lake.mirror("a/")
-    assert s3.download_file.call_count == 2
+    assert s3.get_object.call_count == 2
 
 
 def test_mirror_rejects_traversal(lake, s3):
@@ -95,7 +89,7 @@ def test_mirror_rejects_traversal(lake, s3):
     ]
     with pytest.raises(ValueError):
         lake.mirror("a/")
-    s3.download_file.assert_not_called()
+    s3.get_object.assert_not_called()
 
 
 @pytest.mark.parametrize(
@@ -138,7 +132,7 @@ def test_put_file_from_mirror_path_records_etag_so_mirror_skips(lake, s3, tmp_pa
     assert local.with_name(local.name + ".etag").read_text() == "e-built"
     _listing(s3, "alphalab/features/close/year=2020.parquet", 5, '"e-built"')
     lake.mirror("alphalab/features/")
-    s3.download_file.assert_not_called()  # the builder's own output is not downloaded again
+    s3.get_object.assert_not_called()  # the builder's own output is not downloaded again
     assert local.read_bytes() == b"built"
 
 
@@ -351,7 +345,7 @@ def test_a_key_differing_only_in_case_is_refused_not_merged(lake, s3, tmp_path):
         return [{"Contents": [{"Key": k, "Size": n, "ETag": '"e"'} for k, n in objs.items() if k.startswith(prefix)]}]
 
     s3.get_paginator.return_value.paginate.side_effect = lambda **kw: listing(kw["Prefix"])
-    s3.download_file.side_effect = lambda bucket, key, filename: Path(filename).write_bytes(b"d")
+    s3.get_object.side_effect = lambda **kwargs: {"Body": BytesIO(b"d")}
     lake.mirror("alphalab/u/abc/")
     if (tmp_path / "alphalab" / "u" / "ABC").exists():  # a case-insensitive file system
         with pytest.raises(LakeKeyCollision, match="alphalab/u/ABC/later.parquet.*alphalab/u/abc/later.parquet"):
@@ -361,3 +355,24 @@ def test_a_key_differing_only_in_case_is_refused_not_merged(lake, s3, tmp_path):
     lake.mirror("alphalab/u/abc/")
     assert (tmp_path / "alphalab/u/abc/keep.parquet").read_bytes() == b"d"
     assert sorted(p.name for p in (tmp_path / "alphalab/u/abc").iterdir()) == ["keep.parquet", "keep.parquet.etag"]
+
+
+def test_mirror_preserves_previous_copy_if_the_download_breaks(lake, s3):
+    key = "alphalab/features/test/year=2020.parquet"
+    original = _put(lake.mirror_root, key, b"old")
+    _listing(s3, key, 3, '"new"')
+
+    class BrokenBody(BytesIO):
+        def read(self, size):
+            if self.tell():
+                raise OSError("connection reset")
+            return super().read(1)
+
+    body = BrokenBody(b"new")
+    s3.get_object.return_value = {"Body": body}
+    with pytest.raises(OSError, match="connection reset"):
+        lake.mirror(key)
+    assert body.closed
+    assert original.read_bytes() == b"old"
+    assert original.with_name(original.name + ".etag").read_text() == "e"
+    assert list(original.parent.glob("*.part")) == []

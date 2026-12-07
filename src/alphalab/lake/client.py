@@ -17,8 +17,11 @@ from __future__ import annotations
 
 import json
 import os
+import shutil
+from contextlib import closing
 from dataclasses import dataclass
 from pathlib import Path
+from tempfile import NamedTemporaryFile
 
 import boto3
 from dotenv import load_dotenv
@@ -39,6 +42,10 @@ def _sidecar(path: Path) -> Path:
 def clear_etag(path: Path) -> None:
     """Drop the ETag sidecar of mirror file ``path`` (call before rewriting it locally)."""
     _sidecar(Path(path)).unlink(missing_ok=True)
+
+
+class InputChanged(RuntimeError):
+    """A lake object changed between identifying it and reading it."""
 
 
 class LakeWriteError(Exception):
@@ -272,11 +279,34 @@ class LakeClient:
                 and dest.stat().st_size == info.size
             ):
                 continue
-            dest.parent.mkdir(parents=True, exist_ok=True)
-            sidecar.unlink(missing_ok=True)
-            self._s3.download_file(self.bucket, info.key, str(dest))
-            sidecar.write_text(info.etag)
+            self._download_listed(info, dest)
         return self.local_path(prefix)
+
+    def _download_listed(self, info: KeyInfo, dest: Path) -> None:
+        try:
+            obj = self._s3.get_object(Bucket=self.bucket, Key=info.key, IfMatch=f'"{info.etag}"')
+        except ClientError as exc:
+            code = exc.response.get("Error", {}).get("Code")
+            status = exc.response.get("ResponseMetadata", {}).get("HTTPStatusCode")
+            if code in ("PreconditionFailed", "412", "NoSuchKey", "404") or status in (404, 412):
+                raise InputChanged(f"{info.key} changed after it was listed with ETag {info.etag}") from exc
+            raise
+
+        sidecar = _sidecar(dest)
+        part = None
+        try:
+            with closing(obj["Body"]) as body:
+                dest.parent.mkdir(parents=True, exist_ok=True)
+                with NamedTemporaryFile(dir=dest.parent, suffix=".part", delete=False) as out:
+                    part = Path(out.name)
+                    shutil.copyfileobj(body, out)
+            # Keep the old cached pair intact until the conditional download completes.
+            sidecar.unlink(missing_ok=True)
+            part.replace(dest)
+            sidecar.write_text(info.etag)
+        finally:
+            if part is not None:
+                part.unlink(missing_ok=True)
 
     @staticmethod
     def _check_writable(key: str) -> None:

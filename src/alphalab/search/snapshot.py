@@ -33,9 +33,9 @@ and the simulator for one search run, and refuses (``SnapshotError``) a snapshot
   the calendar's sessions through ``SELECTION_END``, so no post-2023 change touches it. ``to_dict()`` is the id plus
   the inputs, the shape of a search run's snapshot reference; ``key()`` is its sha1. ``expect`` (inputs a run
   recorded earlier): any difference raises ``SnapshotMismatch`` naming the inputs that changed. ``holdout_inputs``
-  and ``holdout_key()`` are the same for what a holdout run reads (its years and the whole calendar file). Each input is fingerprinted before it is
-  read, and every later read through the snapshot's store is of the fingerprinted object: one whose source changed
-  since raises ``InputChanged`` (``alphalab.sim.store``) instead of being read.
+  and ``holdout_key()`` are the same for what a holdout run reads (its years and the sessions through its bound).
+  Each snapshot owns its store's pins and caches. Calendar sessions are kept in memory, and later reads of other
+  inputs use the fingerprinted objects or raise ``InputChanged`` (``alphalab.sim.store``).
 
 Coverage is checked per year file, not per session: a sparse field (an as-reported footnote item) stays eligible.
 
@@ -66,7 +66,7 @@ from alphalab.fields.field_map import FieldSpec, load_field_map
 from alphalab.sim.engine import WARMUP_SESSIONS, SimResult, simulate
 from alphalab.sim.expr import variable_names
 from alphalab.sim.settings import Conventions, SimSettings
-from alphalab.sim.store import FeatureStore
+from alphalab.sim.store import FeatureStore, InputChanged
 
 SELECTION_START, SELECTION_END = date(2014, 1, 1), date(2023, 12, 31)
 HOLDOUT_START = date(2024, 1, 1)
@@ -276,6 +276,8 @@ def _windows(store: FeatureStore, conv: Conventions) -> tuple[Window, Window | N
     # whatever the universes hold, and a return dated off the calendar does not count
     try:
         last = store.last_valued("returns", HOLDOUT_START, cal[-1].item())
+    except InputChanged:
+        raise
     except Exception as e:  # e.g. an unreadable file: a holdout problem, never a refusal of the selection
         return selection, None, [f"the returns from {HOLDOUT_START} cannot be read: {_reason(e)}"]
     if last is None:
@@ -299,8 +301,8 @@ def _check_universes(store: FeatureStore, conv: Conventions, universes: Sequence
                      selection: Window, hold_years: range, holdout: Window | None
                      ) -> tuple[dict[str, str], dict[str, str], list[str]]:
     """Universe fingerprints for selection and holdout runs; a selection-year problem raises (``SnapshotError``, or
-    the store's ``ValueError`` for a rule or coverage), a holdout one is returned, whatever raised it (an unreadable
-    holdout file included)."""
+    the store's ``ValueError`` for a rule or coverage), a holdout one is returned (including an unreadable holdout
+    file). A change to a pinned input raises InputChanged for either window."""
     inputs: dict[str, str] = {}
     hold_inputs: dict[str, str] = {}
     problems: list[str] = []
@@ -320,6 +322,8 @@ def _check_universes(store: FeatureStore, conv: Conventions, universes: Sequence
             continue
         try:
             store.universe_files(name, rule=conv.universe_rule, years=hold_years)
+        except InputChanged:
+            raise
         except Exception as e:
             problems.append(_reason(e))
             continue
@@ -327,6 +331,8 @@ def _check_universes(store: FeatureStore, conv: Conventions, universes: Sequence
             try:
                 if not _has_members(store, name, d, conv):
                     problems.append(f"universe {name} has no members on {d}")
+            except InputChanged:
+                raise
             except Exception as e:  # e.g. a TOPSP500 source whose coverage ends before the holdout does
                 problems.append(f"universe {name} on {d}: {_reason(e)}" if not isinstance(e, ValueError) else str(e))
     return inputs, hold_inputs, problems
@@ -353,7 +359,7 @@ def load_snapshot(
     if not isinstance(snapshot_id, str) or not _ID.fullmatch(snapshot_id):
         raise SnapshotError(f"snapshot_id must be 1-128 letters, digits, '.', '_' or '-' (not starting with '.', "
                             f"'_' or '-'), got {snapshot_id!r}")
-    store = FeatureStore.from_env() if store is None else store
+    store = FeatureStore.from_env() if store is None else store.snapshot_view()
     conv = Conventions.load() if conventions is None else conventions
     if conv.price_adjustment != "raw":
         raise SnapshotError(f"price_adjustment must be 'raw', got {conv.price_adjustment!r}: back-adjusted levels are "
@@ -363,15 +369,17 @@ def load_snapshot(
     names = tuple(dict.fromkeys(u.upper() for u in universes))
     if not names:
         raise SnapshotError("no universe given")
-    store.sync(names)  # forgets earlier fingerprints and cached reads
+    store.sync(names)
 
-    # fingerprint, then read: the store reads only the fingerprinted objects from here on (else InputChanged)
-    calendar_file = store.calendar_fingerprint()
+    store.pin_calendar_sessions()
     store.year_files("returns")  # _windows reads it; fingerprinted with the pv1 fields below
     selection, holdout, problems = _windows(store, conv)
-    sel_days = store.sessions(date.min, SELECTION_END)  # the calendar a selection run reads
-    inputs = {"calendar": _sha1([str(d) for d in sel_days]), "conventions": _sha1(asdict(conv))}
-    hold_inputs = {"calendar": calendar_file, "conventions": inputs["conventions"]} if holdout else {}
+
+    def calendar_digest(end: date) -> str:
+        return _sha1([str(day) for day in store.sessions(date.min, end)])
+
+    inputs = {"calendar": calendar_digest(SELECTION_END), "conventions": _sha1(asdict(conv))}
+    hold_inputs = {"calendar": calendar_digest(holdout.bound), "conventions": inputs["conventions"]} if holdout else {}
     # every year a selection run reads; a holdout run's (they overlap through the holdout's warm-up)
     sel_years = range(selection.warmup_start.year, selection.last_session.year + 1)
     hold_years = range(holdout.warmup_start.year, holdout.last_session.year + 1) if holdout else range(0)
