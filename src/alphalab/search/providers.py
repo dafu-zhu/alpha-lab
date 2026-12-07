@@ -38,8 +38,8 @@ subscription; ``ProviderError`` otherwise (exit status, timeout, no result).
 call):
 
 1. Providers are asked in order (Claude, then Codex), skipping a closed one. The gate is checked before the login
-   check and again just before the prompt is sent, so a provider another router closed while its login was checked
-   gets no prompt (and no log entry: it is skipped like a closed one).
+   check and again just before the prompt is sent, after the login check and the call's preparation, so a provider
+   another router closed meanwhile gets no prompt (and no log entry: it is skipped like a closed one).
 2. The gate: a window a provider reported at or above ``gate`` (80%), or closed, closes that provider until the
    window resets (the latest reset when several are over; for the rest of the router's life when one has no reset
    time). The answer of the call that saw it is still used.
@@ -444,19 +444,20 @@ class _CliProvider:
 
     def generate(self, request: GenerationRequest, *,
                  before_send: Callable[[], None] | None = None) -> Mapping[str, Any] | str:
-        """Check the login, run ``before_send`` (the router's gate: it raises to stop the call), then send the
-        prompt and read the answer."""
+        """Check the login, prepare the call, run ``before_send`` (the router's gate: it raises to stop the call),
+        then send the prompt and read the answer."""
         report = self.last_report = CallReport(self.name)
         with tempfile.TemporaryDirectory(prefix="alphalab-gen-", ignore_cleanup_errors=True) as td:
             folder = Path(td)
             env = clean_env(self.env)
             self.check_login(folder, env, report)  # before anything is sent
-            if before_send is not None:  # after the login check, which takes a while: just before the prompt
-                before_send()
             argv = [*self.command, *self._args(request, folder)]
+            stdin = self._stdin(request)
+            if before_send is not None:  # after the login check and the preparation: nothing left but the send
+                before_send()
             start = time.monotonic()
             try:
-                result = self.runner(argv, self._stdin(request), folder, env, self.timeout)
+                result = self.runner(argv, stdin, folder, env, self.timeout)
             except subprocess.TimeoutExpired:
                 report.seconds = round(time.monotonic() - start, 3)
                 raise ProviderError(self.name, f"gave no answer within {self.timeout:g} s") from None
@@ -648,7 +649,8 @@ class _ClosedMeanwhile(Exception):
 
 
 class _Gated:
-    """``provider`` with ``check`` run just before its prompt is sent: after a CLI's login check, else first."""
+    """``provider`` with ``check`` run just before its prompt is sent: after a CLI's login check and the call's
+    preparation, else first."""
 
     def __init__(self, provider: GenerationProvider, check: Callable[[], None]):
         self.provider, self.check, self.name = provider, check, provider.name
@@ -737,7 +739,8 @@ class SubscriptionRouter:
 
     def _still_open(self, state: RunState, name: str) -> Callable[[], None]:
         """The gate just before a prompt is sent: read the run's log again and raise ``_ClosedMeanwhile`` when
-        provider ``name`` is closed (another router on the run may have closed it while its login was checked)."""
+        provider ``name`` is closed (another router on the run may have closed it while its login was checked or its
+        call prepared)."""
         def check() -> None:
             self.restore(state)
             if self.closure(name) is not None:
@@ -783,7 +786,7 @@ class SubscriptionRouter:
             try:
                 gen = generate(request, _Gated(p, self._still_open(state, p.name)), state.config.settings,
                                state.config.snapshot, limit=limit, attempt=attempt)
-            except _ClosedMeanwhile:  # closed while its login was checked: no prompt sent, skipped like a closed one
+            except _ClosedMeanwhile:  # closed since it was chosen: no prompt sent, skipped like a closed one
                 continue
             except ProviderError as e:
                 outcome = ("limit" if isinstance(e, ProviderLimit) else

@@ -788,6 +788,30 @@ def test_a_closure_logged_while_the_login_is_checked_stops_the_prompt(tmp_path):
     assert _closed_until(state.provider_calls("claude")[0]) == reset
 
 
+@pytest.mark.parametrize("step", ["arguments", "prompt"])
+def test_a_closure_logged_while_the_call_is_prepared_stops_the_prompt(tmp_path, step):
+    """The second review's reproduction: router A has passed Codex's login check and is preparing the call (writing
+    its schema file, or building its prompt) when router B, on another hypothesis, hits Codex's limit with a reset
+    two hours ahead and gets its answer from Claude. A sends Codex no prompt: it falls through to Claude, and only
+    B's call is in Codex's log. ``_pausing`` is defined with the property below."""
+    state, clock = RunState.open(_config(), tmp_path), Clock()
+    reset = T0 + timedelta(hours=2)
+    limit = codex_reply(error=f"You've hit your usage limit|limit reached|{_epoch(reset)}")
+    b = SubscriptionRouter([CodexCli(runner=FakeCli(limit)), ClaudeCli(runner=FakeCli(claude_reply()))], clock=clock)
+
+    def meanwhile(at):
+        if at == step:
+            assert b.generate_for_run(state, "H2").provider == "claude"
+
+    a_codex = FakeCli(codex_reply())
+    a = SubscriptionRouter([_pausing(CodexCli(runner=a_codex), meanwhile), ClaudeCli(runner=FakeCli(claude_reply()))],
+                           clock=clock)
+    assert a.generate_for_run(state, "H1").provider == "claude"
+    assert a_codex.order == ["login"]  # its login was checked and its call prepared, then no prompt was sent
+    assert [(c["hypothesis_id"], c["outcome"]) for c in state.provider_calls("codex")] == [("H2", "limit")]
+    assert _closed_until(state.provider_calls("codex")[0]) == reset
+
+
 # -- a real subprocess -----------------------------------------------------------------------------------------------
 
 
@@ -1302,7 +1326,7 @@ def test_property_after_failed_writes_and_overlapping_calls_each_generation_has_
             assert (c.until if c else None) == (max(ahead) if ahead else None), name
 
 
-# -- property: a closure logged while a login is checked stops the prompt -------------------------------------------
+# -- property: a closure logged while a login is checked or a call prepared stops the prompt ------------------------
 
 
 _DRAWN = {"claude": st.sampled_from(["answer", "over_gate", "closed", "limit", "error"]),
@@ -1327,19 +1351,36 @@ def _drawn_reply(name: str, kind: str, reset: datetime):
     return claude_reply(error="Internal server error", rc=1)
 
 
-class AtLogin:
-    """CLI ``name`` for one router. Its login check first runs ``during_login`` (when given), then succeeds; each
-    prompt draws its reply. Every prompt sent is recorded in ``sends`` with the resets the run's log still held for
-    ``name`` at that moment (non-empty: sent while the log closed it)."""
+def _pausing(provider, during):
+    """``provider`` running ``during(step)`` as it prepares its call: before it builds its arguments (Codex writes
+    the schema file then) and before it builds the prompt, both after its login check."""
+    args, stdin = provider._args, provider._stdin
 
-    def __init__(self, name, router, data, state, clock, sends, during_login=None):
+    def _args(request, folder):
+        during("arguments")
+        return args(request, folder)
+
+    def _stdin(request):
+        during("prompt")
+        return stdin(request)
+
+    provider._args, provider._stdin = _args, _stdin
+    return provider
+
+
+class DrawnCli:
+    """CLI ``name`` for one router. Its login check first runs ``during("login")`` (when given), then succeeds;
+    each prompt draws its reply. Every prompt sent is recorded in ``sends`` with the resets the run's log still held
+    for ``name`` at that moment (non-empty: sent while the log closed it)."""
+
+    def __init__(self, name, router, data, state, clock, sends, during=None):
         self.name, self.router, self.data, self.state, self.clock = name, router, data, state, clock
-        self.sends, self.during_login = sends, during_login
+        self.sends, self.during = sends, during
 
     def __call__(self, argv, stdin, cwd, env, timeout):
         if _is_login(argv):
-            if self.during_login is not None:
-                self.during_login()
+            if self.during is not None:
+                self.during("login")
             return CODEX_LOGIN_OK if self.name == "codex" else CLAUDE_LOGIN_OK
         now = self.clock()
         self.sends.append((self.router, self.name, _log_closes(self.state, self.name, now)))
@@ -1351,28 +1392,30 @@ class AtLogin:
 
 @hyp_settings(max_examples=150, deadline=None, suppress_health_check=[HealthCheck.too_slow])
 @given(data=st.data(), requests=st.integers(1, 6))
-def test_property_no_prompt_is_sent_while_the_log_closes_its_provider_even_one_closed_during_the_login_check(
+def test_property_no_prompt_is_sent_while_the_log_closes_its_provider_even_one_closed_since_it_was_chosen(
         data, requests):
-    """Two routers with Claude and Codex CLIs answer requests on the same run. While the first router checks a
-    CLI's login, the second may make a whole request, whose reply may put Claude over the gate, close its window, or
-    hit a limit of either. No router sends a prompt to a provider while the run's log closes it. Sends are checked
-    after the routers ran, outside the blocks that suppress their errors."""
+    """Two routers with Claude and Codex CLIs, in a drawn order, answer requests on the same run. While the first
+    router checks a CLI's login or prepares its call (its arguments, its prompt), the second may make a whole
+    request, whose reply may put Claude over the gate, close its window, or hit a limit of either. No router sends a
+    prompt to a provider while the run's log closes it. Sends are checked after the routers ran, outside the blocks
+    that suppress their errors."""
     clock, sends = Clock(), []
+    names = data.draw(st.permutations(["claude", "codex"]), label="order")
+    cli = {"claude": ClaudeCli, "codex": CodexCli}
     with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as td:
         state = RunState.open(_config(), td)
 
-        def meanwhile():
-            if data.draw(st.booleans(), label="request during the login check"):
+        def meanwhile(step):
+            if data.draw(st.booleans(), label=f"request during the {step} step"):
                 with contextlib.suppress(Exception):
                     second.generate_for_run(state, "H1", attempt=data.draw(st.integers(0, 3), label="attempt"),
                                             grid=ONE)
 
-        second = SubscriptionRouter([ClaudeCli(runner=AtLogin("claude", "second", data, state, clock, sends)),
-                                     CodexCli(runner=AtLogin("codex", "second", data, state, clock, sends))],
+        second = SubscriptionRouter([cli[n](runner=DrawnCli(n, "second", data, state, clock, sends)) for n in names],
                                     clock=clock)
-        first = SubscriptionRouter([ClaudeCli(runner=AtLogin("claude", "first", data, state, clock, sends, meanwhile)),
-                                    CodexCli(runner=AtLogin("codex", "first", data, state, clock, sends, meanwhile))],
-                                   clock=clock)
+        first = SubscriptionRouter(
+            [_pausing(cli[n](runner=DrawnCli(n, "first", data, state, clock, sends, meanwhile)), meanwhile)
+             for n in names], clock=clock)
         for _ in range(requests):
             clock.advance(minutes=data.draw(st.sampled_from([0, 0, 45, 150]), label="minutes"))
             with contextlib.suppress(Exception):
