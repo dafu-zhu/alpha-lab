@@ -283,6 +283,11 @@ One run = a budgeted batch of hypotheses.
    - id, statement, economic mechanism, citation;
    - BRAIN fields, expected sign, horizon;
    - template family, variant budget.
+
+   Cards are stored with their run (`alphalab.search.run_state`, private: `alphalab/search/runs/<run_id>/run.db`):
+   the snapshot id with a fingerprint per input field, the base settings, the run budget, and one checkpoint per
+   trial (expression, settings, snapshot identity, status, result). A stopped run resumes without repeating a
+   finished trial or charging one twice, and a run folder reopened under another configuration is refused.
 3. **Generation**: an LLM writes the base BRAIN expression from the card, restricted to the operators *this account*
    can use and to field ids. The operator list comes from BRAIN's read-only `GET /operators`, exported with the
    catalog; that is the same approval as the catalog export. A parser and unit check reject invalid expressions
@@ -456,7 +461,7 @@ way the crowding prior learns. `alab pool record` remains for manual corrections
   calibration.
 - Normalized table schemas beyond the columns named here; partitioning; the local feature cache format.
 - ATM IV by tenor from ThetaData contract-level greeks, matched to stdopd on the Q4-2025 overlap.
-- Prompt design for generation and revision; the hypothesis-card store format.
+- Prompt design for generation and revision.
 - Report layout.
 
 ## 10. Questions for the user
