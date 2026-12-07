@@ -20,10 +20,13 @@ Before the prompt is sent, each call asks the CLI for its login under the same e
   the subscription login). Its stream must also hold an init event on the subscription login
   (``apiKeySource`` "none"), else the answer is refused; each ``rate_limit_event`` gives the usage windows'
   utilization (0 to 1), reset time and status.
-- ``CodexCli``: ``codex login status`` must print exactly "Logged in using ChatGPT" (Codex can keep a cached
-  API-key login whatever the config). The call is then ``codex exec --json --output-schema <file> -o <file>
-  --ephemeral --skip-git-repo-check --sandbox read-only --ignore-user-config --ignore-rules --color never -C
-  <folder> -``. Its stream carries no usage windows, so only its limit messages close it.
+- ``CodexCli``: ``codex -c cli_auth_credentials_store="file" login status`` must print exactly "Logged in using
+  ChatGPT" (Codex can keep a cached API-key login whatever the config). The call is then ``codex -c
+  cli_auth_credentials_store="file" exec --json --output-schema <file> -o <file> --ephemeral --skip-git-repo-check
+  --sandbox read-only --ignore-user-config --ignore-rules --color never -C <folder> -``. Both name the same
+  credential store, so the check reads the login the call will use: the call skips the user's config, where another
+  store may be chosen, and the check cannot. Its stream carries no usage windows, so only its limit messages close
+  it.
 
 After each call a provider leaves a ``CallReport`` in ``last_report`` (usage windows, token counts, exit status, a
 short redacted note). A call that gives no answer raises ``ProviderLimit`` on a limit message ("You've hit your
@@ -43,7 +46,8 @@ call):
 4. An answer that is not schema-valid or fails the candidate checks (``InvalidResponse``, ``InvalidCandidate``) is
    refused: nothing is saved, no other provider is asked, and the error propagates with the same type but a fixed
    message naming only the provider and what was wrong (``InvalidResponse.field``, or the number of failed checks),
-   since the checks' own messages quote the answer. Those go, redacted, only to the provider log.
+   and with no error chained to it, since the checks' own messages quote the answer. Those go, redacted, only to the
+   provider log.
 5. When no provider answered and every provider is closed, the run is stopped (``RunState.stop``) and
    ``ProvidersExhausted`` names the earliest known reopening. When some provider is still open (it failed, or the
    reset it gave has already passed), a ``ProviderError`` naming each failure propagates and the run goes on.
@@ -51,8 +55,11 @@ call):
 PRIVATE: every call (provider, outcome, usage windows, tokens, cost, the gate after it, a redacted note) and the stop
 go to the run's provider log (``RunState.record_provider_call``), which lives with the run's private records. An
 accepted generation is saved together with its log entry in one transaction, and a stop with its entry, so a saved
-generation never loses the closure its call reported. A router restores, per provider, the closure of its latest
-log entry when that reset is still ahead, so a resumed run does not ask a closed provider. Exception messages name
+generation never loses the closure its call reported. When an overlapping call (another router on the run) already
+saved the same answer, the later call's entry is logged as ``duplicate``, so a saved generation has one ``accepted``
+entry. Before asking each provider a router reads the log and closes each provider until the latest reset still
+ahead that any of its entries gave, so neither a resumed run nor an overlapping router asks a provider another call
+closed, whatever order the calls were logged in. Exception messages name
 the provider and what happened, never what a CLI printed or a provider answered; a note keeps at most
 ``NOTE_CHARS`` of it, with anything that looks like a key or token replaced.
 """
@@ -97,6 +104,10 @@ NOTE_CHARS = 300  # what a log note keeps of a CLI's output
 SUBSCRIPTION_LOGIN = "none"  # Claude's apiKeySource when the session uses the subscription login, not an API key
 CLAUDE_LOGIN = {"loggedIn": True, "authMethod": "claude.ai", "apiProvider": "firstParty"}  # claude auth status --json
 CODEX_LOGIN = "Logged in using ChatGPT"  # codex login status, the whole output
+# The credential store both Codex commands read, named on both: `exec --ignore-user-config` skips a store chosen in
+# the user's config, which `login status` (no such flag) would read, so the check could see one login and the call
+# use another. "file" is Codex's default store, $CODEX_HOME/auth.json.
+CODEX_AUTH_STORE = ("-c", 'cli_auth_credentials_store="file"')
 NOT_SUBSCRIPTION = "is not on the subscription login (a call could bill an API key)"
 SYSTEM_PROMPT = ("You write WorldQuant BRAIN FASTEXPR expressions for research hypotheses. Answer with the requested "
                  "JSON object only.")
@@ -539,13 +550,13 @@ class CodexCli(_CliProvider):
     def _args(self, request: GenerationRequest, folder: Path) -> list[str]:
         schema = folder / "schema.json"
         schema.write_text(json.dumps(request.schema), encoding="utf-8")
-        args = ["exec", "--json", "--output-schema", str(schema), "-o", str(folder / "answer.json"), "--ephemeral",
-                "--skip-git-repo-check", "--sandbox", "read-only", "--ignore-user-config", "--ignore-rules",
-                "--color", "never", "-C", str(folder)]
+        args = [*CODEX_AUTH_STORE, "exec", "--json", "--output-schema", str(schema), "-o", str(folder / "answer.json"),
+                "--ephemeral", "--skip-git-repo-check", "--sandbox", "read-only", "--ignore-user-config",
+                "--ignore-rules", "--color", "never", "-C", str(folder)]
         return args + (["-m", self.model] if self.model else []) + ["-"]
 
     def _login_args(self) -> list[str]:
-        return ["login", "status"]
+        return [*CODEX_AUTH_STORE, "login", "status"]  # the store the call reads, whatever the user's config says
 
     def _login_ok(self, result: CliResult) -> tuple[bool, str]:
         text = "\n".join(t.strip() for t in (result.stdout, result.stderr) if t.strip())
@@ -639,7 +650,6 @@ class SubscriptionRouter:
         self.gate = float(gate)
         self.clock = clock or _now
         self._closed: dict[str, Closure] = {}
-        self._restored: set[Path] = set()
 
     def closure(self, name: str) -> Closure | None:
         """Why and until when provider ``name`` is closed, or None when it is open (a closure whose time has come is
@@ -655,17 +665,17 @@ class SubscriptionRouter:
         self._closed[name] = closure if old is None else _later(old, closure)
 
     def restore(self, state: RunState) -> None:
-        """Once per run: close each provider whose latest entry in the run's provider log closed it until a time
-        still ahead."""
-        if state.path in self._restored:
-            return
-        self._restored.add(state.path)
-        latest = {call["provider"]: call["detail"] for call in state.provider_calls()}
-        for p in self.providers:
-            detail = latest.get(p.name) or {}
+        """Close each provider until the latest time still ahead that any entry in the run's provider log closed it
+        to. Every entry counts, not only the last: overlapping calls (another router on the run) log in the order
+        they finish, so a later entry may not have seen a window an earlier one did."""
+        names = {p.name for p in self.providers}
+        now = self.clock()
+        for call in state.provider_calls():
+            detail = call["detail"] if isinstance(call["detail"], Mapping) else {}
             until = _utc(detail.get("closed_until"))
-            if until is not None and until > self.clock():
-                self._close(p.name, Closure(until, _word(detail.get("reason"), 200) or "closed earlier in this run"))
+            if call["provider"] in names and until is not None and until > now:
+                self._close(call["provider"],
+                            Closure(until, _word(detail.get("reason"), 200) or "closed earlier in this run"))
 
     def generate_for_run(
         self,
@@ -695,13 +705,14 @@ class SubscriptionRouter:
         request = build_request(state.config.hypothesis(hypothesis_id), state.config.snapshot.fields,
                                 catalog=catalog, operators=operators, extra_fields=extra_fields, grid=grid,
                                 feedback=feedback)
-        self.restore(state)
         failures: list[ProviderError] = []
         for p in self.providers:
+            self.restore(state)  # before each provider: another router on the run may have closed it meanwhile
             if self.closure(p.name) is not None:
                 continue
             if hasattr(p, "last_report"):
                 p.last_report = None
+            refusal: InvalidResponse | InvalidCandidate | None = None
             try:
                 gen = generate(request, p, state.config.settings, state.config.snapshot, limit=limit,
                                attempt=attempt)
@@ -713,13 +724,16 @@ class SubscriptionRouter:
                 continue
             except (InvalidResponse, InvalidCandidate) as e:
                 outcome = "invalid_response" if isinstance(e, InvalidResponse) else "invalid_candidate"
-                self._log(state, p, hypothesis_id, attempt, outcome, e)
-                raise refused(p.name, e) from None
+                detail, refusal = self._gate(p, e), refused(p.name, e)
             except BaseException as e:
                 self._log(state, p, hypothesis_id, attempt, "error", e)
                 raise
+            if refusal is not None:  # logged and raised after the except block has ended, so neither the refusal
+                # nor a failed write of its entry carries the checks' error (which quotes the answer) as __context__
+                state.record_provider_call(hypothesis_id, attempt, p.name, outcome, detail)
+                raise refusal
             call = ProviderCall(hypothesis_id, attempt, p.name, "accepted", self._gate(p))
-            try:
+            try:  # "duplicate" instead when an overlapping call already saved the same answer
                 state.save_generation(hypothesis_id, attempt, gen.provider, gen.to_dict(), call=call)
             except BaseException as e:  # not saved: still log the call and its closure when the log can be written
                 with contextlib.suppress(Exception):

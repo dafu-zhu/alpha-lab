@@ -61,7 +61,7 @@ import sqlite3
 import tempfile
 from collections.abc import Callable, Iterator, Mapping
 from contextlib import closing, contextmanager
-from dataclasses import asdict, dataclass, is_dataclass
+from dataclasses import asdict, dataclass, is_dataclass, replace
 from dataclasses import fields as dc_fields
 from datetime import datetime, timezone
 from pathlib import Path
@@ -73,6 +73,7 @@ SCHEMA_VERSION = 1
 RUNS_PREFIX = "alphalab/search/runs"  # lake key prefix (and mirror folder) of the run records
 VARIANT_SETTINGS = ("decay", "neutralization", "truncation")  # what a trial may change from the run's settings
 DEFAULT_TRIAL_CAP = 24  # trials per hypothesis (design spec, search loop step 4)
+DUPLICATE = "duplicate"  # provider log outcome of a call whose answer an overlapping call had already saved
 _ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,127}")
 
 _SCHEMA = """
@@ -569,12 +570,14 @@ class RunState:
     # -- generations -----------------------------------------------------------------------------------------------
 
     def save_generation(self, hypothesis_id: str, attempt: int, provider: str, record: Mapping[str, Any], *,
-                        call: ProviderCall | None = None) -> None:
+                        call: ProviderCall | None = None) -> bool:
         """Save the generation ``attempt`` (0: the base, then revisions) of ``hypothesis_id``: the provider's name and
         the generator's JSON-serializable ``record``. Written once: the same record again is a no-op, a different one
         raises ``RunStateError``; a finished run raises ``RunClosed``. ``call``, the provider log entry of the call
         that produced it (same hypothesis, attempt and provider), is appended in the same transaction: both are
-        written or neither."""
+        written or neither. When the same record was already saved (an overlapping call gave the same answer), the
+        entry is appended with outcome ``duplicate`` instead, so a generation has one entry of the call that saved
+        it. Returns whether this call saved the record."""
         self.config.hypothesis(hypothesis_id)
         _check_attempt(attempt)
         if not isinstance(provider, str) or not provider.strip():
@@ -599,9 +602,10 @@ class RunState:
                 c.execute("INSERT INTO generations (hypothesis_id, attempt, provider, record, created_at) VALUES "
                           "(?,?,?,?,?)", (hypothesis_id, attempt, provider, body, now))
             if call is not None:
-                self._insert_call(c, call, now)
+                self._insert_call(c, call if row is None else replace(call, outcome=DUPLICATE), now)
             if row is None or call is not None:  # the same record again, alone, changes nothing
                 c.execute("UPDATE run SET updated_at=?", (now,))
+        return row is None
 
     def generation(self, hypothesis_id: str, attempt: int = 0) -> dict | None:
         """The saved record of generation ``attempt`` of ``hypothesis_id``, or None."""
