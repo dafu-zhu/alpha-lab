@@ -301,6 +301,18 @@ One run = a budgeted batch of hypotheses.
    - neutralization from {MARKET, INDUSTRY, SUBINDUSTRY}.
 
    Every variant tried is counted against the card.
+
+   Steps 3 and 4 live in `alphalab.search.generation`. A provider answers a structured request with one JSON
+   object: an expression whose main lookback is written as `WINDOW`, the base window, a rationale and the expected
+   sign. The answer is checked at every grid window (BRAIN syntax, operators, fields, a dry run through the DSL).
+   Look-ahead is refused in every branch, whatever the data: each lookback and offset must be a fixed whole number,
+   at least 0, worked out exactly as the evaluator does, and no operator may be renamed. As a second guard, values
+   on earlier sessions of the dry run must not change when later sessions are added.
+   Variants run nearest-first from the base, duplicates count once, and the list stops at the card's trial cap and
+   never above 24; a grid may only narrow the approved values.
+   Each candidate keeps its rationale, sign and citation. The generation is saved with the run, so a resumed run
+   does not ask the provider again. The first cards come from a few published ideas (price, volume, fundamentals)
+   whose generic inputs a private local file binds to field ids.
 5. **Screening**, cheap to expensive, in BRAIN's status order: weight → correlation vs pool → IS ladder → fitness →
    sub-universe (TOP1000/TOP500) → turnover.
 6. **Robustness gates**, all required:
