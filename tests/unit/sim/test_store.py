@@ -1,9 +1,15 @@
-from datetime import date
+import tempfile
+from datetime import date, timedelta
+from pathlib import Path
 
 import polars as pl
 import pytest
+from hypothesis import HealthCheck, given, settings
+from hypothesis import strategies as st
 
-from alphalab.sim.store import FeatureStore
+from alphalab.build.universe import UniverseRule
+from alphalab.sim.store import FeatureStore, InputChanged
+from tests.unit.sim.conftest import FakeLake
 from tests.unit.sim.conftest import put_field as _put
 from tests.unit.sim.conftest import put_universe as _universe
 from tests.unit.sim.conftest import write_calendar
@@ -304,6 +310,356 @@ def test_topsp500_two_missing_years_in_a_row_raise(root):
         FeatureStore(root).universe("TOPSP500", D[0], D[3])
 
 
+_DAYS = [date(2020, 12, 26) + timedelta(days=i) for i in range(14)]  # 2020-12-26 -> 2021-01-08
+_CALENDARS = st.sets(st.sampled_from(_DAYS), min_size=2).filter(lambda c: {d.year for d in c} == {2020, 2021})
+# window bounds: around the sessions, or in a year without sessions or member files before or after them
+_BOUNDS = (date(2018, 6, 1), date(2019, 12, 31), *_DAYS, date(2021, 12, 31), date(2022, 6, 30), date(2023, 12, 31))
+
+
+@settings(max_examples=250, deadline=None, suppress_health_check=[HealthCheck.too_slow])
+@given(cal=_CALENDARS, bounds=st.tuples(st.sampled_from(_BOUNDS), st.sampled_from(_BOUNDS)),
+       cover=st.sampled_from(_DAYS))
+def test_topsp500_coverage_is_checked_through_the_windows_last_session(cal, bounds, cover):
+    """Whatever the calendar, the window and the source's coverage end (each drawn on its own): the TOPSP500 mask is
+    refused exactly when a session of the window lies after the coverage end; a window end date after its last
+    session (a weekend, a holiday, SELECTION_END) is not a session and needs no coverage (ENG-350). Years of the
+    window without a session need no member list either, before or after the sessions (ENG-358)."""
+    (lo, hi), days = sorted(bounds), sorted(cal)
+    inside = [d for d in days if lo <= d <= hi]
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        write_calendar(root, days)
+        _universe(root, "top3000", [(d, 1) for d in days])
+        _sp500(root, cover=str(cover), rows=[(d, 1) for d in days])
+        try:
+            m = FeatureStore(root).universe("TOPSP500", lo, hi)
+        except ValueError as e:
+            assert inside and inside[-1] > cover, e
+            assert f"last session is {inside[-1]}" in str(e) and f"through {cover}" in str(e)
+        else:
+            assert not inside or inside[-1] <= cover
+            assert m["date"].to_list() == inside  # no session, no column
+            assert not inside or m["1"].to_list() == [True] * len(inside)
+
+
+@settings(max_examples=200, deadline=None, suppress_health_check=[HealthCheck.too_slow])
+@given(cal=_CALENDARS, rows=st.dictionaries(st.sampled_from(_DAYS), st.sampled_from(("both", "sec2", "none"))),
+       lo=st.sampled_from(_DAYS), span=st.integers(0, 13))
+def test_last_valued_is_the_last_calendar_session_with_a_value(cal, rows, lo, span):
+    """Calendar dates and data dates drawn on their own: ``last_valued`` is the last calendar session in the window on
+    which any security has a value, also one outside the universes (TOP3000 holds only security 1 here), and None
+    when there is none. A row dated off the calendar, or holding only nulls, never counts (ENG-350)."""
+    hi, days = lo + timedelta(days=span), sorted(cal)
+    value = {"both": (1.0, 2.0), "sec2": (None, 2.0), "none": (None, None)}
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        write_calendar(root, days)
+        _universe(root, "top3000", [(d, 1) for d in days])
+        _put(root, "returns", [(d, s, v) for d, kind in rows.items() for s, v in zip((1, 2), value[kind])])
+        want = max((d for d in days if lo <= d <= hi and rows.get(d, "none") != "none"), default=None)
+        assert FeatureStore(root).last_valued("returns", lo, hi) == want
+
+
+@settings(max_examples=150, deadline=None, suppress_health_check=[HealthCheck.too_slow])
+@given(cal=_CALENDARS, bounds=st.tuples(st.sampled_from(_BOUNDS), st.sampled_from(_BOUNDS)),
+       empty=st.dictionaries(st.sampled_from((2018, 2019, 2022, 2023)),
+                             st.sampled_from(("other_members", "other_rule", "unreadable"))))
+def test_a_year_without_a_session_is_never_read(cal, bounds, empty):
+    """Sessions only in 2020-2021; years of the window around them may hold TOP3000, TOP1000 and field files with
+    other securities, under another ranking rule, or unreadable bytes. Every read of the window (its columns, a
+    universe mask with its rule check, a field, its kind, its last value) gives what the window clipped to its
+    sessions gives: a year without a session is never opened (ENG-394)."""
+    (lo, hi), days = sorted(bounds), sorted(cal)
+    inside = [d for d in days if lo <= d <= hi]
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        write_calendar(root, days)
+        _universe(root, "top3000", [(d, 1) for d in days] + [(d, 2) for d in days[1:]])
+        _universe(root, "top1000", [(d, 1) for d in days])
+        _put(root, "close", [(d, s, 10.0 * s + i) for i, d in enumerate(days) for s in (1, 2)])
+        for y, how in empty.items():
+            day = date(y, 6, 1)
+            if how == "unreadable":
+                for f in ("universe/top3000", "universe/top1000", "features/close"):
+                    (root / f / f"year={y}.parquet").write_bytes(b"not a parquet file")
+            else:
+                rule = UniverseRule(lookback=99) if how == "other_rule" else UniverseRule()
+                _universe(root, "top3000", [(day, 9)], rule=rule)
+                _universe(root, "top1000", [(day, 9)], rule=rule)
+                _put(root, "close", [(day, 9, 99.0)])
+        s = FeatureStore(root)
+
+        def reads(a, b):
+            return (s.columns(a, b), s.universe("TOP1000", a, b, rule=UniverseRule()).rows(),
+                    s.universe("TOP3000", a, b, rule=UniverseRule()).rows(), s.load("close", a, b).rows(),
+                    s.kind("close", a, b), s.last_valued("close", a, b))
+
+        got = reads(lo, hi)
+        if inside:
+            assert got == reads(inside[0], inside[-1])
+        else:
+            assert got[0] == [] and got[1] == got[3] == [] and got[4:] == ("MATRIX", None)
+
+
+_KINDS = ("matrix", "vector", "no_security", "absent")
+_METAS = ("absent", "MATRIX", "VECTOR", "no_kind")
+
+
+@settings(max_examples=200, deadline=None, suppress_health_check=[HealthCheck.too_slow])
+@given(files=st.tuples(*[st.sampled_from(_KINDS)] * 3), metas=st.tuples(*[st.sampled_from(_METAS)] * 3),
+       bounds=st.tuples(st.sampled_from(range(3)), st.sampled_from(range(3))), in_s3=st.booleans(),
+       cal_years=st.sets(st.sampled_from((2020, 2021, 2022)), min_size=1))
+def test_a_windows_kind_comes_from_the_year_files_it_reads(files, metas, bounds, in_s3, cal_years):
+    """Per year (2020-2022), the year file holds list columns, numbers, no security or is absent, the meta JSON
+    records VECTOR, MATRIX, nothing or is absent, and the calendar has a session or not, each drawn on its own; the
+    files may be in S3 (read through a mirror) or local. ``kind`` on a window is VECTOR exactly when the first year
+    file holding a security, among the window's years with a session, has list columns: no meta JSON, no year
+    outside the window and no year without a session decides it (ENG-358, ENG-394)."""
+    import json
+
+    years = (2020, 2021, 2022)
+    with tempfile.TemporaryDirectory() as tmp:
+        tmp = Path(tmp)
+        src = tmp / "src"
+        for y, kind, meta in zip(years, files, metas):
+            d = src / "features" / "x"
+            d.mkdir(parents=True, exist_ok=True)
+            day = date(y, 6, 1)
+            if kind == "vector":
+                pl.DataFrame({"date": [day], "1": pl.Series([[1.0, 2.0]], dtype=pl.List(pl.Float64))}).write_parquet(
+                    d / f"year={y}.parquet")
+            elif kind == "matrix":
+                pl.DataFrame({"date": [day], "1": [1.0]}).write_parquet(d / f"year={y}.parquet")
+            elif kind == "no_security":
+                pl.DataFrame({"date": [day]}).write_parquet(d / f"year={y}.parquet")
+            if meta != "absent":
+                (d / f"year={y}.meta.json").write_text(json.dumps({} if meta == "no_kind" else {"kind": meta}))
+        if in_s3:
+            remote = {f"alphalab/{p.relative_to(src).as_posix()}": (p.read_bytes(), f"e{i}")
+                      for i, p in enumerate(sorted(src.rglob("*.*")))}
+            lake = FakeLake(tmp / "lake", remote)
+            s = FeatureStore(lake.local_path("alphalab"), lake)
+        else:
+            s = FeatureStore(src)
+        write_calendar(s.root, sorted(date(y, 6, 1) for y in cal_years))
+        lo, hi = sorted(bounds)
+        held = [k for y, k in zip(years[lo:hi + 1], files[lo:hi + 1]) if k in ("matrix", "vector") and y in cal_years]
+        want = "VECTOR" if held and held[0] == "vector" else "MATRIX"
+        assert s.kind("x", date(years[lo], 1, 1), date(years[hi], 12, 31)) == want
+
+
 def test_with_universes_accepts_topsp500_without_coverage_meta(root):
     view = FeatureStore(root).with_universes({"TOPSP500": _members([(d, 1) for d in D])})
     assert view.universe("TOPSP500", D[0], D[3])["1"].to_list() == [True] * 4
+
+
+# --- the files behind a read, with fingerprints (search snapshots) ---
+def _frame_bytes(tmp_path, day, value):
+    p = tmp_path / f"v{day}-{value}.parquet"
+    pl.DataFrame({"date": [day], "1": [value]}).write_parquet(p)
+    return p.read_bytes()
+
+
+def _parquet_bytes(tmp_path, value):
+    return _frame_bytes(tmp_path, date(2021, 1, 4), value)
+
+
+def test_year_files_local_only_are_hashed(root):
+    s = FeatureStore(root)
+    files = s.year_files("close")
+    assert list(files) == [2020, 2021] and all(fp.startswith("sha1:") for fp in files.values())
+    assert FeatureStore(root).year_files("close") == files  # same bytes, same fingerprint
+    _put(root, "close", [(D[2], 1, 99.0)])  # 2021 rebuilt
+    again = FeatureStore(root).year_files("close")
+    assert again[2020] == files[2020] and again[2021] != files[2021]
+    assert s.year_files("nope") == {}
+
+
+def test_year_files_with_client_use_s3_etags_and_replace_stale_copies(tmp_path):
+    new, old = _parquet_bytes(tmp_path, 2.0), _parquet_bytes(tmp_path, 1.0)
+    remote = {f"alphalab/features/x/year={y}.parquet": (new, f"e{y}") for y in (2021, 2022)}
+    lake = FakeLake(tmp_path / "lake", remote)
+    feats = lake.local_path("alphalab/features/x")
+    feats.mkdir(parents=True)
+    (feats / "year=2020.parquet").write_bytes(old)  # local-only: no ETag recorded
+    (feats / "year=2021.parquet").write_bytes(old)  # a stale mirror copy
+    (feats / "year=2021.parquet.etag").write_text("e-old")
+    (feats / "year=2022.parquet").write_bytes(new)  # current
+    (feats / "year=2022.parquet.etag").write_text("e2022")
+    s = FeatureStore(lake.local_path("alphalab"), lake)
+    assert s._year("x", 2021)[2][0, 0] == 1.0  # no listing yet: the stale copy is read (and cached)
+    files = s.year_files("x")
+    assert files[2020].startswith("sha1:") and (files[2021], files[2022]) == ("e2021", "e2022")
+    assert s._year("x", 2021)[2][0, 0] == 2.0  # the listing dropped the cache; the stale copy is downloaded again
+    assert (feats / "year=2021.parquet.etag").read_text() == "e2021"
+    assert s._year("x", 2022)[2][0, 0] == 2.0 and s._year("x", 2020)[2][0, 0] == 1.0  # current, local-only
+    assert lake.mirrored == ["alphalab/features/x/year=2021."]
+    s.year_files("x"), s.year_files("y")
+    assert lake.listed.count("alphalab/features/") == 1  # one S3 listing of the feature files per store
+
+
+_STATES = ("absent", "current", "stale", "local_only")
+
+
+@settings(max_examples=80, deadline=None, suppress_health_check=[HealthCheck.too_slow])
+@given(st.tuples(st.sampled_from(_STATES), st.sampled_from(_STATES)), st.booleans(),
+       st.sampled_from(("sync", "other_field", "same_field")), st.tuples(st.booleans(), st.booleans()))
+def test_after_the_listing_every_read_is_the_object_fingerprinted(states, read_before, listing_by, in_s3):
+    """Whatever the mirror holds per year (nothing, the current copy, a stale copy, a local-only file), whether S3
+    still holds the year's object or it was deleted (``in_s3``), whatever was read before and however the S3 listing
+    was taken: from then on ``load`` returns what ``year_files`` fingerprints, S3's object for an ETag and the local
+    file for a local-only hash, whether read before or after the fingerprints. The mirror copy of a deleted object is
+    dropped, not read: a warm mirror reads what a fresh one would (ENG-350)."""
+    with tempfile.TemporaryDirectory() as tmp:
+        tmp = Path(tmp)
+        days = [date(2020, 12, 31), date(2021, 1, 4)]
+        put = {y: (lambda v, d=d: _frame_bytes(tmp, d, v)) for y, d in zip((2020, 2021), days)}
+        remote = {f"alphalab/features/x/year={y}.parquet": (put[y](float(y)), f"e{y}")
+                  for y, held in zip((2020, 2021), in_s3) if held}
+        lake = FakeLake(tmp / "lake", remote)
+        root = lake.local_path("alphalab")
+        write_calendar(root, days)
+        _universe(root, "top3000", [(d, 1) for d in days])
+        feats = root / "features" / "x"
+        feats.mkdir(parents=True)
+        expect = {}
+        for (y, state), d, held in zip(zip((2020, 2021), states), days, in_s3):
+            p = feats / f"year={y}.parquet"
+            if state == "current":
+                p.write_bytes(put[y](float(y)))
+                p.with_name(p.name + ".etag").write_text(f"e{y}")
+            elif state == "stale":
+                p.write_bytes(put[y](-1.0))
+                p.with_name(p.name + ".etag").write_text("e-old")
+            elif state == "local_only":
+                p.write_bytes(put[y](-2.0))
+            expect[d] = -2.0 if state == "local_only" else float(y) if held else None
+        s = FeatureStore(root, lake)
+        if read_before:
+            s.load("x", days[0], days[1])
+        {"sync": s.sync, "other_field": lambda: s.year_files("y"), "same_field": lambda: s.year_files("x")}[listing_by]()
+        first = s.load("x", days[0], days[1])["1"].to_list()
+        files = s.year_files("x")
+        assert first == s.load("x", days[0], days[1])["1"].to_list() == [expect[d] for d in days]
+        for y, state, held in zip((2020, 2021), states, in_s3):
+            if state == "local_only":
+                assert files[y].startswith("sha1:")
+            elif held:
+                assert files[y] == f"e{y}"
+            else:  # deleted in S3: no year, and no copy left in the mirror
+                assert y not in files and not (feats / f"year={y}.parquet").exists()
+
+
+_CHANGES = ("none", "s3", "local")
+
+
+@settings(max_examples=100, deadline=None, suppress_health_check=[HealthCheck.too_slow])
+@given(st.tuples(st.sampled_from(_STATES), st.sampled_from(_STATES)),
+       st.tuples(st.sampled_from(_CHANGES), st.sampled_from(_CHANGES)), st.booleans(), st.booleans(), st.booleans())
+def test_a_read_is_of_the_fingerprinted_object_or_raises(states, changes, sync_first, read_before, rebuilt):
+    """``year_files`` fingerprints a field; before that the store may have taken its S3 listing (``sync_first``) and
+    read the field (``read_before``), and the 2020 file may have been rebuilt locally after that read (``rebuilt``:
+    rewritten without an ETag, as a local build does). After the fingerprint, each year's S3 object may be replaced
+    (``s3``) or its local file rebuilt (``local``).
+
+    A read then returns exactly the fingerprinted objects, never data cached from an earlier object, or raises
+    ``InputChanged``, never other data. It raises exactly when a year it reads is no longer its fingerprinted object:
+    a local rebuild, or a new S3 object for a year not held locally when fingerprinted (absent or a stale copy). A
+    current mirror copy and a local-only file are still the fingerprinted objects after S3 changes."""
+    with tempfile.TemporaryDirectory() as tmp:
+        tmp = Path(tmp)
+        days = [date(2020, 12, 31), date(2021, 1, 4)]
+        put = {y: (lambda v, d=d: _frame_bytes(tmp, d, v)) for y, d in zip((2020, 2021), days)}
+        key = {y: f"alphalab/features/x/year={y}.parquet" for y in (2020, 2021)}
+        lake = FakeLake(tmp / "lake", {key[y]: (put[y](float(y)), f"e{y}") for y in (2020, 2021)})
+        root = lake.local_path("alphalab")
+        write_calendar(root, days)
+        _universe(root, "top3000", [(d, 1) for d in days])
+        feats = root / "features" / "x"
+        feats.mkdir(parents=True)
+        value = {2020: 2020.0, 2021: 2021.0}  # what each year holds when fingerprinted
+        for y, state in zip((2020, 2021), states):
+            p = feats / f"year={y}.parquet"
+            if state == "current":
+                p.write_bytes(lake.remote[key[y]][0])
+                p.with_name(p.name + ".etag").write_text(f"e{y}")
+            elif state == "stale":
+                p.write_bytes(put[y](-1.0))
+                p.with_name(p.name + ".etag").write_text("e-old")
+            elif state == "local_only":
+                p.write_bytes(put[y](-2.0))
+                value[y] = -2.0
+        s = FeatureStore(root, lake)
+        if sync_first:
+            s.sync()
+        if read_before:  # mirrors the absent years; with the listing taken, it replaces the stale copies too
+            s.load("x", days[0], days[1])
+            states = tuple("current" if st_ == "absent" or (st_ == "stale" and sync_first) else st_ for st_ in states)
+        if rebuilt:
+            p = feats / "year=2020.parquet"
+            p.write_bytes(put[2020](55.0))
+            p.with_name(p.name + ".etag").unlink(missing_ok=True)
+            states, value[2020] = ("local_only", states[1]), 55.0
+        s.year_files("x")
+        for y, change in zip((2020, 2021), changes):
+            p = feats / f"year={y}.parquet"
+            if change == "s3":
+                lake.remote[key[y]] = (put[y](99.0), "e-changed")
+            elif change == "local":
+                p.write_bytes(put[y](77.0))
+                p.with_name(p.name + ".etag").unlink(missing_ok=True)
+        broken = any(c == "local" or (c == "s3" and st_ in ("absent", "stale")) for st_, c in zip(states, changes))
+        try:
+            got = s.load("x", days[0], days[1])["1"].to_list()
+        except InputChanged:
+            assert broken
+        else:
+            assert not broken and got == [value[2020], value[2021]]
+
+
+def test_calendar_or_universe_changed_after_its_fingerprint_is_not_read(root):
+    s = FeatureStore(root)
+    s.calendar_fingerprint()
+    write_calendar(root, D[:3])
+    with pytest.raises(InputChanged, match="master/calendar.parquet"):
+        s.sessions(D[0], D[3])
+    s = FeatureStore(root)
+    assert list(s.universe_files("TOP3000")) == [2020, 2021]
+    _universe(root, "top3000", [(D[0], 1)])  # rewrites the 2020 member file
+    with pytest.raises(InputChanged, match="universe/top3000/year=2020"):
+        s.universe("TOP3000", D[0], D[3])
+    (root / "universe" / "top3000" / "year=2021.parquet").unlink()
+    s = FeatureStore(root)
+    s.universe_files("TOP3000")
+    assert s.universe("TOP3000", D[0], D[1])["1"].to_list() == [True, False]  # unchanged 2020: read as before
+
+
+def test_universe_files_and_their_rule(root):
+    s = FeatureStore(root)
+    files = s.universe_files("top3000", rule=UniverseRule())
+    assert list(files) == [2020, 2021] and all(fp.startswith("sha1:") for fp in files.values())
+    with pytest.raises(ValueError, match="TOP3000 year=2020"):
+        s.universe_files("TOP3000", rule=UniverseRule(lookback=99))
+    assert s.universe_files("TOP500") == {}
+    with pytest.raises(KeyError):
+        s.universe_files("TOP7")
+
+
+def test_sync_refreshes_calendar_and_universes_from_s3(root, tmp_path):
+    s = FeatureStore(root)
+    s.sync(["TOP3000"])  # no client: nothing to do
+    assert s.sessions(D[0], D[3]).tolist() == D
+    with pytest.raises(KeyError):
+        s.sync(["TOP7"])
+
+    cal = tmp_path / "cal.parquet"
+    pl.DataFrame({"date": D[:2], "source": "x"}).write_parquet(cal)
+    lake = FakeLake(tmp_path / "lake", {"alphalab/master/calendar.parquet": (cal.read_bytes(), "c1")})
+    s = FeatureStore(lake.local_path("alphalab"), lake)
+    s.sync(["top1000"])
+    assert lake.mirrored == ["alphalab/master/calendar.parquet", "alphalab/universe/top1000/"]
+    assert s.sessions(D[0], D[3]).tolist() == D[:2] and s.calendar_fingerprint() == "c1"
+    pl.DataFrame({"date": D, "source": "x"}).write_parquet(cal)
+    lake.remote["alphalab/master/calendar.parquet"] = (cal.read_bytes(), "c2")
+    s.sync()
+    assert s.sessions(D[0], D[3]).tolist() == D and s.calendar_fingerprint() == "c2"  # the cached calendar is gone

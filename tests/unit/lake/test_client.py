@@ -1,11 +1,16 @@
 """Unit tests for the S3 lake client (boto3 stubbed)."""
 
+import tempfile
+from pathlib import Path
 from unittest.mock import MagicMock
 
 import pytest
 from botocore.exceptions import ClientError
+from hypothesis import HealthCheck, given, settings
+from hypothesis import strategies as st
 
 from alphalab.lake.client import KeyInfo, LakeClient, LakeWriteError
+from tests.unit.sim.conftest import FakeLake
 
 
 @pytest.fixture
@@ -221,3 +226,138 @@ def test_prune_drops_least_recently_used_first_and_keeps_pinned_and_local_only(l
     n, freed, held = lake.prune(max_gb=1000 / 1024 ** 3)  # cap 1000 bytes, 1600 held
     assert (n, freed, held) == (2, 800, 800)  # the pinned and local-only files are not candidates
     assert not old.exists() and not new.exists() and pin.exists() and loc.exists()
+
+
+# --- a warm mirror shows what a fresh one would (ENG-350) ---
+_KEYS = ("alphalab/u/a/year=2020.parquet", "alphalab/u/a/year=2020.meta.json", "alphalab/u/a/year=2021.parquet",
+         "alphalab/u/a/note.txt", "alphalab/u/a/sub/year=2020.parquet", "alphalab/u/ab/year=2020.parquet")
+_PREFIXES = ("alphalab/u/a/", "alphalab/u/a", "alphalab/u/a/year=2020.", "alphalab/u/a/year=2020.parquet",
+             # the same with another case in a folder or the partial key: S3 matches none of the keys (ENG-358)
+             "alphalab/u/A/", "alphalab/U/a/", "alphalab/u/A", "alphalab/u/AB", "alphalab/u/a/YEAR=2020.",
+             "alphalab/u/a/Year=2020.parquet", "alphalab/U/a/year=2020.")
+_S3 = ("absent", "v1", "v2")
+_MIRROR = ("absent", "copy_v1", "copy_v2", "copy_gone", "local_only")
+
+
+@settings(max_examples=300, deadline=None, suppress_health_check=[HealthCheck.too_slow])
+@given(prefix=st.sampled_from(_PREFIXES), s3=st.tuples(*[st.sampled_from(_S3)] * len(_KEYS)),
+       held=st.tuples(*[st.sampled_from(_MIRROR)] * len(_KEYS)))
+def test_mirror_leaves_the_copies_s3_holds_whatever_the_mirror_held(prefix, s3, held):
+    """Whatever S3 holds per key (nothing, one object or another) and whatever the mirror held (nothing, a copy of
+    either object, a copy of an object since deleted, a local-only file): after ``mirror(prefix)``, the copies
+    (ETag recorded) of the mirrored keys (under ``prefix`` as S3 matches it, case-sensitively, with a mirrored
+    suffix) are exactly S3's objects, as a fresh mirror's are; a copy of a deleted object is gone. Local-only files
+    of keys S3 does not hold and every file outside the mirrored keys stay as they were, also on a case-insensitive
+    file system when ``prefix`` differs from a key only in case (ENG-358)."""
+
+    def body(key, version):
+        return f"{key}:{version}".encode()
+
+    with tempfile.TemporaryDirectory() as tmp:
+        tmp = Path(tmp)
+        remote = {k: (body(k, v), f"e-{v}") for k, v in zip(_KEYS, s3) if v != "absent"}
+        warm, fresh = FakeLake(tmp / "warm", remote), FakeLake(tmp / "fresh", remote)
+        for k, state in zip(_KEYS, held):
+            if state == "absent":
+                continue
+            p = warm.local_path(k)
+            p.parent.mkdir(parents=True, exist_ok=True)
+            p.write_bytes(body(k, state.removeprefix("copy_")))
+            if state != "local_only":
+                p.with_name(p.name + ".etag").write_text(f"e-{state.removeprefix('copy_')}")
+        before = {k: (warm.local_path(k).read_bytes() if warm.local_path(k).exists() else None) for k in _KEYS}
+        warm.mirror(prefix)
+        fresh.mirror(prefix)
+
+        def copies(lake):
+            out = {}
+            for k in _KEYS:
+                p = lake.local_path(k)
+                side = p.with_name(p.name + ".etag")
+                if p.exists() and side.exists():
+                    out[k] = (p.read_bytes(), side.read_text())
+            return out
+
+        mirrored = {k for k in _KEYS if k.startswith(prefix) and k.endswith((".parquet", ".json"))}
+        want = {k: (remote[k][0], remote[k][1]) for k in mirrored if k in remote}
+        assert {k: v for k, v in copies(warm).items() if k in mirrored} == want == copies(fresh)
+        for k, state in zip(_KEYS, held):
+            p = warm.local_path(k)
+            if k not in mirrored or (state == "local_only" and k not in remote):
+                assert (p.read_bytes() if p.exists() else None) == before[k], k
+
+
+# --- S3 keys that differ only in letter case (ENG-394) ---
+def _exact(root: Path, key: str) -> Path | None:
+    """The file at ``key`` with every path part named exactly so on disk (a case-insensitive file system resolves
+    other cases too), else None."""
+    import os
+
+    base = root
+    for part in key.split("/"):
+        if not base.is_dir() or part not in os.listdir(base):
+            return None
+        base = base / part
+    return base if base.is_file() else None
+
+
+_CASE_KEYS = ("alphalab/u/abc/keep.parquet", "alphalab/u/ABC/later.parquet", "alphalab/u/Abc/other.json",
+              "alphalab/u/abc/Later.parquet", "alphalab/u/abc/later.parquet")
+_CASE_PREFIXES = ("alphalab/u/abc/", "alphalab/u/ABC/", "alphalab/u/Abc/", "alphalab/u/abc/later", "alphalab/u/a",
+                  "alphalab/u/A")
+
+
+@settings(max_examples=300, deadline=None, suppress_health_check=[HealthCheck.too_slow])
+@given(keys=st.sets(st.sampled_from(_CASE_KEYS), min_size=1), order=st.lists(st.sampled_from(_CASE_PREFIXES),
+                                                                              min_size=1, max_size=5))
+def test_mirroring_keys_that_differ_only_in_case_never_merges_or_drops_them(keys, order):
+    """S3 holds keys that differ only in letter case; prefixes (in any case) are mirrored in any order. Each
+    ``mirror`` either refuses with ``LakeKeyCollision`` before changing anything, or leaves every listed key's
+    object at exactly its key (every path part named so on disk). A key once mirrored keeps its copy whatever is
+    mirrored later, as S3 still holds it. A case-sensitive file system never refuses (ENG-394)."""
+    from alphalab.lake.client import LakeKeyCollision
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp) / "m"
+        remote = {k: (k.encode(), f"e{i}") for i, k in enumerate(sorted(keys))}
+        lake = FakeLake(root, remote)
+        root.mkdir()
+        case_blind = (root.parent / "M").exists()  # the file system ignores letter case
+        held: set[str] = set()
+        for prefix in order:
+            before = {k: _exact(root, k).read_bytes() for k in held}
+            try:
+                lake.mirror(prefix)
+            except LakeKeyCollision:
+                assert case_blind
+                assert {k: _exact(root, k).read_bytes() for k in held} == before  # nothing changed
+                continue
+            for k in (k for k in remote if k.startswith(prefix)):
+                f = _exact(root, k)
+                assert f is not None and f.read_bytes() == remote[k][0], k
+                held.add(k)
+            for k in held:
+                f = _exact(root, k)
+                assert f is not None and f.read_bytes() == remote[k][0], k
+
+
+def test_a_key_differing_only_in_case_is_refused_not_merged(lake, s3, tmp_path):
+    """The reported case: after ``alphalab/u/abc/keep.parquet``, ``alphalab/u/ABC/later.parquet`` would land in the
+    same folder on Windows, where refreshing the lowercase prefix then dropped it (ENG-394)."""
+    from alphalab.lake.client import LakeKeyCollision
+
+    def listing(prefix):
+        objs = {"alphalab/u/abc/keep.parquet": 1, "alphalab/u/ABC/later.parquet": 1}
+        return [{"Contents": [{"Key": k, "Size": n, "ETag": '"e"'} for k, n in objs.items() if k.startswith(prefix)]}]
+
+    s3.get_paginator.return_value.paginate.side_effect = lambda **kw: listing(kw["Prefix"])
+    s3.download_file.side_effect = lambda bucket, key, filename: Path(filename).write_bytes(b"d")
+    lake.mirror("alphalab/u/abc/")
+    if (tmp_path / "alphalab" / "u" / "ABC").exists():  # a case-insensitive file system
+        with pytest.raises(LakeKeyCollision, match="alphalab/u/ABC/later.parquet.*alphalab/u/abc/later.parquet"):
+            lake.mirror("alphalab/u/ABC/")
+    else:
+        lake.mirror("alphalab/u/ABC/")
+    lake.mirror("alphalab/u/abc/")
+    assert (tmp_path / "alphalab/u/abc/keep.parquet").read_bytes() == b"d"
+    assert sorted(p.name for p in (tmp_path / "alphalab/u/abc").iterdir()) == ["keep.parquet", "keep.parquet.etag"]

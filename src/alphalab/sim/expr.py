@@ -80,15 +80,40 @@ def tree_depth(expr: str) -> int:
 
 
 def referenced_fields(expr: str, known: set[str]) -> set[str]:
-    """Names in ``known`` that the expression reads as variables (function names are not counted). Every such name,
-    also one an earlier statement rebinds: a superset of what evaluation loads, which is what loading data needs.
-    ``result_fields`` gives the fields the result depends on."""
+    """Names in ``known`` that the expression reads from its inputs: ``variable_names`` that are in ``known``.
+
+    A known name the expression assigns before reading it is a local, not a field read (the evaluator's assignment
+    replaces the input), so it is not counted: this is exactly what evaluation loads. ``result_fields`` gives the
+    fields the result depends on.
+    """
+    return variable_names(expr) & set(known)
+
+
+def variable_names(expr: str) -> set[str]:
+    """Every name the expression reads before binding it itself, i.e. what its inputs must provide (not function
+    names). It follows what the DSL evaluator (``SafeEvaluator``) binds.
+
+    Statements are taken in order. The evaluator binds a name only through ``name = value`` (an ``Assign`` whose
+    first target is a plain name), after evaluating ``value``: so ``x = rank(x)`` reads the input ``x``, ``a = b = v``
+    binds ``a`` only and ``a, b = v`` binds nothing. Every other name in a statement counts as read (``x += 1``,
+    ``:=``; the evaluator rejects those). A name bound by an earlier statement is a local from then on.
+    """
     tree = _tree(expr)
     calls = {id(n.func) for n in ast.walk(tree) if isinstance(n, ast.Call)}
-    return {
-        n.id for n in ast.walk(tree)
-        if isinstance(n, ast.Name) and isinstance(n.ctx, ast.Load) and id(n) not in calls and n.id in known
-    }
+
+    def names(node: ast.AST) -> set[str]:
+        return {n.id for n in ast.walk(node) if isinstance(n, ast.Name) and id(n) not in calls}
+
+    free: set[str] = set()
+    bound: set[str] = set()
+    for stmt in tree.body:
+        if isinstance(stmt, ast.Assign):
+            free |= names(stmt.value) - bound
+            if isinstance(stmt.targets[0], ast.Name):
+                bound.add(stmt.targets[0].id)
+        else:
+            free |= names(stmt) - bound
+    return free
 
 
 def result_fields(expr: str, known: Iterable[str]) -> set[str]:
@@ -115,22 +140,6 @@ def result_fields(expr: str, known: Iterable[str]) -> set[str]:
                     if isinstance(n, ast.Name) and isinstance(n.ctx, ast.Store):
                         reads_of[n.id] = result
     return set(result)
-
-
-def variable_names(expr: str) -> set[str]:
-    """Every free name the expression reads: not function names, and not names an earlier statement assigned. The
-    evaluator runs statements in order (a statement's value before its target), so a name read before it is
-    assigned is still free: ``a = cap; cap = x; a`` reads ``cap``."""
-    tree = _tree(expr)
-    calls = {id(n.func) for n in ast.walk(tree) if isinstance(n, ast.Call)}
-    assigned: set[str] = set()
-    free: set[str] = set()
-    for stmt in tree.body:
-        names = [n for n in ast.walk(stmt) if isinstance(n, ast.Name)]
-        free |= {n.id for n in names
-                 if isinstance(n.ctx, ast.Load) and id(n) not in calls and n.id not in assigned}
-        assigned |= {n.id for n in names if isinstance(n.ctx, ast.Store)}
-    return free
 
 
 def is_operator_name(name: str) -> bool:

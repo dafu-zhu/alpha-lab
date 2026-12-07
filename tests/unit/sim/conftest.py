@@ -6,9 +6,11 @@ from pathlib import Path
 import json
 
 import polars as pl
+from hypothesis import strategies as st
 
 from alphalab.build.features_pv1 import write_wide
 from alphalab.build.universe import UniverseRule, rule_meta
+from alphalab.lake.client import KeyInfo, LakeClient
 
 
 def write_calendar(root: Path, dates: list[date]) -> None:
@@ -47,3 +49,69 @@ def put_universe(root: Path, name: str, rows, rule: UniverseRule | None = Univer
         df.filter(pl.col("date").dt.year() == y).write_parquet(p)
         if rule is not None:
             p.with_name(f"year={y}.meta.json").write_text(json.dumps({"rule": rule_meta(rule)}))
+
+
+class _Calls(list):
+    """The prefixes ``LakeClient.mirror`` was called with, in order (it records them with ``add``)."""
+
+    add = list.append
+
+
+class _FakeS3:
+    def __init__(self, remote):
+        self.remote = remote
+
+    def download_file(self, bucket, key, filename):
+        Path(filename).write_bytes(self.remote[key][0])
+
+
+class FakeLake(LakeClient):
+    """The real ``LakeClient`` (``mirror``, ``evict``, ...) over an in-memory S3: ``remote`` S3 key -> (bytes, ETag),
+    changed by assigning or deleting keys. ``mirrored`` lists the prefixes mirrored, ``listed`` those listed."""
+
+    def __init__(self, mirror_root, remote):
+        self.bucket, self.mirror_root, self.remote, self.listed = "fake", Path(mirror_root), remote, []
+        self.mirrored = _Calls()
+        self._s3 = _FakeS3(remote)
+
+    def list_keys(self, prefix):
+        self.listed.append(prefix)
+        return [KeyInfo(k, len(b), e) for k, (b, e) in self.remote.items() if k.startswith(prefix)]
+
+    def list_dirs(self, prefix):
+        return sorted({k[len(prefix):].split("/")[0] for k in self.remote if k.startswith(prefix)})
+
+
+# --- multi-statement expressions for property tests: (kind, target, target2, reads) statements ---
+KINDS = ("expr", "assign", "chain", "tuple", "augassign")
+EVALUATED = ("expr", "assign", "chain", "tuple")  # the kinds the DSL evaluator runs (it rejects +=)
+
+
+def programs(names, kinds=KINDS, min_reads=0):
+    """Programs over ``names``: 1-5 statements, each an expression (``kind`` "expr"), ``t = ...`` ("assign"),
+    ``t = t2 = ...`` ("chain"), ``t, t2 = ...`` ("tuple") or ``t += ...`` ("augassign") reading 0-3 (at least
+    ``min_reads``) of the names."""
+    reads = st.lists(st.sampled_from(names), min_size=min_reads, max_size=3)
+    stmt = st.tuples(st.sampled_from(kinds), st.sampled_from(names), st.sampled_from(names), reads)
+    return st.lists(stmt, min_size=1, max_size=5)
+
+
+def render(program, sep="; ") -> str:
+    out = []
+    for kind, t, t2, reads in program:
+        rhs = " + ".join(f"rank({r})" for r in reads) or "1"
+        out.append({"expr": rhs, "assign": f"{t} = {rhs}", "chain": f"{t} = {t2} = {rhs}",
+                    "tuple": f"{t}, {t2} = {rhs}", "augassign": f"{t} += {rhs}"}[kind])
+    return sep.join(out)
+
+
+def free_reads(program) -> set[str]:
+    """What a run of ``program`` reads from its inputs, statement by statement, as the DSL evaluator binds names:
+    only ``t = ...`` and the first target of ``t = t2 = ...`` bind (after the right side is read); ``t, t2 = ...``
+    binds nothing; ``t += ...`` reads ``t``."""
+    free, bound = set(), set()
+    for kind, t, _t2, reads in program:
+        free |= (set(reads) | ({t} if kind == "augassign" else set())) - bound
+        if kind in ("assign", "chain"):
+            bound.add(t)
+    return free

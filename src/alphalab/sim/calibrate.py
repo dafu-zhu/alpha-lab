@@ -291,7 +291,7 @@ def _missing_fields(b: BrainAlpha, conv: Conventions, store: FeatureStore) -> tu
     start, end = date.fromisoformat(b.settings.startDate), date.fromisoformat(b.settings.endDate)
     out = sorted(variable_names(b.expression) - store.fields())
     for f in sorted(referenced_fields(b.expression, store.fields())):
-        if store.kind(f) == "VECTOR":
+        if store.kind(f, lo, end) == "VECTOR":
             body = store.load_vector(f, lo, end).filter(pl.col("date") >= start).drop("date")
         else:
             src = "_vwap_all" if f == "vwap" and conv.vwap_source == "all" else f

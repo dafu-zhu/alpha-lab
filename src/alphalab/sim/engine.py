@@ -43,7 +43,7 @@ Steps 4-12 run as numpy operations on the aligned sessions × sec_id matrix (the
     never counted (BRAIN: its IS turnover is the build plus its daily turnover recordset, over the PnL days).
 12. Trim to [startDate, endDate] and drop ``conv.excluded_windows`` (inclusive): rows removed, PnL not carried.
 13. ``pnl_extended`` = ``pnl`` plus the first calendar session after endDate (BRAIN's overall IS stats include
-    it), unless that session is excluded or the calendar ends at endDate. Its PnL is the held weights times that
+    it), unless that session is excluded, the calendar ends at endDate or the session is after ``read_until``. Its PnL is the held weights times that
     session's returns: the in-window weights row ``pnl_lag`` sessions back, or for ``pnl_lag = 0`` the session's own
     weights from a second pass of steps 1-9 through it (so a ``pnl_lag = 0`` run costs about 2.5x a lag-1 run).
     Inputs for the in-window rows are still loaded through endDate only; back-adjustment is anchored at the
@@ -245,7 +245,7 @@ def _weights(
     if unknown:
         raise KeyError(f"unknown field(s) {', '.join(unknown)} in {expr!r}")
     used = sorted(referenced_fields(expr, known))
-    vectors = {f for f in used if store.kind(f) == "VECTOR"}
+    vectors = {f for f in used if store.kind(f, lo, hi) == "VECTOR"}  # from the files the window reads
     if (bad := vector_misuse(expr, vectors)) is not None:
         raise ValueError(f"VECTOR field {bad} must be wrapped in vec_avg or vec_sum")
     if used:
@@ -295,15 +295,20 @@ def simulate(
     store: FeatureStore,
     conv: Conventions | None = None,
     universe_override: str | None = None,
+    read_until: date | None = None,
 ) -> SimResult:
     """Simulate ``expr`` (BRAIN FASTEXPR) under ``settings``; the steps are in the module docstring.
 
     ``conv`` defaults to ``Conventions.load()`` (configs/sim_conventions.yaml). ``universe_override`` replaces
-    ``settings.universe`` for both universe masks (sub-universe runs).
+    ``settings.universe`` for both universe masks (sub-universe runs). ``read_until``: no data of a later session is
+    read (a selection window that must not see its holdout): the session after endDate is then appended to
+    ``pnl_extended`` only when it is on or before ``read_until``; endDate after ``read_until`` is a ``ValueError``.
     """
     conv = Conventions.load() if conv is None else conv
     _validate(settings, conv)
     start, end = date.fromisoformat(settings.startDate), date.fromisoformat(settings.endDate)
+    if read_until is not None and end > read_until:
+        raise ValueError(f"endDate {end} is after read_until {read_until}")
     cal = store.sessions(date.min, end)
     i0 = int(np.searchsorted(cal, np.datetime64(start, "D")))
     if i0 >= len(cal):
@@ -312,7 +317,7 @@ def simulate(
     lo, universe, lag = sess[0].item(), universe_override or settings.universe, conv.pnl_lag
     cols, w = _weights(expr, settings, store, conv, universe, lo, end)
 
-    nxt = store.sessions(end + timedelta(days=1), date.max)[:1]  # first session after endDate, if any
+    nxt = store.sessions(end + timedelta(days=1), read_until or date.max)[:1]  # first session after endDate, if any
     rets = store.load("returns", lo, nxt[0].item() if len(nxt) else end)  # unadjusted: in-window rows as through end
     ret = _finite_or_zero(_matrix(rets, cols))
     held = np.zeros_like(w)

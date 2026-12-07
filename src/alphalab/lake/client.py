@@ -2,7 +2,8 @@
 
 Reads are allowed everywhere; writes are restricted to the ``alphalab/`` prefix.
 Raw lake files are mirrored byte-for-byte to ``$LOCAL_STORAGE_PATH/lake/<key>``; ``<file>.etag`` next to a mirror
-file records the S3 ETag it matches (``mirror`` skips files whose sidecar and size match the listing). Uploading
+file records the S3 ETag it matches (``mirror`` skips files whose sidecar and size match the listing, and drops
+the copies of objects S3 no longer holds, so a warm mirror shows what a fresh one would). Uploading
 the mirror file itself records the new object's ETag; a builder about to rewrite a mirror file drops its sidecar
 first (``clear_etag``), so an interrupted build is downloaded again rather than trusted.
 
@@ -42,6 +43,11 @@ def clear_etag(path: Path) -> None:
 
 class LakeWriteError(Exception):
     """Raised on a write outside the ``alphalab/`` prefix."""
+
+
+class LakeKeyCollision(Exception):
+    """Raised when an S3 key would land on a mirror path that already holds another key, which differs from it
+    only in letter case (a case-insensitive file system, as on Windows): the mirror cannot hold both."""
 
 
 @dataclass(frozen=True)
@@ -110,6 +116,30 @@ class LakeClient:
             return []
         return [f for f in hits if f.is_file() and not f.name.endswith(".etag") and _sidecar(f).exists()]
 
+    def _copies(self, prefix: str) -> list[Path]:
+        """Mirror files (ETag recorded) whose key starts with ``prefix`` as S3 matches it: case-sensitively, even on
+        a case-insensitive file system, and ``a/b`` also matches ``a/bc/...`` (unlike ``_cached``'s folder
+        reading). Paths are built from the names on disk, so each one's key is its real key."""
+        head, _, tail = prefix.rpartition("/")
+        if head:
+            self.local_path(head)  # refuses a key escaping the mirror root
+        base = self.mirror_root
+        for part in head.split("/") if head else ():
+            if not base.is_dir() or part not in os.listdir(base):  # exact name: Windows paths ignore case
+                return []
+            base = base / part
+        if not base.is_dir():
+            return []
+        hits: list[Path] = []
+        for name in os.listdir(base):
+            if not name.startswith(tail):
+                continue
+            if (m := base / name).is_dir():
+                hits += [Path(d) / f for d, _, files in os.walk(m) for f in files]
+            else:
+                hits.append(m)
+        return [f for f in hits if f.is_file() and not f.name.endswith(".etag") and _sidecar(f).exists()]
+
     def evict(self, prefix: str) -> tuple[int, int]:
         """Delete the local mirror files under ``prefix`` that equal an S3 object (sidecar present), with their
         sidecars. Local-only files are kept. Returns (files deleted, bytes freed)."""
@@ -170,9 +200,67 @@ class LakeClient:
             raise ValueError(f"key escapes mirror root: {key!r}")
         return self.mirror_root / key
 
+    def _case_alias(self, key: str, names: dict[Path, list[str]]) -> str | None:
+        """The mirror path (as a key) that ``key`` reaches through an existing folder or file named with other
+        letter case, which a case-insensitive file system resolves to; None when every existing part of its path
+        has exactly its name. ``names`` caches folder listings."""
+        base, parts = self.mirror_root, key.split("/")
+        for i, part in enumerate(parts):
+            if not base.is_dir():
+                return None
+            if base not in names:
+                names[base] = os.listdir(base)
+            if part in names[base]:
+                base = base / part
+                continue
+            if not (base / part).exists():  # nothing there: the rest of the path is new
+                return None
+            other = next((n for n in names[base] if n.lower() == part.lower()), part)  # the file system's match
+            return "/".join([*parts[:i], other, *parts[i + 1:]])
+        return None
+
+    def _case_blind(self) -> bool:
+        """The mirror's file system ignores letter case (Windows, macOS by default)."""
+        self.mirror_root.mkdir(parents=True, exist_ok=True)
+        root = str(self.mirror_root.resolve())
+        return root != root.swapcase() and os.path.exists(root.swapcase())
+
+    def _check_case(self, keys: list[str]) -> None:
+        """``LakeKeyCollision`` unless the mirror can hold each of ``keys`` at exactly its path: none reaches an
+        existing folder or file named with other letter case, and no two of them have folders or names that differ
+        only in case, when the file system ignores case."""
+        names: dict[Path, list[str]] = {}  # folder -> its entries, read once
+        seen: dict[str, str] = {}  # lower-cased folder or key -> as listed
+        blind: bool | None = None
+        for key in keys:
+            if (other := self._case_alias(key, names)) is not None:
+                raise LakeKeyCollision(f"S3 key {key} would land on the mirror's {other}: this file system ignores "
+                                       f"letter case, so the mirror cannot hold both")
+            parts = key.split("/")
+            for i in range(1, len(parts) + 1):
+                sub = "/".join(parts[:i])
+                if (twin := seen.setdefault(sub.lower(), sub)) != sub:
+                    blind = self._case_blind() if blind is None else blind
+                    if blind:
+                        raise LakeKeyCollision(f"S3 keys under {sub} and {twin} would share one mirror path: this "
+                                               f"file system ignores letter case")
+
     def mirror(self, prefix: str, suffixes: tuple[str, ...] = (".parquet", ".json")) -> Path:
+        """Bring the mirror of the ``suffixes`` objects under ``prefix`` (a folder, an object key or a partial key)
+        up to date with S3: download what is missing or whose ETag or size differs, and drop the copies (ETag
+        recorded) of objects S3 no longer holds. Local-only files (no ETag recorded) are kept. ``LakeKeyCollision``
+        (before any change) when a listed key would land on a path holding another key that differs from it only
+        in letter case, so the mirror never merges two S3 keys into one folder or file."""
         self.mirrored.add(prefix)
-        for info in self.list_keys(prefix):
+        listed = self.list_keys(prefix)
+        held = {info.key for info in listed}
+        self._check_case([info.key for info in listed if info.key.endswith(suffixes)])  # before any change
+        for f in self._copies(prefix):
+            key = f.relative_to(self.mirror_root).as_posix()
+            if key.startswith(prefix) and key.endswith(suffixes) and key not in held:
+                f.unlink()
+                _sidecar(f).unlink(missing_ok=True)
+        for info in listed:
             if not info.key.endswith(suffixes):
                 continue
             dest = self.local_path(info.key)
