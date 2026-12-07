@@ -920,19 +920,31 @@ def test_the_universe_rule_is_checked_only_on_the_years_a_run_reads(base, snap, 
 
 
 PUBLIC_PV1 = tuple(sorted(f for f in PV1_FIELDS if not f.startswith("_")))
+_STATUSES = (("replicated",), ("approximated",), ("brain_only",), ("unverified",))
+# field-map entries named like pv1 fields (public or internal): pv1 id -> (dataset, status)
+_PV1_ENTRIES = st.dictionaries(st.sampled_from(sorted(PV1_FIELDS)),
+                               st.tuples(st.sampled_from(("pv1", "fundamental6", "analyst4")),
+                                         st.sampled_from(_STATUSES)), max_size=8)
 
 
 @settings(max_examples=25, deadline=None, suppress_health_check=[HealthCheck.too_slow])
-@given(kept_out=st.sets(st.sampled_from(PUBLIC_PV1), min_size=1), gap=st.sampled_from((None, 2015, 2024)))
-@example(kept_out={"close"}, gap=None)
-@example(kept_out={"returns", "volume"}, gap=2024)
-@example(kept_out=set(PUBLIC_PV1), gap=2015)
-def test_excluded_pv1_fields_leave_the_search_but_stay_simulator_inputs(base, snap, kept_out, gap):
+@given(kept_out=st.sets(st.sampled_from(PUBLIC_PV1), min_size=1), gap=st.sampled_from((None, 2015, 2024)),
+       entries=_PV1_ENTRIES)
+@example(kept_out={"close"}, gap=None, entries={})
+@example(kept_out={"close"}, gap=None, entries={"close": ("pv1", ("brain_only",))})  # the reported case (ENG-439)
+@example(kept_out={"open"}, gap=None, entries={"close": ("pv1", ("replicated",)), "_vwap_all": ("pv1", ("replicated",)),
+                                               "volume": ("analyst4", ("approximated",))})
+@example(kept_out={"returns", "volume"}, gap=2024, entries={})
+@example(kept_out=set(PUBLIC_PV1), gap=2015, entries={})
+def test_excluded_pv1_fields_leave_the_search_but_stay_simulator_inputs(base, snap, kept_out, gap, entries):
     """Any public pv1 fields excluded, each with its own reason: they leave the search fields, ``excluded`` gives
     the reason and a candidate reading one is stopped. They stay simulator inputs: the selection fingerprints are as
     before and so is a run of an expression that does not read them. The first of them losing a selection year (2015)
-    still refuses the snapshot, losing a holdout year (2024) is still a holdout problem (ENG-309)."""
+    still refuses the snapshot, losing a holdout year (2024) is still a holdout problem. Field-map entries named like
+    pv1 fields, excluded or not, internal or public, of any dataset and status, change none of this: no reason is
+    replaced, no field is listed twice or made a search field (ENG-309, ENG-439)."""
     exclude = {**EXCLUDE, **{f: f"kept out by hand ({f})" for f in kept_out}}
+    field_map = {**FIELD_MAP, **{f: spec(f, ds, status) for f, (ds, status) in entries.items()}}
     victim = min(kept_out)
     with tempfile.TemporaryDirectory() as tmp:
         dst = shutil.copytree(base, Path(tmp) / "alphalab", copy_function=os.link)
@@ -940,7 +952,7 @@ def test_excluded_pv1_fields_leave_the_search_but_stay_simulator_inputs(base, sn
             p.unlink()
 
         def reload():
-            return load_snapshot("hist-test", FeatureStore(dst), CONV, field_map=FIELD_MAP, exclude=exclude)
+            return load_snapshot("hist-test", FeatureStore(dst), CONV, field_map=field_map, exclude=exclude)
 
         if gap == 2015:
             with pytest.raises(SnapshotError, match=f"pv1 field {victim} has no year file for 2015"):

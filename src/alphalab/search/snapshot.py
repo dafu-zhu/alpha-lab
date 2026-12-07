@@ -19,7 +19,8 @@ and the simulator for one search run, and refuses (``SnapshotError``) a snapshot
   selection warm-up through the selection window (a discontinued source item). ``excluded`` gives every other known
   field with the reason; a search field missing a holdout year is in ``holdout_gaps``. Every ``pv1`` field, the
   simulator's internal inputs and the excluded ones included, must have every year file of the selection years, else
-  the snapshot is refused; one missing a holdout year is a holdout problem.
+  the snapshot is refused; one missing a holdout year is a holdout problem. A field-map entry named like a ``pv1``
+  field changes nothing: the name is the same store field, decided as above.
 - **Prices.** ``conventions.price_adjustment`` must be ``raw``. Back-adjusted levels are anchored at the store's
   last session, so a split or dividend in the holdout would rescale every earlier price and change selection
   results: the selection window would see holdout data.
@@ -414,6 +415,8 @@ def load_snapshot(
         excluded.update({f: exclude[f] for f in public if f in exclude})
     fields = [f for f in public if f not in excluded]
     for fid, spec in sorted(specs.items()):
+        if fid in PV1_FIELDS:  # decided above, whatever an entry of the same name says (same store field)
+            continue
         if spec.dataset not in datasets:
             excluded[fid] = f"dataset {spec.dataset} is not in this snapshot"
         elif not VERIFIED & set(spec.status):
