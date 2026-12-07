@@ -252,6 +252,12 @@ class FeatureStore:
         c = self._cal()
         return c[(c >= _d64(start)) & (c <= _d64(end))]
 
+    def _session_years(self, start: date, end: date) -> list[int]:
+        """The years holding a session of [start, end], ascending: the only years a read of the window opens (a year
+        of the window without a session, before or after the calendar, is never read)."""
+        days = self._sessions(start, end)
+        return sorted({int(y) + 1970 for y in np.unique(days.astype("datetime64[Y]").astype(np.int64))})
+
     def _year(self, field: str, year: int):
         def make():
             path = self._file(field, f"year={year}.parquet")
@@ -350,12 +356,11 @@ class FeatureStore:
     def _window(self, start: date, end: date):
         def make():
             sessions = self._sessions(start, end)
-            lo, hi = _d64(start), _d64(end)
             ids = [np.empty(0, np.int64)]
-            for y in range(start.year, end.year + 1):
+            for y in self._session_years(start, end):
                 u = self._uyear("TOP3000", y)
                 if u is not None:
-                    ids.append(u[1][(u[0] >= lo) & (u[0] <= hi)])
+                    ids.append(u[1][np.isin(u[0], sessions)])  # members on a session of the window
             return sessions, np.unique(np.concatenate(ids))
 
         return self._meta.lookup((start, end), make)
@@ -366,7 +371,7 @@ class FeatureStore:
         def make():
             out = np.full((len(sessions), len(cols)), np.nan)
             dtype = None
-            for y in range(start.year, end.year + 1):
+            for y in self._session_years(start, end):
                 yr = self._year(field, y)
                 if yr is None:
                     continue
@@ -440,7 +445,7 @@ class FeatureStore:
         out = {y: self._pin(f"universe/{key.lower()}/{paths[y].name}", _fingerprint(paths[y])) for y in sorted(paths)}
         span = years if years is not None else range(min(paths), max(paths) + 1) if paths else range(0)
         if len(span) and rule is not None and key in RANKED_UNIVERSES:
-            self._check_rule(key, date(span[0], 1, 1), date(span[-1], 12, 31), rule)
+            self._check_rule(key, span, rule)
         return out
 
     def _s3_year_etags(self) -> dict[str, dict[int, str]]:
@@ -488,7 +493,7 @@ class FeatureStore:
         days = self._sessions(start, end)
         if not len(days):
             return None
-        for year in range(days[-1].item().year, days[0].item().year - 1, -1):  # latest year first: one file each
+        for year in reversed(self._session_years(start, end)):  # latest year first: one file each
             yr = self._year(field, year)
             if yr is None:
                 continue
@@ -505,7 +510,7 @@ class FeatureStore:
         Without a window: the ``kind`` recorded in the field's year meta JSON (first year file found); MATRIX when
         absent."""
         if start is not None and end is not None:
-            for year in range(start.year, end.year + 1):
+            for year in self._session_years(start, end):
                 if (got := self._year_kind(field, year)) is not None:
                     return got  # type: ignore[return-value]
             return "MATRIX"
@@ -542,7 +547,7 @@ class FeatureStore:
         names = [str(c) for c in cols]
         lst = pl.List(pl.Float64)
         parts = []
-        for y in range(start.year, end.year + 1):
+        for y in self._session_years(start, end):
             path = self._file(field, f"year={y}.parquet")
             if not path.exists():
                 continue
@@ -581,12 +586,12 @@ class FeatureStore:
 
         return self._frames.lookup(("f", field, start, end, adjust), make)
 
-    def _check_rule(self, key: str, start: date, end: date, rule) -> None:
-        """Raise unless every ``universe/<key>/year=Y`` file of the window records ``rule`` in its meta JSON."""
+    def _check_rule(self, key: str, years, rule) -> None:
+        """Raise unless every ``universe/<key>/year=Y`` file of ``years`` records ``rule`` in its meta JSON."""
         from alphalab.build.universe import rule_meta
 
         want = rule_meta(rule)
-        for y in range(start.year, end.year + 1):
+        for y in years:
             d = self.root / "universe" / key.lower()
             if not (d / f"year={y}.parquet").exists():
                 continue
@@ -620,12 +625,13 @@ class FeatureStore:
         """Boolean membership mask of universe ``name`` on the window (frame layout as ``load``).
 
         ``rule`` (a ``UniverseRule``; the engine passes ``conv.universe_rule``): a file-backed ranked universe
-        (``RANKED_UNIVERSES``) must record exactly this rule in its year meta JSON, else ``ValueError`` (no check when
-        None). A file-backed TOPSP500 is not ranked: instead the window's last session (not ``end``, which may fall
-        after it) must be on or before its meta's ``coverage_end``, else ``ValueError``. Universes served from memory
-        (``with_universes``) are exempt from both. Membership is read only for the years with a session in the
-        window. A file-backed TOPSP500 such year whose file is missing takes the previous year's list (its last
-        session's members) with a logged warning; ``ValueError`` if the previous year's file is missing too.
+        (``RANKED_UNIVERSES``) must record exactly this rule in the year meta JSON of each year with a session in the
+        window, else ``ValueError`` (no check when None). A file-backed TOPSP500 is not ranked: instead the window's
+        last session (not ``end``, which may fall after it) must be on or before its meta's ``coverage_end``, else
+        ``ValueError``. Universes served from memory (``with_universes``) are exempt from both. Membership, like every
+        read of a window, opens only the years with a session in it. A file-backed TOPSP500 such year whose file is
+        missing takes the previous year's list (its last session's members) with a logged warning; ``ValueError`` if
+        the previous year's file is missing too.
 
         The columns include securities in TOP3000 on at least one session of the window. A TOPSP500 member that
         never appears in TOP3000 during the window is omitted from the mask.
@@ -638,12 +644,12 @@ class FeatureStore:
             if len(days := self._sessions(start, end)):
                 self._check_coverage(key, days[-1].item())
         elif key not in self._memory and rule is not None:
-            self._check_rule(key, start, end, rule)
+            self._check_rule(key, self._session_years(start, end), rule)
 
         def make():
             sessions, cols = self._window(start, end)
             mask = np.zeros((len(sessions), len(cols)), dtype=bool)
-            for y in sorted({d.year for d in sessions.astype("datetime64[D]").tolist()}):  # years with a session
+            for y in self._session_years(start, end):
                 u = self._uyear_or_previous(key, y) if fallback else self._uyear(key, y)
                 if u is None:
                     continue

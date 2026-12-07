@@ -45,6 +45,11 @@ class LakeWriteError(Exception):
     """Raised on a write outside the ``alphalab/`` prefix."""
 
 
+class LakeKeyCollision(Exception):
+    """Raised when an S3 key would land on a mirror path that already holds another key, which differs from it
+    only in letter case (a case-insensitive file system, as on Windows): the mirror cannot hold both."""
+
+
 @dataclass(frozen=True)
 class KeyInfo:
     key: str
@@ -195,13 +200,61 @@ class LakeClient:
             raise ValueError(f"key escapes mirror root: {key!r}")
         return self.mirror_root / key
 
+    def _case_alias(self, key: str, names: dict[Path, list[str]]) -> str | None:
+        """The mirror path (as a key) that ``key`` reaches through an existing folder or file named with other
+        letter case, which a case-insensitive file system resolves to; None when every existing part of its path
+        has exactly its name. ``names`` caches folder listings."""
+        base, parts = self.mirror_root, key.split("/")
+        for i, part in enumerate(parts):
+            if not base.is_dir():
+                return None
+            if base not in names:
+                names[base] = os.listdir(base)
+            if part in names[base]:
+                base = base / part
+                continue
+            if not (base / part).exists():  # nothing there: the rest of the path is new
+                return None
+            other = next((n for n in names[base] if n.lower() == part.lower()), part)  # the file system's match
+            return "/".join([*parts[:i], other, *parts[i + 1:]])
+        return None
+
+    def _case_blind(self) -> bool:
+        """The mirror's file system ignores letter case (Windows, macOS by default)."""
+        self.mirror_root.mkdir(parents=True, exist_ok=True)
+        root = str(self.mirror_root.resolve())
+        return root != root.swapcase() and os.path.exists(root.swapcase())
+
+    def _check_case(self, keys: list[str]) -> None:
+        """``LakeKeyCollision`` unless the mirror can hold each of ``keys`` at exactly its path: none reaches an
+        existing folder or file named with other letter case, and no two of them have folders or names that differ
+        only in case, when the file system ignores case."""
+        names: dict[Path, list[str]] = {}  # folder -> its entries, read once
+        seen: dict[str, str] = {}  # lower-cased folder or key -> as listed
+        blind: bool | None = None
+        for key in keys:
+            if (other := self._case_alias(key, names)) is not None:
+                raise LakeKeyCollision(f"S3 key {key} would land on the mirror's {other}: this file system ignores "
+                                       f"letter case, so the mirror cannot hold both")
+            parts = key.split("/")
+            for i in range(1, len(parts) + 1):
+                sub = "/".join(parts[:i])
+                if (twin := seen.setdefault(sub.lower(), sub)) != sub:
+                    blind = self._case_blind() if blind is None else blind
+                    if blind:
+                        raise LakeKeyCollision(f"S3 keys under {sub} and {twin} would share one mirror path: this "
+                                               f"file system ignores letter case")
+
     def mirror(self, prefix: str, suffixes: tuple[str, ...] = (".parquet", ".json")) -> Path:
         """Bring the mirror of the ``suffixes`` objects under ``prefix`` (a folder, an object key or a partial key)
         up to date with S3: download what is missing or whose ETag or size differs, and drop the copies (ETag
-        recorded) of objects S3 no longer holds. Local-only files (no ETag recorded) are kept."""
+        recorded) of objects S3 no longer holds. Local-only files (no ETag recorded) are kept. ``LakeKeyCollision``
+        (before any change) when a listed key would land on a path holding another key that differs from it only
+        in letter case, so the mirror never merges two S3 keys into one folder or file."""
         self.mirrored.add(prefix)
         listed = self.list_keys(prefix)
         held = {info.key for info in listed}
+        self._check_case([info.key for info in listed if info.key.endswith(suffixes)])  # before any change
         for f in self._copies(prefix):
             key = f.relative_to(self.mirror_root).as_posix()
             if key.startswith(prefix) and key.endswith(suffixes) and key not in held:

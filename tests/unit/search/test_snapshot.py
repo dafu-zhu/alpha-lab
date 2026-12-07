@@ -332,7 +332,8 @@ def change_holdout(dst: Path, seed: int, mode: str, null_share: float, new_sec: 
     with ``new_sec``); a rewritten TOP3000 holds new members (TOP1000's always among them); a rewritten TOPSP500
     records an earlier coverage end; a rewritten TOP1000 or TOP500 file is kept as it is. Then each 2024 meta JSON of
     a field (``fnd_vec``'s included) is kept, deleted or rewritten to record the other kind, or none (a
-    metadata-only change)."""
+    metadata-only change). With ``mode`` "corrupt" (or "mixed"), a field or universe file may instead be truncated
+    to an unreadable half; a meta JSON is then kept."""
     rng = np.random.default_rng(seed)
     secs = (*SECS, 5) if new_sec else SECS
 
@@ -341,10 +342,20 @@ def change_holdout(dst: Path, seed: int, mode: str, null_share: float, new_sec: 
             return "rewrite"
         if mode == "delete":
             return "delete" if rng.random() < 0.5 else "keep"
-        return ("keep", "rewrite", "delete")[int(rng.integers(3))]
+        if mode == "corrupt":
+            return "corrupt" if rng.random() < 0.5 else "keep"
+        return ("keep", "rewrite", "delete", "corrupt")[int(rng.integers(4))]
+
+    def corrupt(path: Path) -> None:
+        body = path.read_bytes()
+        path.unlink()  # a hard link of the base lake
+        path.write_bytes(body[: len(body) // 2])
 
     for f in HOLDOUT_FIELDS:
         if (act := action()) == "keep":
+            continue
+        if act == "corrupt":
+            corrupt(dst / "features" / f / "year=2024.parquet")
             continue
         for p in (dst / "features" / f).glob("year=2024.*"):
             p.unlink()
@@ -362,6 +373,9 @@ def change_holdout(dst: Path, seed: int, mode: str, null_share: float, new_sec: 
     for name in ("top3000", "top1000", "top500", "topsp500"):
         if (act := action()) == "keep" or (act == "rewrite" and name in ("top1000", "top500")):
             continue
+        if act == "corrupt":
+            corrupt(dst / "universe" / name / "year=2024.parquet")
+            continue
         for p in (dst / "universe" / name).glob("year=2024.*"):
             p.unlink()
         if act == "rewrite" and name == "top3000":
@@ -370,7 +384,7 @@ def change_holdout(dst: Path, seed: int, mode: str, null_share: float, new_sec: 
         elif act == "rewrite":  # TOPSP500's source now ends inside the holdout
             put_sp500(dst, [(d, s) for d in HOLDOUT_DAYS for s in SECS[:2]], HOLDOUT_DAYS[int(rng.integers(3))])
     for meta in sorted((dst / "features").glob("*/year=2024.meta.json")):
-        if (act := action()) == "keep":
+        if (act := action()) in ("keep", "corrupt"):
             continue
         kind = json.loads(meta.read_text()).get("kind", "MATRIX")
         meta.unlink()
@@ -398,17 +412,18 @@ def _snapshot(root: Path, conv: Conventions):
        vwap_source=st.sampled_from(("rth", "all")), scope=st.sampled_from(("inputs", "operators")),
        expr=st.sampled_from(EXPRS), delay=st.sampled_from((0, 1)), decay=st.sampled_from((0, 4)),
        neutralization=st.sampled_from(("NONE", "MARKET", "SECTOR")), seed=st.integers(0, 2**32 - 1),
-       mode=st.sampled_from(("rewrite", "delete", "mixed")), after_load=st.booleans(),
+       mode=st.sampled_from(("rewrite", "delete", "corrupt", "mixed")), after_load=st.booleans(),
        null_share=st.sampled_from((0.0, 0.3)), new_sec=st.booleans())
 def test_holdout_data_never_changes_a_selection_run(base, adjust, run, vwap_source, scope, expr, delay, decay,
                                                     neutralization, seed, mode, after_load, null_share, new_sec):
     """Under any conventions the snapshot accepts, the 2024 files may be rewritten or deleted (prices, factors,
     returns, fundamentals, groups, universe members and coverage, a new security, a field's meta JSON and the kind
-    it records), before the snapshot is loaded or
+    it records), or made unreadable, before the snapshot is loaded or
     between loading it and running: what selection may use (search fields, exclusions, the selection window), its
     identity (``inputs``, ``key()``: a recorded run resumes) and a selection-window run (dates, weights, PnL, traded
-    dollars, position counts) stay the same. The holdout ends on the last session the returns files hold, and a
-    missing holdout universe file is a holdout problem. Conventions the snapshot refuses run nothing."""
+    dollars, position counts) stay the same. The holdout ends on the last session the returns files hold, an
+    unreadable returns file leaves no holdout and a missing holdout universe file is a holdout problem. Conventions
+    the snapshot refuses run nothing."""
     conv = replace(Conventions(), price_adjustment=adjust, execution=run[0], pnl_lag=run[1], vwap_source=vwap_source,
                    pasteurize_scope=scope)
     if conv not in _BASE_SNAPS:
@@ -432,8 +447,12 @@ def test_holdout_data_never_changes_a_selection_run(base, adjust, run, vwap_sour
         fresh = _snapshot(dst, conv) if after_load else snap  # a reload of the changed lake
         assert fresh.inputs == base_snap.inputs and fresh.key() == base_snap.key()
         rets = dst / "features" / "returns" / "year=2024.parquet"
-        last = (pl.read_parquet(rets).filter(pl.any_horizontal(pl.exclude("date").is_not_null()))["date"].max()
-                if rets.exists() else None)
+        try:
+            last = (pl.read_parquet(rets).filter(pl.any_horizontal(pl.exclude("date").is_not_null()))["date"].max()
+                    if rets.exists() else None)
+        except Exception:  # unreadable: no holdout, and a problem says why
+            last = None
+            assert any(p.startswith("the returns from 2024-01-01 cannot be read") for p in fresh.holdout_problems)
         assert (fresh.holdout.last_session if fresh.holdout else None) == last
         for name in ("top3000", "top1000", "top500", "topsp500"):
             if fresh.holdout and not (dst / "universe" / name / "year=2024.parquet").exists():
@@ -766,3 +785,51 @@ def test_topsp500_without_sessions_after_2021_runs_the_default_selection(root):
     short = got.simulate("rank(close)", SimSettings(startDate="2014-01-01", endDate="2021-12-16"),
                          universe_override="TOPSP500")
     assert run.dates == short.dates and run.dates[-1] == date(2021, 12, 16) and run.weights.equals(short.weights)
+
+
+# --- ENG-394 ---
+def test_an_unreadable_holdout_file_is_a_holdout_problem(root, snap):
+    """The 2024 returns file, then also the 2024 TOP3000 file, truncated: the snapshot loads with the recorded
+    selection identity, a selection run is as before, and the holdout reports what it cannot read (ENG-394)."""
+    want = snap.simulate("rank(close)")
+    for rel in ("features/returns/year=2024.parquet", "universe/top3000/year=2024.parquet"):
+        body = (root / rel).read_bytes()
+        (root / rel).write_bytes(body[: len(body) // 2])
+        got = load(root, expect=snap.inputs)
+        _same_selection(got, snap)
+        assert got.key() == snap.key() and got.simulate("rank(close)").weights.equals(want.weights)
+        assert got.holdout is None and got.holdout_problems[0].startswith("the returns from 2024-01-01 cannot be read")
+    rets = root / "features" / "returns" / "year=2024.parquet"
+    put_field(root, "returns", [(d, s, 0.001) for d in HOLDOUT_DAYS for s in SECS])  # readable again
+    got = load(root, expect=snap.inputs)
+    assert got.holdout is not None and rets.exists()
+    assert [p for p in got.holdout_problems if p.startswith("universe TOP3000 on 2024-01-02:")]
+
+
+@pytest.mark.parametrize("change", ["other_members", "other_rule", "unreadable"])
+def test_files_of_a_year_after_the_calendar_do_not_change_the_default_selection(root, change):
+    """The calendar ends 2021-12-16; 2022 TOP3000, TOP1000 and close files hold another security, record another
+    ranking rule or are unreadable. The default selection run (endDate 2023-12-31) opens none of them: it matches
+    the run ending on the last session, and a reload keeps the selection key (ENG-394)."""
+    (root / "master" / "calendar.parquet").unlink()
+    write_calendar(root, [d for d in CAL if d <= date(2021, 12, 16)])
+    first = load(root)
+    day = date(2022, 6, 1)
+    for rel in ("universe/top3000", "universe/top1000", "features/close"):
+        for p in (root / rel).glob("year=2022.*"):
+            p.unlink()
+        if change == "unreadable":
+            (root / rel / "year=2022.parquet").write_bytes(b"not a parquet file")
+    if change != "unreadable":
+        rule = UniverseRule(lookback=99) if change == "other_rule" else UniverseRule()
+        put_universe(root, "top3000", [(day, 9)], rule=rule)
+        put_universe(root, "top1000", [(day, 9)], rule=rule)
+        put_field(root, "close", [(day, 9, 99.0)])
+    got = load(root, expect=first.inputs)
+    assert got.key() == first.key()
+    for universe in (None, "TOP1000"):
+        run = got.simulate("rank(close)", universe_override=universe)
+        short = got.simulate("rank(close)", SimSettings(startDate="2014-01-01", endDate="2021-12-16"),
+                             universe_override=universe)
+        assert run.dates == short.dates and run.dates[-1] == date(2021, 12, 16)
+        assert run.weights.equals(short.weights) and "9" not in run.weights.columns

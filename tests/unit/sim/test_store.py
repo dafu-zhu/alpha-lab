@@ -360,18 +360,61 @@ def test_last_valued_is_the_last_calendar_session_with_a_value(cal, rows, lo, sp
         assert FeatureStore(root).last_valued("returns", lo, hi) == want
 
 
+@settings(max_examples=150, deadline=None, suppress_health_check=[HealthCheck.too_slow])
+@given(cal=_CALENDARS, bounds=st.tuples(st.sampled_from(_BOUNDS), st.sampled_from(_BOUNDS)),
+       empty=st.dictionaries(st.sampled_from((2018, 2019, 2022, 2023)),
+                             st.sampled_from(("other_members", "other_rule", "unreadable"))))
+def test_a_year_without_a_session_is_never_read(cal, bounds, empty):
+    """Sessions only in 2020-2021; years of the window around them may hold TOP3000, TOP1000 and field files with
+    other securities, under another ranking rule, or unreadable bytes. Every read of the window (its columns, a
+    universe mask with its rule check, a field, its kind, its last value) gives what the window clipped to its
+    sessions gives: a year without a session is never opened (ENG-394)."""
+    (lo, hi), days = sorted(bounds), sorted(cal)
+    inside = [d for d in days if lo <= d <= hi]
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        write_calendar(root, days)
+        _universe(root, "top3000", [(d, 1) for d in days] + [(d, 2) for d in days[1:]])
+        _universe(root, "top1000", [(d, 1) for d in days])
+        _put(root, "close", [(d, s, 10.0 * s + i) for i, d in enumerate(days) for s in (1, 2)])
+        for y, how in empty.items():
+            day = date(y, 6, 1)
+            if how == "unreadable":
+                for f in ("universe/top3000", "universe/top1000", "features/close"):
+                    (root / f / f"year={y}.parquet").write_bytes(b"not a parquet file")
+            else:
+                rule = UniverseRule(lookback=99) if how == "other_rule" else UniverseRule()
+                _universe(root, "top3000", [(day, 9)], rule=rule)
+                _universe(root, "top1000", [(day, 9)], rule=rule)
+                _put(root, "close", [(day, 9, 99.0)])
+        s = FeatureStore(root)
+
+        def reads(a, b):
+            return (s.columns(a, b), s.universe("TOP1000", a, b, rule=UniverseRule()).rows(),
+                    s.universe("TOP3000", a, b, rule=UniverseRule()).rows(), s.load("close", a, b).rows(),
+                    s.kind("close", a, b), s.last_valued("close", a, b))
+
+        got = reads(lo, hi)
+        if inside:
+            assert got == reads(inside[0], inside[-1])
+        else:
+            assert got[0] == [] and got[1] == got[3] == [] and got[4:] == ("MATRIX", None)
+
+
 _KINDS = ("matrix", "vector", "no_security", "absent")
 _METAS = ("absent", "MATRIX", "VECTOR", "no_kind")
 
 
 @settings(max_examples=200, deadline=None, suppress_health_check=[HealthCheck.too_slow])
 @given(files=st.tuples(*[st.sampled_from(_KINDS)] * 3), metas=st.tuples(*[st.sampled_from(_METAS)] * 3),
-       bounds=st.tuples(st.sampled_from(range(3)), st.sampled_from(range(3))), in_s3=st.booleans())
-def test_a_windows_kind_comes_from_the_year_files_it_reads(files, metas, bounds, in_s3):
-    """Per year (2020-2022), the year file holds list columns, numbers, no security or is absent, and the meta JSON
-    records VECTOR, MATRIX, nothing or is absent, each drawn on its own; the files may be in S3 (read through a
-    mirror) or local. ``kind`` on a window is VECTOR exactly when the first year file of the window holding a
-    security has list columns: no meta JSON and no year outside the window decides it (ENG-358)."""
+       bounds=st.tuples(st.sampled_from(range(3)), st.sampled_from(range(3))), in_s3=st.booleans(),
+       cal_years=st.sets(st.sampled_from((2020, 2021, 2022)), min_size=1))
+def test_a_windows_kind_comes_from_the_year_files_it_reads(files, metas, bounds, in_s3, cal_years):
+    """Per year (2020-2022), the year file holds list columns, numbers, no security or is absent, the meta JSON
+    records VECTOR, MATRIX, nothing or is absent, and the calendar has a session or not, each drawn on its own; the
+    files may be in S3 (read through a mirror) or local. ``kind`` on a window is VECTOR exactly when the first year
+    file holding a security, among the window's years with a session, has list columns: no meta JSON, no year
+    outside the window and no year without a session decides it (ENG-358, ENG-394)."""
     import json
 
     years = (2020, 2021, 2022)
@@ -398,8 +441,9 @@ def test_a_windows_kind_comes_from_the_year_files_it_reads(files, metas, bounds,
             s = FeatureStore(lake.local_path("alphalab"), lake)
         else:
             s = FeatureStore(src)
+        write_calendar(s.root, sorted(date(y, 6, 1) for y in cal_years))
         lo, hi = sorted(bounds)
-        held = [k for k in files[lo:hi + 1] if k in ("matrix", "vector")]
+        held = [k for y, k in zip(years[lo:hi + 1], files[lo:hi + 1]) if k in ("matrix", "vector") and y in cal_years]
         want = "VECTOR" if held and held[0] == "vector" else "MATRIX"
         assert s.kind("x", date(years[lo], 1, 1), date(years[hi], 12, 31)) == want
 

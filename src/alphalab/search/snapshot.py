@@ -274,12 +274,20 @@ def _windows(store: FeatureStore, conv: Conventions) -> tuple[Window, Window | N
         return selection, None, [f"the calendar ends {cal[-1].item()}: no session from {HOLDOUT_START}"]
     # the holdout ends on the last session with returns (the PnL input), which may be before the calendar's end;
     # whatever the universes hold, and a return dated off the calendar does not count
-    last = store.last_valued("returns", HOLDOUT_START, cal[-1].item())
+    try:
+        last = store.last_valued("returns", HOLDOUT_START, cal[-1].item())
+    except Exception as e:  # e.g. an unreadable file: a holdout problem, never a refusal of the selection
+        return selection, None, [f"the returns from {HOLDOUT_START} cannot be read: {_reason(e)}"]
     if last is None:
         return selection, None, [f"no returns on a session from {HOLDOUT_START} to the calendar's end "
                                  f"{cal[-1].item()}"]
     hold = hold[: int(np.searchsorted(cal[hold], np.datetime64(last, "D"), side="right"))]
     return selection, window("holdout", HOLDOUT_START, None, hold), []
+
+
+def _reason(e: Exception) -> str:
+    """A holdout problem's text: a ``ValueError``'s message (a rule, a coverage end), else the error type too."""
+    return str(e) if isinstance(e, ValueError) else f"{type(e).__name__}: {e}"
 
 
 def _has_members(store: FeatureStore, name: str, day: date, conv: Conventions) -> bool:
@@ -291,7 +299,8 @@ def _check_universes(store: FeatureStore, conv: Conventions, universes: Sequence
                      selection: Window, hold_years: range, holdout: Window | None
                      ) -> tuple[dict[str, str], dict[str, str], list[str]]:
     """Universe fingerprints for selection and holdout runs; a selection-year problem raises (``SnapshotError``, or
-    the store's ``ValueError`` for a rule or coverage), a holdout one is returned."""
+    the store's ``ValueError`` for a rule or coverage), a holdout one is returned, whatever raised it (an unreadable
+    holdout file included)."""
     inputs: dict[str, str] = {}
     hold_inputs: dict[str, str] = {}
     problems: list[str] = []
@@ -311,15 +320,15 @@ def _check_universes(store: FeatureStore, conv: Conventions, universes: Sequence
             continue
         try:
             store.universe_files(name, rule=conv.universe_rule, years=hold_years)
-        except ValueError as e:
-            problems.append(str(e))
+        except Exception as e:
+            problems.append(_reason(e))
             continue
         for d in (holdout.first_session, holdout.last_session):
             try:
                 if not _has_members(store, name, d, conv):
                     problems.append(f"universe {name} has no members on {d}")
-            except ValueError as e:  # e.g. a TOPSP500 source whose coverage ends before the holdout does
-                problems.append(str(e))
+            except Exception as e:  # e.g. a TOPSP500 source whose coverage ends before the holdout does
+                problems.append(f"universe {name} on {d}: {_reason(e)}" if not isinstance(e, ValueError) else str(e))
     return inputs, hold_inputs, problems
 
 
