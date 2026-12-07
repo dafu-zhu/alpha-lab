@@ -13,7 +13,7 @@ from alphalab.dsl import AlphaParseError, compute, operators
 from alphalab.dsl.parser import _evaluate
 from alphalab.sim.expr import BRAIN_TO_LOCAL, prepare, referenced_fields, unsupported_operators, variable_names
 from tests.unit.sim.calib_expressions import CALIB_EXPRESSIONS
-from tests.unit.sim.conftest import free_reads, programs, render
+from tests.unit.sim.conftest import EVALUATED, free_reads, programs, render
 
 KNOWN = {"open", "high", "low", "close", "volume", "vwap", "_vwap_all", "returns", "adv20", "cap", "sharesout",
          "adjfactor", "_cumfacshr", "dividend", "split", "sector", "industry", "subindustry", "exchange", "market",
@@ -90,6 +90,10 @@ def test_a_name_read_before_its_own_assignment_is_an_input():
     assert variable_names("x += 1") == {"x"}
     assert referenced_fields("close = rank(close); close", KNOWN) == {"close"}
     assert referenced_fields("close = rank(vwap); rank(close)", KNOWN) == {"vwap"}  # close is a local here
+    # the evaluator binds only the first target of a chain, and nothing for a tuple target
+    assert variable_names("scratch = close = rank(open); rank(close)") == {"open", "close"}
+    assert variable_names("a, close = rank(open); rank(close) + a") == {"open", "close", "a"}
+    assert variable_names("rank((close := open))") == {"open", "close"}  # rejected by the evaluator: all reads
 
 
 NAMES = ("x1", "x2", "close", "fnd")  # few names, so reads and assignments collide often
@@ -116,7 +120,7 @@ def _runs(src: str, inputs: set[str]) -> bool:
 
 
 @settings(max_examples=100, deadline=None)
-@given(programs(NAMES, kinds=("expr", "assign"), min_reads=1))
+@given(programs(NAMES, kinds=EVALUATED, min_reads=1))
 def test_variable_names_are_exactly_what_the_evaluator_reads(program):
     src = render(program)
     free = variable_names(src)

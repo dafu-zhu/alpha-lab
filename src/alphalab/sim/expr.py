@@ -41,24 +41,29 @@ def referenced_fields(expr: str, known: set[str]) -> set[str]:
 
 
 def variable_names(expr: str) -> set[str]:
-    """Every name the expression reads before assigning it itself, i.e. what its inputs must provide (not function
-    names).
+    """Every name the expression reads before binding it itself, i.e. what its inputs must provide (not function
+    names). It follows what the DSL evaluator (``SafeEvaluator``) binds.
 
-    Statements are taken in order, as the evaluator runs them: a statement's reads come before its own assignment
-    (``x = rank(x)`` reads the input ``x``; ``x += 1`` reads ``x``), and a name assigned by an earlier statement is a
-    local from then on. A name both read and assigned inside one statement otherwise (``:=``) counts as read.
+    Statements are taken in order. The evaluator binds a name only through ``name = value`` (an ``Assign`` whose
+    first target is a plain name), after evaluating ``value``: so ``x = rank(x)`` reads the input ``x``, ``a = b = v``
+    binds ``a`` only and ``a, b = v`` binds nothing. Every other name in a statement counts as read (``x += 1``,
+    ``:=``; the evaluator rejects those). A name bound by an earlier statement is a local from then on.
     """
     tree = _tree(expr)
     calls = {id(n.func) for n in ast.walk(tree) if isinstance(n, ast.Call)}
+
+    def names(node: ast.AST) -> set[str]:
+        return {n.id for n in ast.walk(node) if isinstance(n, ast.Name) and id(n) not in calls}
+
     free: set[str] = set()
     bound: set[str] = set()
     for stmt in tree.body:
-        names = [n for n in ast.walk(stmt) if isinstance(n, ast.Name)]
-        reads = {n.id for n in names if isinstance(n.ctx, ast.Load) and id(n) not in calls}
-        if isinstance(stmt, ast.AugAssign) and isinstance(stmt.target, ast.Name):
-            reads.add(stmt.target.id)
-        free |= reads - bound
-        bound |= {n.id for n in names if isinstance(n.ctx, ast.Store)}
+        if isinstance(stmt, ast.Assign):
+            free |= names(stmt.value) - bound
+            if isinstance(stmt.targets[0], ast.Name):
+                bound.add(stmt.targets[0].id)
+        else:
+            free |= names(stmt) - bound
     return free
 
 

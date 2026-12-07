@@ -14,6 +14,9 @@ and the simulator for one search run, and refuses (``SnapshotError``) a snapshot
   (found by hand, ENG-251) and less any field missing a year file in a year from the selection warm-up through the
   holdout (a discontinued source item). ``excluded`` gives every other known field with the reason. Every ``pv1``
   field, the simulator's internal inputs included, must have every year file, else the snapshot is refused.
+- **Prices.** ``conventions.price_adjustment`` must be ``raw``. Back-adjusted levels are anchored at the store's
+  last session, so a split or dividend in the holdout would rescale every earlier price and change selection
+  results: the selection window would see holdout data.
 - **Universes.** ``UNIVERSES`` (TOP3000, and the TOP1000 and TOP500 sub-universes of the consultant tests) must
   have a member file for every year, built under ``conventions.universe_rule``, and members on the first and the
   last session of both windows.
@@ -21,7 +24,9 @@ and the simulator for one search run, and refuses (``SnapshotError``) a snapshot
   field and internal input, each universe (``universe:<NAME>``), the calendar and the conventions to a fingerprint
   of what is read (S3 ETags; a hash of local-only files). ``to_dict()`` is the id plus the inputs, the shape of a
   search run's snapshot reference; ``key()`` is its sha1. ``expect`` (inputs a run recorded earlier): any
-  difference raises ``SnapshotMismatch`` naming the inputs that changed.
+  difference raises ``SnapshotMismatch`` naming the inputs that changed. Each input is fingerprinted before it is
+  read, and every later read through the snapshot's store is of the fingerprinted object: one whose source changed
+  since raises ``InputChanged`` (``alphalab.sim.store``) instead of being read.
 
 Coverage is checked per year file, not per session: a sparse field (an as-reported footnote item) stays eligible.
 
@@ -288,17 +293,22 @@ def load_snapshot(
                             f"'_' or '-'), got {snapshot_id!r}")
     store = FeatureStore.from_env() if store is None else store
     conv = Conventions.load() if conventions is None else conventions
+    if conv.price_adjustment != "raw":
+        raise SnapshotError(f"price_adjustment must be 'raw', got {conv.price_adjustment!r}: back-adjusted levels are "
+                            f"anchored at the store's last session, so holdout splits and dividends would change "
+                            f"selection prices")
     specs = load_field_map() if field_map is None else field_map
     names = tuple(dict.fromkeys(u.upper() for u in universes))
     if not names:
         raise SnapshotError("no universe given")
-    store.sync(names)
+    store.sync(names)  # forgets earlier fingerprints and cached reads
 
+    # fingerprint, then read: the store reads only the fingerprinted objects from here on (else InputChanged)
+    inputs = {"calendar": store.calendar_fingerprint(), "conventions": _sha1(asdict(conv))}
+    store.year_files("returns")  # _windows reads it; fingerprinted with the pv1 fields below
     selection, holdout = _windows(store, conv)
     years = range(selection.warmup_start.year, holdout.last_session.year + 1)  # every year a run reads
-    inputs = _check_universes(store, conv, names, years, (selection, holdout))
-    inputs["calendar"] = store.calendar_fingerprint()
-    inputs["conventions"] = _sha1(asdict(conv))
+    inputs.update(_check_universes(store, conv, names, years, (selection, holdout)))
 
     def gaps(field: str) -> tuple[list[int], dict[int, str]]:
         files = store.year_files(field)

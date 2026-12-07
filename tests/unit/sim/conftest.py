@@ -78,28 +78,36 @@ class FakeLake:
         return self.local_path(prefix)
 
 
-# --- multi-statement expressions for property tests: (kind, target, reads) statements ---
-def programs(names, kinds=("expr", "assign", "augassign"), min_reads=0):
-    """Programs over ``names``: 1-5 statements, each an expression (``kind`` "expr"), ``target = ...`` or
-    ``target += ...`` reading 0-3 (at least ``min_reads``) of the names."""
+# --- multi-statement expressions for property tests: (kind, target, target2, reads) statements ---
+KINDS = ("expr", "assign", "chain", "tuple", "augassign")
+EVALUATED = ("expr", "assign", "chain", "tuple")  # the kinds the DSL evaluator runs (it rejects +=)
+
+
+def programs(names, kinds=KINDS, min_reads=0):
+    """Programs over ``names``: 1-5 statements, each an expression (``kind`` "expr"), ``t = ...`` ("assign"),
+    ``t = t2 = ...`` ("chain"), ``t, t2 = ...`` ("tuple") or ``t += ...`` ("augassign") reading 0-3 (at least
+    ``min_reads``) of the names."""
     reads = st.lists(st.sampled_from(names), min_size=min_reads, max_size=3)
-    return st.lists(st.tuples(st.sampled_from(kinds), st.sampled_from(names), reads), min_size=1, max_size=5)
+    stmt = st.tuples(st.sampled_from(kinds), st.sampled_from(names), st.sampled_from(names), reads)
+    return st.lists(stmt, min_size=1, max_size=5)
 
 
 def render(program, sep="; ") -> str:
     out = []
-    for kind, target, reads in program:
+    for kind, t, t2, reads in program:
         rhs = " + ".join(f"rank({r})" for r in reads) or "1"
-        out.append(rhs if kind == "expr" else f"{target} {'=' if kind == 'assign' else '+='} {rhs}")
+        out.append({"expr": rhs, "assign": f"{t} = {rhs}", "chain": f"{t} = {t2} = {rhs}",
+                    "tuple": f"{t}, {t2} = {rhs}", "augassign": f"{t} += {rhs}"}[kind])
     return sep.join(out)
 
 
 def free_reads(program) -> set[str]:
-    """What a run of ``program`` reads from its inputs, statement by statement: a read of a name no earlier
-    statement assigned (a statement reads its right side before binding its target; ``+=`` reads its target)."""
+    """What a run of ``program`` reads from its inputs, statement by statement, as the DSL evaluator binds names:
+    only ``t = ...`` and the first target of ``t = t2 = ...`` bind (after the right side is read); ``t, t2 = ...``
+    binds nothing; ``t += ...`` reads ``t``."""
     free, bound = set(), set()
-    for kind, target, reads in program:
-        free |= (set(reads) | ({target} if kind == "augassign" else set())) - bound
-        if kind != "expr":
-            bound.add(target)
+    for kind, t, _t2, reads in program:
+        free |= (set(reads) | ({t} if kind == "augassign" else set())) - bound
+        if kind in ("assign", "chain"):
+            bound.add(t)
     return free

@@ -8,7 +8,7 @@ from hypothesis import HealthCheck, given, settings
 from hypothesis import strategies as st
 
 from alphalab.build.universe import UniverseRule
-from alphalab.sim.store import FeatureStore
+from alphalab.sim.store import FeatureStore, InputChanged
 from tests.unit.sim.conftest import FakeLake
 from tests.unit.sim.conftest import put_field as _put
 from tests.unit.sim.conftest import put_universe as _universe
@@ -403,6 +403,90 @@ def test_after_the_listing_every_read_is_the_object_fingerprinted(states, read_b
         assert first == s.load("x", days[0], days[1])["1"].to_list() == [expect[d] for d in days]
         for y, state in zip((2020, 2021), states):
             assert files[y].startswith("sha1:") if state == "local_only" else files[y] == f"e{y}"
+
+
+_CHANGES = ("none", "s3", "local")
+
+
+@settings(max_examples=100, deadline=None, suppress_health_check=[HealthCheck.too_slow])
+@given(st.tuples(st.sampled_from(_STATES), st.sampled_from(_STATES)),
+       st.tuples(st.sampled_from(_CHANGES), st.sampled_from(_CHANGES)), st.booleans(), st.booleans(), st.booleans())
+def test_a_read_is_of_the_fingerprinted_object_or_raises(states, changes, sync_first, read_before, rebuilt):
+    """``year_files`` fingerprints a field; before that the store may have taken its S3 listing (``sync_first``) and
+    read the field (``read_before``), and the 2020 file may have been rebuilt locally after that read (``rebuilt``:
+    rewritten without an ETag, as a local build does). After the fingerprint, each year's S3 object may be replaced
+    (``s3``) or its local file rebuilt (``local``).
+
+    A read then returns exactly the fingerprinted objects, never data cached from an earlier object, or raises
+    ``InputChanged``, never other data. It raises exactly when a year it reads is no longer its fingerprinted object:
+    a local rebuild, or a new S3 object for a year not held locally when fingerprinted (absent or a stale copy). A
+    current mirror copy and a local-only file are still the fingerprinted objects after S3 changes."""
+    with tempfile.TemporaryDirectory() as tmp:
+        tmp = Path(tmp)
+        days = [date(2020, 12, 31), date(2021, 1, 4)]
+        put = {y: (lambda v, d=d: _frame_bytes(tmp, d, v)) for y, d in zip((2020, 2021), days)}
+        key = {y: f"alphalab/features/x/year={y}.parquet" for y in (2020, 2021)}
+        lake = FakeLake(tmp / "lake", {key[y]: (put[y](float(y)), f"e{y}") for y in (2020, 2021)})
+        root = lake.local_path("alphalab")
+        write_calendar(root, days)
+        _universe(root, "top3000", [(d, 1) for d in days])
+        feats = root / "features" / "x"
+        feats.mkdir(parents=True)
+        value = {2020: 2020.0, 2021: 2021.0}  # what each year holds when fingerprinted
+        for y, state in zip((2020, 2021), states):
+            p = feats / f"year={y}.parquet"
+            if state == "current":
+                p.write_bytes(lake.remote[key[y]][0])
+                p.with_name(p.name + ".etag").write_text(f"e{y}")
+            elif state == "stale":
+                p.write_bytes(put[y](-1.0))
+                p.with_name(p.name + ".etag").write_text("e-old")
+            elif state == "local_only":
+                p.write_bytes(put[y](-2.0))
+                value[y] = -2.0
+        s = FeatureStore(root, lake)
+        if sync_first:
+            s.sync()
+        if read_before:  # mirrors the absent years; with the listing taken, it replaces the stale copies too
+            s.load("x", days[0], days[1])
+            states = tuple("current" if st_ == "absent" or (st_ == "stale" and sync_first) else st_ for st_ in states)
+        if rebuilt:
+            p = feats / "year=2020.parquet"
+            p.write_bytes(put[2020](55.0))
+            p.with_name(p.name + ".etag").unlink(missing_ok=True)
+            states, value[2020] = ("local_only", states[1]), 55.0
+        s.year_files("x")
+        for y, change in zip((2020, 2021), changes):
+            p = feats / f"year={y}.parquet"
+            if change == "s3":
+                lake.remote[key[y]] = (put[y](99.0), "e-changed")
+            elif change == "local":
+                p.write_bytes(put[y](77.0))
+                p.with_name(p.name + ".etag").unlink(missing_ok=True)
+        broken = any(c == "local" or (c == "s3" and st_ in ("absent", "stale")) for st_, c in zip(states, changes))
+        try:
+            got = s.load("x", days[0], days[1])["1"].to_list()
+        except InputChanged:
+            assert broken
+        else:
+            assert not broken and got == [value[2020], value[2021]]
+
+
+def test_calendar_or_universe_changed_after_its_fingerprint_is_not_read(root):
+    s = FeatureStore(root)
+    s.calendar_fingerprint()
+    write_calendar(root, D[:3])
+    with pytest.raises(InputChanged, match="master/calendar.parquet"):
+        s.sessions(D[0], D[3])
+    s = FeatureStore(root)
+    assert list(s.universe_files("TOP3000")) == [2020, 2021]
+    _universe(root, "top3000", [(D[0], 1)])  # rewrites the 2020 member file
+    with pytest.raises(InputChanged, match="universe/top3000/year=2020"):
+        s.universe("TOP3000", D[0], D[3])
+    (root / "universe" / "top3000" / "year=2021.parquet").unlink()
+    s = FeatureStore(root)
+    s.universe_files("TOP3000")
+    assert s.universe("TOP3000", D[0], D[1])["1"].to_list() == [True, False]  # unchanged 2020: read as before
 
 
 def test_universe_files_and_their_rule(root):

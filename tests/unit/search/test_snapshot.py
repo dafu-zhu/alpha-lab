@@ -4,12 +4,18 @@ Calendar: 306 daily warm-up sessions in 2013, the 2nd and 16th of each month 201
 sessions in 2024, then one calendar session without data. Four securities. Field names are made up.
 """
 
+import os
 import shutil
+import tempfile
+from dataclasses import replace
 from datetime import date, timedelta
+from pathlib import Path
 
+import numpy as np
 import polars as pl
 import pytest
-from hypothesis import given, settings
+from hypothesis import HealthCheck, given, settings
+from hypothesis import strategies as st
 
 from alphalab.build.features_pv1 import FIELDS as PV1_FIELDS
 from alphalab.build.universe import UniverseRule
@@ -20,7 +26,7 @@ from alphalab.search.snapshot import (
 from alphalab.sim.engine import WARMUP_SESSIONS, simulate
 from alphalab.sim.metrics import metrics
 from alphalab.sim.settings import Conventions, SimSettings
-from alphalab.sim.store import FeatureStore
+from alphalab.sim.store import FeatureStore, InputChanged
 from tests.unit.sim.conftest import FakeLake, free_reads, programs, put_field, put_universe, render, write_calendar
 
 WARMUP = [date(2013, 3, 1) + timedelta(days=i) for i in range(306)]  # through 2013-12-31
@@ -31,7 +37,7 @@ DATA = CAL[:-1]
 SECS = (1, 2, 3, 4)
 GROUP_DTYPE = {f: pl.Int64 for f in ("sector", "industry", "subindustry", "exchange", "market", "country",
                                      "currency")}
-CONV = Conventions()
+CONV = replace(Conventions(), price_adjustment="raw")  # as configs/sim_conventions.yaml; back-adjusted is refused
 
 # the fundamental published after its period end: sec 1's quarter ending 2015-12-31 is published on 2016-02-16
 PERIOD_END, PUBLISHED = date(2015, 12, 31), date(2016, 2, 16)
@@ -176,6 +182,11 @@ def test_reading_an_excluded_field_before_reassigning_it_is_stopped(snap, monkey
     monkeypatch.setattr(snap.store, "load", no_read)
     with pytest.raises(MissingFields, match="fnd_brain"):
         snap.simulate(expr)
+    # a chain binds its first target only, so the second read of fnd_brain is the excluded field (ENG-308)
+    chain = "scratch = fnd_brain = rank(open); rank(fnd_brain)"
+    assert snap.missing(chain) == {"fnd_brain": "field map status brain_only"}
+    with pytest.raises(MissingFields, match="fnd_brain"):
+        snap.simulate(chain)
 
 
 def test_a_local_named_like_an_excluded_field_runs_without_loading_it(snap, monkeypatch):
@@ -247,6 +258,90 @@ def test_settings_outside_the_snapshot_are_refused(snap):
     assert not sub.weights.select("3", "4").to_numpy().any()  # positions only in TOP500 members
 
 
+def test_back_adjusted_prices_are_refused(base):
+    with pytest.raises(SnapshotError, match="price_adjustment must be 'raw'"):
+        load_snapshot("hist-test", FeatureStore(base), Conventions(), field_map=FIELD_MAP, exclude=EXCLUDE)
+
+
+HOLDOUT_DAYS = [d for d in DATA if d >= HOLDOUT_START]
+EXPRS = ("rank(close)", "ts_delta(close, 3)", "rank(fnd_eps) - ts_mean(returns, 5)", "-ts_rank(vwap, 4)",
+         "group_rank(open * volume, sector)", "ts_corr(close, adv20, 6) + rank(cap / sharesout)",
+         "rank(dividend / close) + rank(split) + rank(adjfactor)")
+RUNS = (("close", 0), ("close", 1), ("close", 2), ("vwap", 1))  # (execution, pnl_lag); vwap needs lag 1
+
+
+def rewrite_holdout(base: Path, dst: Path, seed: int, null_share: float, members: bool, new_sec: bool) -> Path:
+    """A copy of the lake whose every post-2023 value is new: each pv1 field and fnd_eps from ``seed`` (a share of
+    rows absent, returns always present), TOP3000's 2024 members on each session drawn among the securities outside TOP1000
+    (``members``), and a fifth security in 2024 only (``new_sec``). Files are hard links of ``base``; a rewritten
+    one is unlinked first, so ``base`` is untouched."""
+    shutil.copytree(base, dst, copy_function=os.link)
+    rng = np.random.default_rng(seed)
+    secs = (*SECS, 5) if new_sec else SECS
+    for f in (*sorted(PV1_FIELDS), "fnd_eps"):
+        for p in (dst / "features" / f).glob("year=2024.*"):
+            p.unlink()
+        rows = []
+        for d in HOLDOUT_DAYS:
+            for s in secs:
+                if f != "returns" and rng.random() < null_share:
+                    continue
+                v = (rng.normal(0, 0.05) if f == "returns" else int(rng.integers(1, 4)) * 10 if f in GROUP_DTYPE
+                     else rng.uniform(0.1, 100.0))
+                rows.append((d, s, v))
+        put_field(dst, f, rows, GROUP_DTYPE.get(f, pl.Float64))
+    if members:
+        for p in (dst / "universe" / "top3000").glob("year=2024.*"):
+            p.unlink()
+        put_universe(dst, "top3000", [(d, s) for d in HOLDOUT_DAYS  # TOP1000 (1-3) stays a subset
+                                      for s in (*SECS[:3], *(s for s in secs[3:] if rng.random() < 0.5))])
+    return dst
+
+
+_BASE_SNAPS: dict = {}  # Conventions -> the unchanged lake's snapshot, or its refusal message
+
+
+def _selection_run(root: Path, conv: Conventions, expr: str, variant: dict, cache: dict | None = None):
+    """The selection-window result of ``expr``, or the refusal message when the snapshot refuses ``conv``."""
+    snap = None if cache is None else cache.get(conv)
+    if snap is None:
+        try:
+            snap = load_snapshot("hist-test", FeatureStore(root), conv, field_map=FIELD_MAP, exclude=EXCLUDE)
+        except SnapshotError as e:
+            snap = str(e)
+        if cache is not None:
+            cache[conv] = snap
+    return snap if isinstance(snap, str) else snap.simulate(expr, snap.settings(**variant))
+
+
+@settings(max_examples=20, deadline=None, suppress_health_check=[HealthCheck.too_slow])
+@given(adjust=st.sampled_from(("raw", "backadjusted")), run=st.sampled_from(RUNS),
+       vwap_source=st.sampled_from(("rth", "all")), scope=st.sampled_from(("inputs", "operators")),
+       expr=st.sampled_from(EXPRS), delay=st.sampled_from((0, 1)), decay=st.sampled_from((0, 4)),
+       neutralization=st.sampled_from(("NONE", "MARKET", "SECTOR")), seed=st.integers(0, 2**32 - 1),
+       null_share=st.sampled_from((0.0, 0.3)), members=st.booleans(), new_sec=st.booleans())
+def test_holdout_data_never_changes_a_selection_run(base, adjust, run, vwap_source, scope, expr, delay, decay,
+                                                    neutralization, seed, null_share, members, new_sec):
+    """Under any conventions the snapshot accepts, a selection-window run gives the same dates, weights, PnL,
+    traded dollars and position counts whatever the post-2023 data holds (prices, corporate-action factors,
+    returns, fundamentals, groups, universe members, a new security). Conventions it refuses run nothing."""
+    conv = replace(Conventions(), price_adjustment=adjust, execution=run[0], pnl_lag=run[1], vwap_source=vwap_source,
+                   pasteurize_scope=scope)
+    variant = {"delay": delay, "decay": decay, "neutralization": neutralization}
+    want = _selection_run(base, conv, expr, variant, _BASE_SNAPS)
+    if isinstance(want, str):
+        return
+    with tempfile.TemporaryDirectory() as tmp:
+        got = _selection_run(rewrite_holdout(base, Path(tmp) / "alphalab", seed, null_share, members, new_sec), conv,
+                             expr, variant)
+        assert not isinstance(got, str), got
+        assert got.dates == want.dates
+        for name in ("weights", "pnl", "pnl_extended"):
+            assert getattr(got, name).equals(getattr(want, name)), name
+        for name in ("traded", "long_count", "short_count"):
+            assert getattr(got, name).equals(getattr(want, name)), name
+
+
 def test_identity_is_stable_and_changes_are_named(root):
     a, b = load(root), load(root)
     assert a.key() == b.key() and a.to_dict() == b.to_dict()
@@ -264,6 +359,15 @@ def test_identity_is_stable_and_changes_are_named(root):
     for bad in ("", "has space", "-lead", "x" * 129, None):
         with pytest.raises(SnapshotError, match="snapshot_id"):
             load(root, bad)
+
+
+def test_an_input_rebuilt_after_loading_is_not_read(root):
+    snap = load(root)
+    put_field(root, "fnd_eps", [(d, s, 5.0 * s) for d in DATA if d.year == 2020 for s in SECS])
+    with pytest.raises(InputChanged, match="features/fnd_eps/year=2020.parquet"):
+        snap.simulate("rank(fnd_eps)")
+    snap = load(root)  # loading again fingerprints the rebuilt year
+    assert snap.simulate("rank(fnd_eps)").dates[-1] == date(2023, 12, 16)
 
 
 def test_calendar_without_the_full_warmup_is_refused(root):
