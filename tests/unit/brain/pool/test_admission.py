@@ -7,7 +7,7 @@ import pytest
 import polars as pl
 
 from alphalab.brain.checks import CheckLine, CheckReport
-from alphalab.brain.pool.admission import admit, correlation_check
+from alphalab.brain.pool.admission import admit, correlation_check, pool_pnls
 from alphalab.brain.pool.registry import Pool, PoolStateError
 from alphalab.sim.metrics import Metrics
 from alphalab.sim.settings import SimSettings
@@ -198,3 +198,18 @@ def test_admit_non_candidate_raises_without_writing(tmp_path):
         admit(pool, m)
     e = pool.get(m)
     assert (e.max_corr, e.max_corr_id, e.status) == (0.33, "P000099", "pooled")
+
+
+def test_pool_pnls_lists_members_by_status_less_the_excluded(tmp_path):
+    pool = Pool(tmp_path)
+    a, b, c = _rand(1), _rand(2), _rand(3)
+    pa, pb = _add(pool, "a", a, sharpe=2.0), _add(pool, "b", b, sharpe=2.5)
+    pc = _add(pool, "c", c)  # stays candidate
+    pool.set_status(pa, "pooled")
+    pool.set_status(pb, "pooled")
+    pool.set_status(pb, "handed_off")
+    got = pool_pnls(pool, {"pooled", "handed_off"})
+    assert sorted(got) == [pa, pb]
+    assert got[pb][1] == 2.5 and got[pb][0].equals(pool.pnl(pb, "IS"))
+    assert sorted(pool_pnls(pool, iter(["pooled", "candidate"]), exclude=pc)) == [pa]  # any iterable of statuses
+    assert pool_pnls(pool, set()) == {}

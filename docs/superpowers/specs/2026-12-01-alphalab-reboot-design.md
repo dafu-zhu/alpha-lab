@@ -320,6 +320,14 @@ One run = a budgeted batch of hypotheses.
      result is a plateau, not a spike.
    - The sign matches the hypothesis.
    - Each of the last 5 IS years has positive Sharpe, or at most one non-positive year.
+
+   Steps 5 and 6 and the ranking live in `alphalab.search.screening`. Each candidate runs on the selection window
+   only, as a checkpointed trial of the run, and records every check line, BRAIN's status message and its first
+   failing check. That order follows `brain/checks.py` (turnover before sub-universe), so the first failure always
+   matches BRAIN's message. A neighbour is a declared variant one grid step away in window or neutralization; one
+   declared but not screened fails the plateau gate. "0.85 × the ladder" scales the ladder's PASS bars and keeps its
+   FAIL bar (1.59), as BRAIN's status bands do. Eligible candidates are ordered by the pool score of step 9 (trials per
+   card, max correlation to submitted alphas); ties go to the variant nearest its base.
 7. **Revision**: on failure, the LLM gets the BRAIN-style message plus metrics and proposes at most 3 targeted
    revisions per card (e.g. decay for turnover, ranking for concentration, group neutralization for crowding).
 8. **Crowding prior**:
