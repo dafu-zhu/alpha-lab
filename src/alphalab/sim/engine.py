@@ -245,7 +245,7 @@ def _weights(
     if unknown:
         raise KeyError(f"unknown field(s) {', '.join(unknown)} in {expr!r}")
     used = sorted(referenced_fields(expr, known))
-    vectors = {f for f in used if store.kind(f) == "VECTOR"}
+    vectors = {f for f in used if store.kind(f, lo, hi) == "VECTOR"}  # from the files the window reads
     if (bad := vector_misuse(expr, vectors)) is not None:
         raise ValueError(f"VECTOR field {bad} must be wrapped in vec_avg or vec_sum")
     if used:

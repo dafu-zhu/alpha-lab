@@ -231,7 +231,10 @@ def test_prune_drops_least_recently_used_first_and_keeps_pinned_and_local_only(l
 # --- a warm mirror shows what a fresh one would (ENG-350) ---
 _KEYS = ("alphalab/u/a/year=2020.parquet", "alphalab/u/a/year=2020.meta.json", "alphalab/u/a/year=2021.parquet",
          "alphalab/u/a/note.txt", "alphalab/u/a/sub/year=2020.parquet", "alphalab/u/ab/year=2020.parquet")
-_PREFIXES = ("alphalab/u/a/", "alphalab/u/a", "alphalab/u/a/year=2020.", "alphalab/u/a/year=2020.parquet")
+_PREFIXES = ("alphalab/u/a/", "alphalab/u/a", "alphalab/u/a/year=2020.", "alphalab/u/a/year=2020.parquet",
+             # the same with another case in a folder or the partial key: S3 matches none of the keys (ENG-358)
+             "alphalab/u/A/", "alphalab/U/a/", "alphalab/u/A", "alphalab/u/AB", "alphalab/u/a/YEAR=2020.",
+             "alphalab/u/a/Year=2020.parquet", "alphalab/U/a/year=2020.")
 _S3 = ("absent", "v1", "v2")
 _MIRROR = ("absent", "copy_v1", "copy_v2", "copy_gone", "local_only")
 
@@ -242,9 +245,10 @@ _MIRROR = ("absent", "copy_v1", "copy_v2", "copy_gone", "local_only")
 def test_mirror_leaves_the_copies_s3_holds_whatever_the_mirror_held(prefix, s3, held):
     """Whatever S3 holds per key (nothing, one object or another) and whatever the mirror held (nothing, a copy of
     either object, a copy of an object since deleted, a local-only file): after ``mirror(prefix)``, the copies
-    (ETag recorded) of the mirrored keys (under ``prefix``, with a mirrored suffix) are exactly S3's objects, as a
-    fresh mirror's are; a copy of a deleted object is gone. Local-only files of keys S3 does not hold and every file
-    outside the mirrored keys stay as they were."""
+    (ETag recorded) of the mirrored keys (under ``prefix`` as S3 matches it, case-sensitively, with a mirrored
+    suffix) are exactly S3's objects, as a fresh mirror's are; a copy of a deleted object is gone. Local-only files
+    of keys S3 does not hold and every file outside the mirrored keys stay as they were, also on a case-insensitive
+    file system when ``prefix`` differs from a key only in case (ENG-358)."""
 
     def body(key, version):
         return f"{key}:{version}".encode()

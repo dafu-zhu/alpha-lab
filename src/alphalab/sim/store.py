@@ -134,6 +134,7 @@ class FeatureStore:
         self._calendar: np.ndarray | None = None
         self._memory: dict[str, pl.DataFrame] = {}  # universe name -> long (date, sec_id); see with_universes
         self._kinds: dict[str, str] = {}  # field -> "MATRIX" | "VECTOR" (from the year meta JSON)
+        self._ykinds: dict[tuple[str, int], str | None] = {}  # (field, year) -> kind of its year file's columns
         self._urules: dict[tuple[str, int], dict | None] = {}  # (name, year) -> meta "rule" of the universe file
         self._pins: dict[str, str] = {}  # path under root -> the fingerprint reported for it; reads must match
 
@@ -160,7 +161,7 @@ class FeatureStore:
         view = FeatureStore(self.root, self._client)
         view._s3_fields, view._s3_years = self._s3_fields, self._s3_years
         view._years, view._calendar, view._memory = self._years, self._calendar, memory
-        view._kinds, view._pins = self._kinds, self._pins
+        view._kinds, view._ykinds, view._pins = self._kinds, self._ykinds, self._pins
         return view
 
     def fields(self) -> set[str]:
@@ -204,7 +205,7 @@ class FeatureStore:
     def _forget(self) -> None:
         """Drop every cached read (calendar, universes, feature years and windows)."""
         self._calendar = None
-        for cache in (self._uyears, self._urules, self._meta, self._years, self._arrays, self._frames):
+        for cache in (self._uyears, self._urules, self._meta, self._years, self._ykinds, self._arrays, self._frames):
             cache.clear()
 
     def _check_pin(self, rel: str, path: Path) -> None:
@@ -453,7 +454,7 @@ class FeatureStore:
                 if len(parts) == 4 and (m := _YEAR_FILE.fullmatch(parts[3])):
                     out.setdefault(parts[2], {})[int(m.group(1))] = info.etag
             self._s3_years = out
-            for cache in (self._years, self._arrays, self._frames):
+            for cache in (self._years, self._ykinds, self._arrays, self._frames):
                 cache.clear()
         return self._s3_years
 
@@ -497,8 +498,17 @@ class FeatureStore:
                 return dates[np.flatnonzero(ok)[-1]].astype("datetime64[D]").item()
         return None
 
-    def kind(self, field: str) -> Literal["MATRIX", "VECTOR"]:
-        """``kind`` recorded in the field's year meta JSON (first year file found); MATRIX when absent."""
+    def kind(self, field: str, start: date | None = None, end: date | None = None) -> Literal["MATRIX", "VECTOR"]:
+        """The field's kind. On a window [start, end] (as ``load`` and the engine ask): read from the year files the
+        window reads (the objects ``year_files`` fingerprints, ``_file``), VECTOR when the first one holding a
+        security has list columns, else MATRIX; so a meta JSON, or a year outside the window, never decides it.
+        Without a window: the ``kind`` recorded in the field's year meta JSON (first year file found); MATRIX when
+        absent."""
+        if start is not None and end is not None:
+            for year in range(start.year, end.year + 1):
+                if (got := self._year_kind(field, year)) is not None:
+                    return got  # type: ignore[return-value]
+            return "MATRIX"
         if field not in self._kinds:
             kind = "MATRIX"
             metas = sorted((self.root / "features" / field).glob("year=*.meta.json"))
@@ -513,6 +523,15 @@ class FeatureStore:
                 break
             self._kinds[field] = kind
         return self._kinds[field]  # type: ignore[return-value]
+
+    def _year_kind(self, field: str, year: int) -> str | None:
+        """VECTOR or MATRIX from the column types of ``field``'s ``year`` file; None without a file or a security."""
+        if (field, year) not in self._ykinds:
+            path = self._file(field, f"year={year}.parquet")
+            types = [t for c, t in pl.read_parquet_schema(path).items() if c != "date"] if path.exists() else []
+            self._ykinds[(field, year)] = (None if not types else
+                                           "VECTOR" if isinstance(types[0], pl.List) else "MATRIX")
+        return self._ykinds[(field, year)]
 
     def load_vector(self, field: str, start: date, end: date) -> pl.DataFrame:
         """A VECTOR field on the window: ``load``'s rows and columns, each cell a ``List(Float64)`` (null where the
@@ -549,7 +568,7 @@ class FeatureStore:
             raise ValueError(f"adjust must be 'raw' or 'backadjusted', got {adjust!r}")
         if field not in self.fields():
             raise KeyError(f"unknown field {field!r}")
-        if self.kind(field) == "VECTOR":
+        if self.kind(field, start, end) == "VECTOR":
             raise TypeError(f"{field!r} is a VECTOR field: use load_vector (or wrap it in vec_avg / vec_sum)")
         if field not in PRICE_FIELDS and field not in VOLUME_FIELDS:
             adjust = "raw"
@@ -604,9 +623,9 @@ class FeatureStore:
         (``RANKED_UNIVERSES``) must record exactly this rule in its year meta JSON, else ``ValueError`` (no check when
         None). A file-backed TOPSP500 is not ranked: instead the window's last session (not ``end``, which may fall
         after it) must be on or before its meta's ``coverage_end``, else ``ValueError``. Universes served from memory
-        (``with_universes``) are exempt from both. A file-backed TOPSP500 year of the window whose file is missing
-        takes the previous year's list (its last session's members) with a logged warning; ``ValueError`` if the
-        previous year's file is missing too.
+        (``with_universes``) are exempt from both. Membership is read only for the years with a session in the
+        window. A file-backed TOPSP500 such year whose file is missing takes the previous year's list (its last
+        session's members) with a logged warning; ``ValueError`` if the previous year's file is missing too.
 
         The columns include securities in TOP3000 on at least one session of the window. A TOPSP500 member that
         never appears in TOP3000 during the window is omitted from the mask.
@@ -624,7 +643,7 @@ class FeatureStore:
         def make():
             sessions, cols = self._window(start, end)
             mask = np.zeros((len(sessions), len(cols)), dtype=bool)
-            for y in range(start.year, end.year + 1):
+            for y in sorted({d.year for d in sessions.astype("datetime64[D]").tolist()}):  # years with a session
                 u = self._uyear_or_previous(key, y) if fallback else self._uyear(key, y)
                 if u is None:
                     continue

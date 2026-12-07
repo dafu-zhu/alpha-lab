@@ -1,7 +1,8 @@
 """load_snapshot on a small synthetic lake: windows, field eligibility, refusals, candidate gate, identity.
 
 Calendar: 306 daily warm-up sessions in 2013, the 2nd and 16th of each month 2014-2023 (selection), four holdout
-sessions in 2024, then one calendar session without data. Four securities. Field names are made up.
+sessions in 2024, then one calendar session without data. Four securities. Field names are made up. ``fnd_vec`` is a
+VECTOR field whose kind only 2024's meta JSON records (as in ENG-358).
 """
 
 import hashlib
@@ -16,7 +17,7 @@ from pathlib import Path
 import numpy as np
 import polars as pl
 import pytest
-from hypothesis import HealthCheck, given, settings
+from hypothesis import HealthCheck, example, given, settings
 from hypothesis import strategies as st
 
 from alphalab.build.features_pv1 import FIELDS as PV1_FIELDS
@@ -59,6 +60,8 @@ FIELD_MAP = {
     "fnd2_note": spec("fnd2_note", "fundamental2", ("replicated",), "xbrl_fact", {"freq": "q"}),
     "fnd2_spliced": spec("fnd2_spliced", "fundamental2", ("approximated",)),
     "anl_x": spec("anl_x", "analyst4", ("approximated",)),
+    "fnd_vec": FieldSpec("fnd_vec", "fundamental6", "VECTOR", "compustat_item", {"table": "q", "item": "v"},
+                         ("approximated",)),
 }
 EXCLUDE = {"fnd2_spliced": "two recipes in one series"}
 
@@ -105,6 +108,24 @@ def build(root):
     for name, members in (("top3000", SECS), ("top1000", SECS[:3]), ("top500", SECS[:2])):
         put_universe(root, name, [(d, s) for d in DATA for s in members])
     put_sp500(root, [(d, s) for d in DATA for s in SECS[:2]], DATA[-1])
+    put_vector(root, "fnd_vec", [(d, s, [float(s), float(i % 7), None][: 1 + (i + s) % 3]) for i, d in enumerate(DATA)
+                                 for s in SECS])
+    (root / "features" / "fnd_vec" / "year=2024.meta.json").write_text(json.dumps({"kind": "VECTOR"}))
+
+
+def put_vector(root, field, rows) -> None:
+    """Write VECTOR ``field`` from (date, sec_id, list) rows: one year file per calendar year with a list column per
+    security, and no meta JSON."""
+    by_year: dict = {}
+    for d, s, v in rows:
+        by_year.setdefault(d.year, {}).setdefault(d, {})[s] = v
+    for y, days in by_year.items():
+        dates, secs = sorted(days), sorted({s for row in days.values() for s in row})
+        out = root / "features" / field / f"year={y}.parquet"
+        out.parent.mkdir(parents=True, exist_ok=True)
+        pl.DataFrame({"date": pl.Series(dates, dtype=pl.Date),
+                      **{str(s): pl.Series([days[d].get(s) for d in dates], dtype=pl.List(pl.Float64)) for s in secs}}
+                     ).write_parquet(out)
 
 
 def put_sp500(root, rows, cover: date) -> None:
@@ -156,7 +177,7 @@ def test_windows_are_explicit_and_report_the_covered_sessions(snap):
 def test_search_fields_and_exclusion_reasons(snap):
     public = sorted(f for f in PV1_FIELDS if not f.startswith("_"))
     assert len(public) == 20
-    assert snap.fields == tuple(sorted([*public, "fnd_eps", "fnd2_note"]))
+    assert snap.fields == tuple(sorted([*public, "fnd_eps", "fnd2_note", "fnd_vec"]))
     assert snap.excluded["fnd_old"] == "no year file for 2018-2023"
     assert snap.excluded["fnd_brain"] == "field map status brain_only"
     assert snap.excluded["fnd2_spliced"] == "two recipes in one series"
@@ -296,7 +317,7 @@ def _same_selection(got, want):
 HOLDOUT_DAYS = [d for d in DATA if d >= HOLDOUT_START]
 EXPRS = ("rank(close)", "ts_delta(close, 3)", "rank(fnd_eps) - ts_mean(returns, 5)", "-ts_rank(vwap, 4)",
          "group_rank(open * volume, sector)", "ts_corr(close, adv20, 6) + rank(cap / sharesout)",
-         "rank(dividend / close) + rank(split) + rank(adjfactor)")
+         "rank(dividend / close) + rank(split) + rank(adjfactor)", "rank(vec_avg(fnd_vec)) - rank(close)")
 RUNS = (("close", 0), ("close", 1), ("close", 2), ("vwap", 1))  # (execution, pnl_lag); vwap needs lag 1
 
 
@@ -309,7 +330,9 @@ def change_holdout(dst: Path, seed: int, mode: str, null_share: float, new_sec: 
     rewritten (``mode`` "rewrite"), each deleted or kept ("delete") or any of the three ("mixed"), drawn from ``seed``.
     A rewritten field holds new values (a ``null_share`` of rows absent, returns always present; a fifth security
     with ``new_sec``); a rewritten TOP3000 holds new members (TOP1000's always among them); a rewritten TOPSP500
-    records an earlier coverage end; a rewritten TOP1000 or TOP500 file is kept as it is."""
+    records an earlier coverage end; a rewritten TOP1000 or TOP500 file is kept as it is. Then each 2024 meta JSON of
+    a field (``fnd_vec``'s included) is kept, deleted or rewritten to record the other kind, or none (a
+    metadata-only change)."""
     rng = np.random.default_rng(seed)
     secs = (*SECS, 5) if new_sec else SECS
 
@@ -346,6 +369,14 @@ def change_holdout(dst: Path, seed: int, mode: str, null_share: float, new_sec: 
                                      for s in (*SECS[:3], *(s for s in secs[3:] if rng.random() < 0.5))])
         elif act == "rewrite":  # TOPSP500's source now ends inside the holdout
             put_sp500(dst, [(d, s) for d in HOLDOUT_DAYS for s in SECS[:2]], HOLDOUT_DAYS[int(rng.integers(3))])
+    for meta in sorted((dst / "features").glob("*/year=2024.meta.json")):
+        if (act := action()) == "keep":
+            continue
+        kind = json.loads(meta.read_text()).get("kind", "MATRIX")
+        meta.unlink()
+        if act == "rewrite":
+            meta.write_text(json.dumps({"kind": "MATRIX" if kind == "VECTOR" else "VECTOR"} if rng.random() < 0.7
+                                       else {}))
 
 
 _BASE_SNAPS: dict = {}  # Conventions -> the unchanged lake's snapshot, or its refusal message
@@ -372,7 +403,8 @@ def _snapshot(root: Path, conv: Conventions):
 def test_holdout_data_never_changes_a_selection_run(base, adjust, run, vwap_source, scope, expr, delay, decay,
                                                     neutralization, seed, mode, after_load, null_share, new_sec):
     """Under any conventions the snapshot accepts, the 2024 files may be rewritten or deleted (prices, factors,
-    returns, fundamentals, groups, universe members and coverage, a new security), before the snapshot is loaded or
+    returns, fundamentals, groups, universe members and coverage, a new security, a field's meta JSON and the kind
+    it records), before the snapshot is loaded or
     between loading it and running: what selection may use (search fields, exclusions, the selection window), its
     identity (``inputs``, ``key()``: a recorded run resumes) and a selection-window run (dates, weights, PnL, traded
     dollars, position counts) stay the same. The holdout ends on the last session the returns files hold, and a
@@ -649,16 +681,21 @@ def _s3_of(lake: Path) -> dict[str, tuple[bytes, str]]:
 
 _DELETABLE = ("universe/top3000/year=2024", "universe/top1000/year=2024", "universe/topsp500/year=2024",
               "universe/top500/year=2016", "features/returns/year=2024", "features/fnd_eps/year=2024",
-              "features/split/year=2024", "features/fnd_old/year=2016", "features/close/year=2015")
+              "features/split/year=2024", "features/fnd_old/year=2016", "features/close/year=2015",
+              # metadata only: the one meta JSON recording fnd_vec's kind, a matrix field's (ENG-358)
+              "features/fnd_vec/year=2024.meta.json", "features/close/year=2024.meta.json")
 
 
 @settings(max_examples=12, deadline=None, suppress_health_check=[HealthCheck.too_slow])
 @given(gone=st.sets(st.sampled_from(_DELETABLE), min_size=1))
+@example(gone={"universe/top3000/year=2024"})  # the reported cases (ENG-350, ENG-358)
+@example(gone={"features/fnd_vec/year=2024.meta.json"})
 def test_a_warm_mirror_loads_what_a_fresh_one_does(base, gone):
     """S3 holds the synthetic lake and a mirror holds a copy of every object (as after earlier runs). Whichever
-    objects are then deleted from S3 (holdout or selection years of universes and fields), loading through the warm
-    mirror gives what loading through a fresh one does: the same search fields, exclusions, windows, identities,
-    holdout problems and gaps, or the same refusal. A deleted holdout universe year is a holdout problem (ENG-350)."""
+    objects are then deleted from S3 (holdout or selection years of universes and fields, or only a field's meta
+    JSON), loading through the warm mirror gives what loading through a fresh one does: the same search fields,
+    exclusions, windows, identities, holdout problems and gaps and selection run (a VECTOR field's included), or the
+    same refusal. A deleted holdout universe year is a holdout problem (ENG-350, ENG-358)."""
     remote = _s3_of(base)
     with tempfile.TemporaryDirectory() as tmp:
         warm, fresh = FakeLake(Path(tmp) / "warm", remote), FakeLake(Path(tmp) / "fresh", remote)
@@ -667,7 +704,8 @@ def test_a_warm_mirror_loads_what_a_fresh_one_does(base, gone):
             p.parent.mkdir(parents=True, exist_ok=True)
             p.write_bytes(body)
             p.with_name(p.name + ".etag").write_text(etag)
-        for key in [k for k in remote if any(k.startswith(f"alphalab/{stem}.") for stem in gone)]:
+        for key in [k for k in remote if any(k == f"alphalab/{stem}" or k.startswith(f"alphalab/{stem}.")
+                                             for stem in gone)]:
             del remote[key]
 
         def outcome(lake):
@@ -676,13 +714,55 @@ def test_a_warm_mirror_loads_what_a_fresh_one_does(base, gone):
                                     universes=PROP_UNIVERSES, field_map=FIELD_MAP, exclude=EXCLUDE)
             except SnapshotError as e:
                 return str(e)
+            try:
+                run = got.simulate("rank(vec_avg(fnd_vec)) - rank(close)").weights
+            except (MissingFields, ValueError) as e:
+                run = str(e)
             return (got.fields, dict(got.excluded), got.selection, got.inputs, got.key(), got.holdout,
-                    got.holdout_problems, dict(got.holdout_gaps), got.holdout_inputs, got.holdout_key())
+                    got.holdout_problems, dict(got.holdout_gaps), got.holdout_inputs, got.holdout_key()), run
 
         hot, cold = outcome(warm), outcome(fresh)
-        assert hot == cold
-        if not isinstance(cold, str) and cold[5] is not None:
+        assert isinstance(hot, str) == isinstance(cold, str)
+        if isinstance(cold, str):
+            assert hot == cold
+            return
+        assert hot[0] == cold[0]
+        assert hot[1] == cold[1] if isinstance(cold[1], str) else hot[1].equals(cold[1])
+        if cold[0][5] is not None:
             for stem in gone:
                 kind, name, year = stem.split("/")
                 if kind == "universe" and year == "year=2024":
-                    assert f"universe {name.upper()} has no member file for 2024" in cold[6]
+                    assert f"universe {name.upper()} has no member file for 2024" in cold[0][6]
+
+
+# --- ENG-358 ---
+def test_a_vector_fields_kind_comes_from_the_files_a_selection_run_reads(root, snap):
+    """fnd_vec's kind is recorded only in 2024's meta JSON: deleting that file or recording MATRIX there leaves the
+    selection identity and a selection run of a VECTOR expression as they were (ENG-358)."""
+    want = snap.simulate("rank(vec_avg(fnd_vec))")
+    meta = root / "features" / "fnd_vec" / "year=2024.meta.json"
+    for change in ("delete", "matrix"):
+        meta.unlink(missing_ok=True)
+        if change == "matrix":
+            meta.write_text(json.dumps({"kind": "MATRIX"}))
+        got = load(root, expect=snap.inputs)
+        assert got.key() == snap.key()
+        run = got.simulate("rank(vec_avg(fnd_vec))")
+        assert run.dates == want.dates and run.weights.equals(want.weights), change
+        with pytest.raises(ValueError, match="VECTOR field fnd_vec must be wrapped"):
+            got.simulate("rank(fnd_vec)")
+
+
+def test_topsp500_without_sessions_after_2021_runs_the_default_selection(root):
+    """The calendar and TOPSP500's source both end 2021-12-16: the default selection run (endDate 2023-12-31) reads
+    no member list for 2022 or 2023, which have no session, and matches a run ending on the last session (ENG-358)."""
+    for p in [root / "master" / "calendar.parquet", *(root / "universe" / "topsp500").glob("year=*")]:
+        p.unlink()
+    write_calendar(root, [d for d in CAL if d <= date(2021, 12, 16)])
+    put_sp500(root, [(d, s) for d in DATA if d <= date(2021, 12, 16) for s in SECS[:2]], date(2021, 12, 16))
+    got = load(root, universes=(*UNIVERSES, "TOPSP500"))
+    assert got.selection.last_session == date(2021, 12, 16) and got.holdout is None
+    run = got.simulate("rank(close)", universe_override="TOPSP500")
+    short = got.simulate("rank(close)", SimSettings(startDate="2014-01-01", endDate="2021-12-16"),
+                         universe_override="TOPSP500")
+    assert run.dates == short.dates and run.dates[-1] == date(2021, 12, 16) and run.weights.equals(short.weights)

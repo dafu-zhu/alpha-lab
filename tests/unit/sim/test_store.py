@@ -312,15 +312,19 @@ def test_topsp500_two_missing_years_in_a_row_raise(root):
 
 _DAYS = [date(2020, 12, 26) + timedelta(days=i) for i in range(14)]  # 2020-12-26 -> 2021-01-08
 _CALENDARS = st.sets(st.sampled_from(_DAYS), min_size=2).filter(lambda c: {d.year for d in c} == {2020, 2021})
+# window bounds: around the sessions, or in a year without sessions or member files before or after them
+_BOUNDS = (date(2018, 6, 1), date(2019, 12, 31), *_DAYS, date(2021, 12, 31), date(2022, 6, 30), date(2023, 12, 31))
 
 
-@settings(max_examples=200, deadline=None, suppress_health_check=[HealthCheck.too_slow])
-@given(cal=_CALENDARS, lo=st.sampled_from(_DAYS), span=st.integers(0, 13), cover=st.sampled_from(_DAYS))
-def test_topsp500_coverage_is_checked_through_the_windows_last_session(cal, lo, span, cover):
+@settings(max_examples=250, deadline=None, suppress_health_check=[HealthCheck.too_slow])
+@given(cal=_CALENDARS, bounds=st.tuples(st.sampled_from(_BOUNDS), st.sampled_from(_BOUNDS)),
+       cover=st.sampled_from(_DAYS))
+def test_topsp500_coverage_is_checked_through_the_windows_last_session(cal, bounds, cover):
     """Whatever the calendar, the window and the source's coverage end (each drawn on its own): the TOPSP500 mask is
     refused exactly when a session of the window lies after the coverage end; a window end date after its last
-    session (a weekend, a holiday, SELECTION_END) is not a session and needs no coverage (ENG-350)."""
-    hi, days = lo + timedelta(days=span), sorted(cal)
+    session (a weekend, a holiday, SELECTION_END) is not a session and needs no coverage (ENG-350). Years of the
+    window without a session need no member list either, before or after the sessions (ENG-358)."""
+    (lo, hi), days = sorted(bounds), sorted(cal)
     inside = [d for d in days if lo <= d <= hi]
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp)
@@ -354,6 +358,50 @@ def test_last_valued_is_the_last_calendar_session_with_a_value(cal, rows, lo, sp
         _put(root, "returns", [(d, s, v) for d, kind in rows.items() for s, v in zip((1, 2), value[kind])])
         want = max((d for d in days if lo <= d <= hi and rows.get(d, "none") != "none"), default=None)
         assert FeatureStore(root).last_valued("returns", lo, hi) == want
+
+
+_KINDS = ("matrix", "vector", "no_security", "absent")
+_METAS = ("absent", "MATRIX", "VECTOR", "no_kind")
+
+
+@settings(max_examples=200, deadline=None, suppress_health_check=[HealthCheck.too_slow])
+@given(files=st.tuples(*[st.sampled_from(_KINDS)] * 3), metas=st.tuples(*[st.sampled_from(_METAS)] * 3),
+       bounds=st.tuples(st.sampled_from(range(3)), st.sampled_from(range(3))), in_s3=st.booleans())
+def test_a_windows_kind_comes_from_the_year_files_it_reads(files, metas, bounds, in_s3):
+    """Per year (2020-2022), the year file holds list columns, numbers, no security or is absent, and the meta JSON
+    records VECTOR, MATRIX, nothing or is absent, each drawn on its own; the files may be in S3 (read through a
+    mirror) or local. ``kind`` on a window is VECTOR exactly when the first year file of the window holding a
+    security has list columns: no meta JSON and no year outside the window decides it (ENG-358)."""
+    import json
+
+    years = (2020, 2021, 2022)
+    with tempfile.TemporaryDirectory() as tmp:
+        tmp = Path(tmp)
+        src = tmp / "src"
+        for y, kind, meta in zip(years, files, metas):
+            d = src / "features" / "x"
+            d.mkdir(parents=True, exist_ok=True)
+            day = date(y, 6, 1)
+            if kind == "vector":
+                pl.DataFrame({"date": [day], "1": pl.Series([[1.0, 2.0]], dtype=pl.List(pl.Float64))}).write_parquet(
+                    d / f"year={y}.parquet")
+            elif kind == "matrix":
+                pl.DataFrame({"date": [day], "1": [1.0]}).write_parquet(d / f"year={y}.parquet")
+            elif kind == "no_security":
+                pl.DataFrame({"date": [day]}).write_parquet(d / f"year={y}.parquet")
+            if meta != "absent":
+                (d / f"year={y}.meta.json").write_text(json.dumps({} if meta == "no_kind" else {"kind": meta}))
+        if in_s3:
+            remote = {f"alphalab/{p.relative_to(src).as_posix()}": (p.read_bytes(), f"e{i}")
+                      for i, p in enumerate(sorted(src.rglob("*.*")))}
+            lake = FakeLake(tmp / "lake", remote)
+            s = FeatureStore(lake.local_path("alphalab"), lake)
+        else:
+            s = FeatureStore(src)
+        lo, hi = sorted(bounds)
+        held = [k for k in files[lo:hi + 1] if k in ("matrix", "vector")]
+        want = "VECTOR" if held and held[0] == "vector" else "MATRIX"
+        assert s.kind("x", date(years[lo], 1, 1), date(years[hi], 12, 31)) == want
 
 
 def test_with_universes_accepts_topsp500_without_coverage_meta(root):

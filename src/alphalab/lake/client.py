@@ -15,7 +15,6 @@ used files first; ``PINNED`` prefixes (master tables, universes) are never prune
 
 from __future__ import annotations
 
-import glob
 import json
 import os
 from dataclasses import dataclass
@@ -113,13 +112,27 @@ class LakeClient:
         return [f for f in hits if f.is_file() and not f.name.endswith(".etag") and _sidecar(f).exists()]
 
     def _copies(self, prefix: str) -> list[Path]:
-        """Mirror files (ETag recorded) whose key starts with ``prefix`` as S3 matches it: ``a/b`` also matches
-        ``a/bc/...``, unlike ``_cached``'s folder reading."""
+        """Mirror files (ETag recorded) whose key starts with ``prefix`` as S3 matches it: case-sensitively, even on
+        a case-insensitive file system, and ``a/b`` also matches ``a/bc/...`` (unlike ``_cached``'s folder
+        reading). Paths are built from the names on disk, so each one's key is its real key."""
         head, _, tail = prefix.rpartition("/")
-        base = self.local_path(head) if head else self.mirror_root
+        if head:
+            self.local_path(head)  # refuses a key escaping the mirror root
+        base = self.mirror_root
+        for part in head.split("/") if head else ():
+            if not base.is_dir() or part not in os.listdir(base):  # exact name: Windows paths ignore case
+                return []
+            base = base / part
         if not base.is_dir():
             return []
-        hits = [g for m in base.glob(glob.escape(tail) + "*") for g in ([m] if m.is_file() else m.rglob("*"))]
+        hits: list[Path] = []
+        for name in os.listdir(base):
+            if not name.startswith(tail):
+                continue
+            if (m := base / name).is_dir():
+                hits += [Path(d) / f for d, _, files in os.walk(m) for f in files]
+            else:
+                hits.append(m)
         return [f for f in hits if f.is_file() and not f.name.endswith(".etag") and _sidecar(f).exists()]
 
     def evict(self, prefix: str) -> tuple[int, int]:
@@ -190,7 +203,8 @@ class LakeClient:
         listed = self.list_keys(prefix)
         held = {info.key for info in listed}
         for f in self._copies(prefix):
-            if f.name.endswith(suffixes) and f.relative_to(self.mirror_root).as_posix() not in held:
+            key = f.relative_to(self.mirror_root).as_posix()
+            if key.startswith(prefix) and key.endswith(suffixes) and key not in held:
                 f.unlink()
                 _sidecar(f).unlink(missing_ok=True)
         for info in listed:
