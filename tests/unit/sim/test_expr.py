@@ -7,7 +7,16 @@ import polars as pl
 import pytest
 
 from alphalab.dsl import compute, operators
-from alphalab.sim.expr import BRAIN_TO_LOCAL, prepare, referenced_fields, unsupported_operators, variable_names
+from alphalab.sim.expr import (
+    BRAIN_TO_LOCAL,
+    brain_operators,
+    check_expression,
+    non_brain_syntax,
+    prepare,
+    referenced_fields,
+    unsupported_operators,
+    variable_names,
+)
 from tests.unit.sim.calib_expressions import CALIB_EXPRESSIONS
 
 KNOWN = {"open", "high", "low", "close", "volume", "vwap", "_vwap_all", "returns", "adv20", "cap", "sharesout",
@@ -93,3 +102,54 @@ def test_unsupported_operators():
     # BRAIN names count as supported when their local alias is; result is ordered and de-duplicated
     assert unsupported_operators("bar(ts_std_dev(x, 5)) + foo(y) + bar(z) + rank(x)", {"ts_std", "rank"}) == [
         "bar", "foo"]
+
+
+BRAIN_OPS = brain_operators(DSL_OPS)
+
+
+def test_brain_operators_spells_local_aliases_as_brain_does():
+    assert {"ts_std_dev", "and", "or", "not", "rank"} <= BRAIN_OPS
+    assert not {"ts_std", "and_", "or_", "not_"} & BRAIN_OPS
+    assert brain_operators(["custom_op"]) == {"custom_op"}
+
+
+@pytest.mark.parametrize("aid", sorted(CALIB_EXPRESSIONS))
+def test_check_expression_passes_the_calibration_set(aid):
+    assert check_expression(CALIB_EXPRESSIONS[aid], KNOWN, BRAIN_OPS) == []
+
+
+@pytest.mark.parametrize("expr, problem", [
+    ("a if c else b", "conditional expression (use if_else)"),
+    ("a > 0 and b > 0", "'and'/'or' keyword (use and(), or())"),
+    ("not a", "'not' keyword (use not())"),
+    ("a ** 2", "'**' (use power())"),
+    ("a & b", "'&' (use and())"),
+    ("a | b", "'|' (use or())"),
+    ("a < b < c", "chained comparison"),
+    ("x[0]", "subscript"),
+    ("rank(a, 'x')", "constant 'x' (numbers only)"),
+    ("True + a", "constant True (numbers only)"),
+    ("f(**k)", "'**' argument unpacking"),
+    ("a // 2", "operator FloorDiv"),
+    ("a % 2", "operator Mod"),
+    ("~a", "operator Invert"),
+])
+def test_non_brain_syntax_names_python_only_constructs(expr, problem):
+    assert problem in non_brain_syntax(expr)
+
+
+def test_non_brain_syntax_accepts_brain_forms():
+    for expr in ("-a + (+b) * 2 / 3 - 1.5", "x = rank(a); y = -x; y >= 0", "and(a, not(b)) + or(c, d)",
+                 "ts_regression(y, x, 20, lag=0, rettype=2)", "a != b", "1"):
+        assert non_brain_syntax(expr) == [], expr
+
+
+def test_check_expression_reports_each_failed_check_in_order():
+    assert check_expression("rank(close", KNOWN, BRAIN_OPS)[0].startswith("Invalid expression syntax")
+    assert len(check_expression("rank(close", KNOWN, BRAIN_OPS)) == 1
+    got = check_expression("ts_std(foo, 5) if close > 0 else vec_sum(vv) + vv", KNOWN | {"vv"}, BRAIN_OPS, {"vv"})
+    assert got == ["not BRAIN syntax: conditional expression (use if_else)", "unsupported operator(s): ts_std",
+                   "unknown field(s): foo", "VECTOR field vv must be the whole first argument of vec_avg or vec_sum"]
+    assert check_expression("ts_std_dev(close, 5)", KNOWN, BRAIN_OPS) == []
+    assert check_expression("ts_std(close, 5)", KNOWN, DSL_OPS) == []  # local names allow both spellings
+    assert check_expression("vec_avg(vv)", {"vv"}, BRAIN_OPS, {"vv"}) == []

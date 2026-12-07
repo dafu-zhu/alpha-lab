@@ -28,6 +28,10 @@ without charging it again. ``done`` and ``failed`` trials are never evaluated ag
 in order, so a resumed run that makes the same claims in the same order ends with the same records as one that was
 never stopped.
 
+Generations: the candidates a provider proposed for a hypothesis (``alphalab.search.generation``) are saved once per
+(hypothesis, attempt) with ``save_generation``, so a resumed run reuses them instead of asking the provider again.
+A generation charges nothing; its candidates are charged when claimed as trials.
+
 Layout: ``<root>/<run_id>/run.db`` (SQLite).
 
 - Table ``run``, one row: ``schema_version``, ``run_id``, ``fingerprint``, ``config`` (JSON), ``status``
@@ -35,6 +39,9 @@ Layout: ``<root>/<run_id>/run.db`` (SQLite).
 - Table ``trials``: ``seq`` INTEGER PRIMARY KEY, ``trial_key`` UNIQUE, ``hypothesis_id`` (the claimer, charged),
   ``expression`` (as first given), ``settings`` (JSON), ``settings_key``, ``snapshot_id``, ``snapshot_key``,
   ``status`` (running -> done | failed), ``result`` (JSON), ``error``, ``claimed_at``, ``finished_at``.
+- Table ``generations``: (``hypothesis_id``, ``attempt``) PRIMARY KEY (attempt 0 is the base generation, then the
+  revisions), ``provider``, ``record`` (JSON, the generator's), ``created_at``. Added after format 1 shipped; it
+  is created on open, so a format-1 folder written before it reads as having no generations.
 
 Timestamps are ISO-8601 UTC text.
 """
@@ -86,6 +93,14 @@ CREATE TABLE IF NOT EXISTS trials (
     error TEXT,
     claimed_at TEXT NOT NULL,
     finished_at TEXT
+);
+CREATE TABLE IF NOT EXISTS generations (
+    hypothesis_id TEXT NOT NULL,
+    attempt INTEGER NOT NULL,
+    provider TEXT NOT NULL,
+    record TEXT NOT NULL,
+    created_at TEXT NOT NULL,
+    PRIMARY KEY (hypothesis_id, attempt)
 );
 """
 
@@ -516,6 +531,52 @@ class RunState:
                 rows = c.execute("SELECT * FROM trials WHERE hypothesis_id=? ORDER BY seq",
                                  (hypothesis_id,)).fetchall()
         return [self._trial(r) for r in rows]
+
+    # -- generations -----------------------------------------------------------------------------------------------
+
+    def save_generation(self, hypothesis_id: str, attempt: int, provider: str, record: Mapping[str, Any]) -> None:
+        """Save the generation ``attempt`` (0: the base, then revisions) of ``hypothesis_id``: the provider's name and
+        the generator's JSON-serializable ``record``. Written once: the same record again is a no-op, a different one
+        raises ``RunStateError``; a finished run raises ``RunClosed``."""
+        self.config.hypothesis(hypothesis_id)
+        if isinstance(attempt, bool) or not isinstance(attempt, int) or attempt < 0:
+            raise ValueError(f"attempt must be a non-negative integer, got {attempt!r}")
+        if not isinstance(provider, str) or not provider.strip():
+            raise ValueError("provider is empty")
+        body = _canon(dict(record))
+        with self._tx() as c:
+            row = c.execute("SELECT provider, record FROM generations WHERE hypothesis_id=? AND attempt=?",
+                            (hypothesis_id, attempt)).fetchone()
+            if row is not None:
+                if (row["provider"], row["record"]) != (provider, body):
+                    raise RunStateError(f"run {self.config.run_id} already saved generation {attempt} of "
+                                        f"hypothesis {hypothesis_id} (from {row['provider']}) with another record")
+                return
+            if c.execute("SELECT status FROM run").fetchone()["status"] == "finished":
+                raise RunClosed(f"run {self.config.run_id} is finished")
+            now = _now()
+            c.execute("INSERT INTO generations (hypothesis_id, attempt, provider, record, created_at) VALUES "
+                      "(?,?,?,?,?)", (hypothesis_id, attempt, provider, body, now))
+            c.execute("UPDATE run SET updated_at=?", (now,))
+
+    def generation(self, hypothesis_id: str, attempt: int = 0) -> dict | None:
+        """The saved record of generation ``attempt`` of ``hypothesis_id``, or None."""
+        with closing(self._connect()) as c:
+            row = c.execute("SELECT record FROM generations WHERE hypothesis_id=? AND attempt=?",
+                            (hypothesis_id, attempt)).fetchone()
+        return None if row is None else json.loads(row["record"])
+
+    def generations(self, hypothesis_id: str | None = None) -> list[dict]:
+        """Saved generations by hypothesis (config order) then attempt: ``hypothesis_id``, ``attempt``,
+        ``provider``, ``created_at`` and ``record``."""
+        with closing(self._connect()) as c:
+            rows = c.execute("SELECT * FROM generations").fetchall()
+        order = {h.hypothesis_id: i for i, h in enumerate(self.config.hypotheses)}
+        out = [{"hypothesis_id": r["hypothesis_id"], "attempt": r["attempt"], "provider": r["provider"],
+                "created_at": r["created_at"], "record": json.loads(r["record"])}
+               for r in rows if hypothesis_id is None or r["hypothesis_id"] == hypothesis_id]
+        return sorted(out, key=lambda g: (order.get(g["hypothesis_id"], len(order)), g["hypothesis_id"],
+                                          g["attempt"]))
 
     # -- run -----------------------------------------------------------------------------------------------------
 
