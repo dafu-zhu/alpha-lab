@@ -74,8 +74,9 @@ same team, loop and review rubric as the Event Study Engine (see `CLAUDE.md` in
   - Reviewer (Gemini) reviews and analyses.
   - Reporter (Gemini) tells the user in plain words, as phone pushes: a morning brief, a report
     when a phase closes, and a ping when something waits on the user.
-  - Coder (Claude via Cursor), Developer (Claude via Antigravity) and Builder (GPT), in that
-    order, stand in when Engineer is at its usage limit, server and WRDS tasks included: one
+  - Engineer 2 (the user's own Claude, Engineer's backup in every project), Coder (Claude via
+    Cursor) and Builder (GPT), in that order, stand in when Engineer is at its usage limit
+    (Developer is paused and out of the line), server and WRDS tasks included: one
     gate (es-gate) holds every model to the same rules, and the WRDS and server-change yeses
     still apply.
 - **One task per run.** End every run at a clean point: branch pushed, a handoff comment saying
