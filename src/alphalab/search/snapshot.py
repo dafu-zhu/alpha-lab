@@ -5,21 +5,28 @@ and the simulator for one search run, and refuses (``SnapshotError``) a snapshot
 
 - **Windows.** Selection is ``SELECTION_START`` -> ``SELECTION_END`` (2014-01-01 -> 2023-12-31, the IS ladder's
   ten years; the ``SimSettings`` default dates). The holdout is every session from ``HOLDOUT_START`` (2024-01-01)
-  through the last one with returns data; it is never used for selection. Each ``Window`` gives the sessions
-  actually covered, their count with and without the conventions' excluded windows, and the session where the
-  simulator's ``WARMUP_SESSIONS`` warm-up starts. The calendar must hold the whole warm-up before the selection
-  window and at least one holdout session.
+  through the last one with returns data. Each ``Window`` gives the sessions actually covered, their count with and
+  without the conventions' excluded windows, and the session where the simulator's ``WARMUP_SESSIONS`` warm-up
+  starts. The calendar must hold the whole warm-up before the selection window.
+- **Selection never sees the holdout.** What selection may use (the search fields, the selection window) is decided
+  from the years through the selection window's end only, and a selection run reads no later session (the
+  simulator's ``read_until``). The holdout is checked on its own: a missing one (no calendar session or no returns
+  from 2024-01-01) leaves ``holdout`` None, and what keeps it from running is reported, not refused:
+  ``holdout_problems`` (no holdout run at all) and ``holdout_gaps`` (search fields a holdout run cannot read).
 - **Fields.** The search fields are the public ``pv1`` price, volume and group fields plus the fields of the other
   ``DATASETS`` (fundamental6, fundamental2) that the field map marks replicated or approximated, less ``EXCLUDED``
   (found by hand, ENG-251) and less any field missing a year file in a year from the selection warm-up through the
-  holdout (a discontinued source item). ``excluded`` gives every other known field with the reason. Every ``pv1``
-  field, the simulator's internal inputs included, must have every year file, else the snapshot is refused.
+  selection window (a discontinued source item). ``excluded`` gives every other known field with the reason; a
+  search field missing a holdout year is in ``holdout_gaps``. Every ``pv1`` field, the simulator's internal inputs
+  included, must have every year file of the selection years, else the snapshot is refused; one missing a holdout
+  year is a holdout problem.
 - **Prices.** ``conventions.price_adjustment`` must be ``raw``. Back-adjusted levels are anchored at the store's
   last session, so a split or dividend in the holdout would rescale every earlier price and change selection
   results: the selection window would see holdout data.
 - **Universes.** ``UNIVERSES`` (TOP3000, and the TOP1000 and TOP500 sub-universes of the consultant tests) must
-  have a member file for every year, built under ``conventions.universe_rule``, and members on the first and the
-  last session of both windows.
+  have a member file for every selection year, built under ``conventions.universe_rule``, and members on the first
+  and the last session of the selection window, else the snapshot is refused; the same for the holdout is a holdout
+  problem.
 - **Identity.** ``snapshot_id`` is a name (1-128 letters, digits, ``.``, ``_``, ``-``). ``inputs`` maps every
   field and internal input, each universe (``universe:<NAME>``), the calendar and the conventions to a fingerprint
   of what is read (S3 ETags; a hash of local-only files). ``to_dict()`` is the id plus the inputs, the shape of a
@@ -30,11 +37,12 @@ and the simulator for one search run, and refuses (``SnapshotError``) a snapshot
 
 Coverage is checked per year file, not per session: a sparse field (an as-reported footnote item) stays eligible.
 
-Candidates: ``missing`` / ``check`` name every field an expression reads that the snapshot lacks, with the reason,
-before any data is loaded; ``simulate`` checks first, refuses settings whose dates are not inside one window or
-whose universe is not the snapshot's, and runs the simulator. Its result for a run inside the selection window has
-``pnl_extended`` cut at ``SELECTION_END``: the simulator appends the first session after endDate (BRAIN's overall
-IS statistics include it), which for the full window is the first holdout session.
+Candidates: ``missing`` / ``check`` name every field an expression reads that the snapshot lacks for a window, with
+the reason, before any data is loaded; ``simulate`` refuses settings whose dates are not inside one window or whose
+universe is not the snapshot's, and a holdout run while the holdout has problems, checks the expression for that
+window, and runs the simulator reading nothing after the window's last day. The simulator appends the first session
+after endDate to ``pnl_extended`` (BRAIN's overall IS statistics include it); for the full selection window that is
+the first holdout session, so it is left out.
 
 Fields are point-in-time as stored: a fundamental appears from the session of its publication, not its period end.
 """
@@ -46,7 +54,7 @@ import json
 import logging
 import re
 from collections.abc import Mapping, Sequence
-from dataclasses import asdict, dataclass, replace
+from dataclasses import asdict, dataclass
 from datetime import date
 
 import numpy as np
@@ -155,9 +163,11 @@ class SearchSnapshot:
     conventions: Conventions
     universes: tuple[str, ...]  # the search universe first, then the sub-universes
     selection: Window
-    holdout: Window
-    fields: tuple[str, ...]  # the search fields, sorted
+    holdout: Window | None  # None: the calendar or the returns hold no session from HOLDOUT_START
+    fields: tuple[str, ...]  # the search fields, sorted: every selection year held
     excluded: Mapping[str, str]  # every other known field -> why it is not a search field
+    holdout_gaps: Mapping[str, str]  # search field -> why a holdout run cannot read it
+    holdout_problems: tuple[str, ...]  # why no holdout run can be made; empty: the holdout is ready
     inputs: Mapping[str, str]  # field, internal input, universe:<NAME>, calendar, conventions -> fingerprint
 
     @property
@@ -170,53 +180,67 @@ class SearchSnapshot:
     def key(self) -> str:
         return _sha1(self.to_dict())
 
+    def window(self, name: str) -> Window:
+        """The "selection" or the "holdout" window (``SnapshotError`` when there is no holdout)."""
+        if name not in ("selection", "holdout"):
+            raise ValueError(f"window must be 'selection' or 'holdout', got {name!r}")
+        if name == "holdout" and self.holdout is None:
+            raise SnapshotError(f"the snapshot has no holdout: {'; '.join(self.holdout_problems)}")
+        return self.selection if name == "selection" else self.holdout
+
     def settings(self, window: str = "selection", **variant) -> SimSettings:
         """``SimSettings`` for a run over the whole ``window`` ("selection" or "holdout") on the search universe;
         ``variant`` sets the other settings (decay, neutralization, truncation, ...)."""
-        w = {"selection": self.selection, "holdout": self.holdout}.get(window)
-        if w is None:
-            raise ValueError(f"window must be 'selection' or 'holdout', got {window!r}")
+        w = self.window(window)
         if fixed := sorted({"startDate", "endDate", "universe"} & set(variant)):
             raise ValueError(f"{', '.join(fixed)} come from the snapshot; choose the window instead")
         return SimSettings(universe=self.universe, startDate=w.start.isoformat(), endDate=w.bound.isoformat(),
                            **variant)
 
-    def missing(self, expr: str) -> dict[str, str]:
-        """Each field ``expr`` reads that the snapshot does not have -> the reason; empty when it can run."""
-        have = set(self.fields)
-        return {name: self.excluded.get(name, "not a known field")
-                for name in sorted(variable_names(expr)) if name not in have}
+    def missing(self, expr: str, window: str = "selection") -> dict[str, str]:
+        """Each field ``expr`` reads that the snapshot does not have for ``window`` -> the reason; empty when it can
+        run there."""
+        if window not in ("selection", "holdout"):
+            raise ValueError(f"window must be 'selection' or 'holdout', got {window!r}")
+        names, have = sorted(variable_names(expr)), set(self.fields)
+        out = {n: self.excluded.get(n, "not a known field") for n in names if n not in have}
+        if window == "holdout":
+            out.update({n: self.holdout_gaps[n] for n in names if n in self.holdout_gaps})
+        return dict(sorted(out.items()))
 
-    def check(self, expr: str) -> None:
-        """Raise ``MissingFields`` unless every field ``expr`` reads is a search field of the snapshot."""
-        if missing := self.missing(expr):
+    def check(self, expr: str, window: str = "selection") -> None:
+        """Raise ``MissingFields`` unless every field ``expr`` reads is a search field the ``window`` holds."""
+        if missing := self.missing(expr, window):
             raise MissingFields(expr, missing)
 
     def simulate(self, expr: str, settings: SimSettings | None = None,
                  universe_override: str | None = None) -> SimResult:
-        """``check`` ``expr``, then simulate it under ``settings`` (default ``self.settings()``: the selection window).
+        """Simulate ``expr`` under ``settings`` (default ``self.settings()``: the selection window).
 
-        The dates must lie inside the selection window or inside the holdout, the universe must be the snapshot's
-        and ``universe_override`` one of its sub-universes. ``pnl_extended`` stops at the window's last day.
+        The dates must lie inside the selection window or inside the holdout (one without problems), the universe
+        must be the snapshot's and ``universe_override`` one of its sub-universes; then ``check`` for that window.
+        Nothing after the window's last day is read, so ``pnl_extended`` stops there.
         """
-        self.check(expr)
         s = settings if settings is not None else self.settings()
         start, end = date.fromisoformat(s.startDate), date.fromisoformat(s.endDate)
-        window = next((w for w in (self.selection, self.holdout) if w.contains(start, end)), None)
+        window = next((w for w in (self.selection, self.holdout) if w is not None and w.contains(start, end)), None)
         if window is None:
-            raise ValueError(
-                f"settings dates {start} -> {end} are not inside the selection window ({self.selection.start} -> "
-                f"{self.selection.bound}) or the holdout ({self.holdout.start} -> {self.holdout.bound})")
+            hold = (f"{self.holdout.start} -> {self.holdout.bound}" if self.holdout is not None
+                    else f"none: {'; '.join(self.holdout_problems)}")
+            raise ValueError(f"settings dates {start} -> {end} are not inside the selection window "
+                             f"({self.selection.start} -> {self.selection.bound}) or the holdout ({hold})")
         if s.universe.upper() != self.universe:
             raise ValueError(f"settings universe {s.universe} is not the snapshot's ({self.universe})")
         if universe_override is not None and universe_override.upper() not in self.universes:
             raise ValueError(f"universe_override {universe_override} is not one of {', '.join(self.universes)}")
-        res = simulate(expr, s, self.store, self.conventions, universe_override)
-        ext = res.pnl_extended.filter(pl.col("date") <= window.bound)
-        return res if ext.height == res.pnl_extended.height else replace(res, pnl_extended=ext)
+        if window is self.holdout and self.holdout_problems:
+            raise SnapshotError(f"the holdout cannot be run: {'; '.join(self.holdout_problems)}")
+        self.check(expr, window.name)
+        return simulate(expr, s, self.store, self.conventions, universe_override, read_until=window.bound)
 
 
-def _windows(store: FeatureStore, conv: Conventions) -> tuple[Window, Window]:
+def _windows(store: FeatureStore, conv: Conventions) -> tuple[Window, Window | None, list[str]]:
+    """The selection window (else ``SnapshotError``) and the holdout, or None with the reason."""
     cal = store.sessions(date.min, date.max)
     if not len(cal):
         raise SnapshotError("the calendar is empty")
@@ -229,12 +253,18 @@ def _windows(store: FeatureStore, conv: Conventions) -> tuple[Window, Window]:
         raise SnapshotError(
             f"the calendar starts {first}: {sel[0]} sessions before the selection window's first session "
             f"{cal[sel[0]].item()}, the simulator's warm-up needs {WARMUP_SESSIONS}")
-    if not len(hold):
-        raise SnapshotError(f"the calendar ends {cal[-1].item()}: no holdout session from {HOLDOUT_START}")
-
-    # the holdout ends on the last session with returns (the PnL input), which may be before the calendar's end
     if "returns" not in store.fields():
         raise SnapshotError("the store has no returns field")
+
+    def window(name: str, start: date, end: date | None, idx: np.ndarray) -> Window:
+        days = cal[idx]
+        return Window(name, start, end, days[0].item(), days[-1].item(), len(days),
+                      _scored(days, conv.excluded_windows), cal[max(0, idx[0] - WARMUP_SESSIONS)].item())
+
+    selection = window("selection", SELECTION_START, SELECTION_END, sel)
+    if not len(hold):
+        return selection, None, [f"the calendar ends {cal[-1].item()}: no session from {HOLDOUT_START}"]
+    # the holdout ends on the last session with returns (the PnL input), which may be before the calendar's end
     last = None
     for year in range(cal[-1].item().year, HOLDOUT_START.year - 1, -1):  # latest year first: one year file each
         ret = store.load("returns", max(date(year, 1, 1), HOLDOUT_START), min(date(year, 12, 31), cal[-1].item()))
@@ -244,30 +274,42 @@ def _windows(store: FeatureStore, conv: Conventions) -> tuple[Window, Window]:
                 last = ret["date"].to_numpy()[np.flatnonzero(has)[-1]]
                 break
     if last is None:
-        raise SnapshotError(f"no returns from {HOLDOUT_START} to the calendar's end {cal[-1].item()}")
+        return selection, None, [f"no returns from {HOLDOUT_START} to the calendar's end {cal[-1].item()}"]
     hold = hold[: int(np.searchsorted(cal[hold], last, side="right"))]
-
-    def window(name: str, start: date, end: date | None, idx: np.ndarray) -> Window:
-        days = cal[idx]
-        return Window(name, start, end, days[0].item(), days[-1].item(), len(days),
-                      _scored(days, conv.excluded_windows), cal[max(0, idx[0] - WARMUP_SESSIONS)].item())
-
-    return window("selection", SELECTION_START, SELECTION_END, sel), window("holdout", HOLDOUT_START, None, hold)
+    return selection, window("holdout", HOLDOUT_START, None, hold), []
 
 
-def _check_universes(store: FeatureStore, conv: Conventions, universes: Sequence[str], years: range,
-                     windows: Sequence[Window]) -> dict[str, str]:
-    out = {}
+def _has_members(store: FeatureStore, name: str, day: date, conv: Conventions) -> bool:
+    members = store.universe(name, day, day, rule=conv.universe_rule).drop("date")
+    return members.width > 0 and any(members.row(0))
+
+
+def _check_universes(store: FeatureStore, conv: Conventions, universes: Sequence[str], sel_years: range,
+                     selection: Window, hold_years: range, holdout: Window | None) -> tuple[dict[str, str], list[str]]:
+    """Universe fingerprints; a selection-year problem raises ``SnapshotError``, a holdout one is returned."""
+    inputs: dict[str, str] = {}
+    problems: list[str] = []
     for name in universes:
-        files = store.universe_files(name, rule=conv.universe_rule)
-        if gaps := [y for y in years if y not in files]:
+        files = store.universe_files(name, rule=conv.universe_rule, years=sel_years)
+        if gaps := [y for y in sel_years if y not in files]:
             raise SnapshotError(f"universe {name} has no member file for {_years_text(gaps)}")
-        for d in sorted({day for w in windows for day in (w.first_session, w.last_session)}):
-            members = store.universe(name, d, d, rule=conv.universe_rule).drop("date")
-            if members.width == 0 or not any(members.row(0)):
+        for d in (selection.first_session, selection.last_session):
+            if not _has_members(store, name, d, conv):
                 raise SnapshotError(f"universe {name} has no members on {d}")
-        out[f"universe:{name}"] = _digest(files, years.start)
-    return out
+        inputs[f"universe:{name}"] = _digest(files, sel_years.start)
+        if holdout is None:
+            continue
+        if gaps := [y for y in hold_years if y not in files]:
+            problems.append(f"universe {name} has no member file for {_years_text(gaps)}")
+            continue
+        try:
+            store.universe_files(name, rule=conv.universe_rule, years=hold_years)
+        except ValueError as e:
+            problems.append(str(e))
+            continue
+        problems += [f"universe {name} has no members on {d}" for d in (holdout.first_session, holdout.last_session)
+                     if not _has_members(store, name, d, conv)]
+    return inputs, problems
 
 
 def load_snapshot(
@@ -306,22 +348,29 @@ def load_snapshot(
     # fingerprint, then read: the store reads only the fingerprinted objects from here on (else InputChanged)
     inputs = {"calendar": store.calendar_fingerprint(), "conventions": _sha1(asdict(conv))}
     store.year_files("returns")  # _windows reads it; fingerprinted with the pv1 fields below
-    selection, holdout = _windows(store, conv)
-    years = range(selection.warmup_start.year, holdout.last_session.year + 1)  # every year a run reads
-    inputs.update(_check_universes(store, conv, names, years, (selection, holdout)))
+    selection, holdout, problems = _windows(store, conv)
+    # every year a selection run reads; a holdout run's (they overlap through the holdout's warm-up)
+    sel_years = range(selection.warmup_start.year, selection.last_session.year + 1)
+    hold_years = range(holdout.warmup_start.year, holdout.last_session.year + 1) if holdout else range(0)
+    found, upro = _check_universes(store, conv, names, sel_years, selection, hold_years, holdout)
+    inputs.update(found)
+    problems += upro
 
-    def gaps(field: str) -> tuple[list[int], dict[int, str]]:
+    def gaps(field: str) -> tuple[list[int], list[int], dict[int, str]]:
         files = store.year_files(field)
-        return [y for y in years if y not in files], files
+        return [y for y in sel_years if y not in files], [y for y in hold_years if y not in files], files
 
     pv1 = sorted(PV1_FIELDS)
     for f in pv1:  # the simulator's own inputs: no partial price panel
-        missing, files = gaps(f)
-        if missing:
-            raise SnapshotError(f"pv1 field {f} has no year file for {_years_text(missing)}")
-        inputs[f] = _digest(files, years.start)
+        sel_gaps, hold_gaps, files = gaps(f)
+        if sel_gaps:
+            raise SnapshotError(f"pv1 field {f} has no year file for {_years_text(sel_gaps)}")
+        if hold_gaps:
+            problems.append(f"pv1 field {f} has no year file for {_years_text(hold_gaps)}")
+        inputs[f] = _digest(files, sel_years.start)
 
     excluded: dict[str, str] = {f: "a simulator input, not a search field" for f in PV1_INTERNAL}
+    holdout_gaps: dict[str, str] = {}
     fields = [f for f in pv1 if f not in PV1_INTERNAL] if "pv1" in datasets else []
     if "pv1" not in datasets:
         excluded.update({f: "dataset pv1 is not in this snapshot" for f in pv1 if f not in PV1_INTERNAL})
@@ -333,23 +382,30 @@ def load_snapshot(
         elif fid in exclude:
             excluded[fid] = exclude[fid]
         else:
-            missing, files = gaps(fid)
-            if missing:
-                excluded[fid] = f"no year file for {_years_text(missing)}"
+            sel_gaps, hold_gaps, files = gaps(fid)
+            if sel_gaps:
+                excluded[fid] = f"no year file for {_years_text(sel_gaps)}"
                 continue
             fields.append(fid)
-            inputs[fid] = _digest(files, years.start)
+            inputs[fid] = _digest(files, sel_years.start)
+            if hold_gaps:
+                holdout_gaps[fid] = f"no year file for {_years_text(hold_gaps)}"
     if not fields:
         raise SnapshotError(f"no search field in datasets {', '.join(datasets)}")
 
     if expect is not None:
         _compare(snapshot_id, dict(expect), inputs)
     snap = SearchSnapshot(snapshot_id, store, conv, names, selection, holdout, tuple(sorted(fields)), excluded,
-                          dict(sorted(inputs.items())))
-    log.info("snapshot %s (%s): %d search fields, %d excluded; selection %s -> %s (%d scored sessions), holdout "
-             "%s -> %s (%d), warm-up from %s", snapshot_id, snap.key()[:12], len(snap.fields), len(excluded),
-             selection.first_session, selection.last_session, selection.scored_sessions, holdout.first_session,
-             holdout.last_session, holdout.scored_sessions, selection.warmup_start)
+                          holdout_gaps, tuple(problems), dict(sorted(inputs.items())))
+    hold = ("none" if holdout is None else
+            f"{holdout.first_session} -> {holdout.last_session} ({holdout.scored_sessions}), "
+            f"{len(problems)} problem(s), {len(holdout_gaps)} field(s) it lacks")
+    log.info("snapshot %s (%s): %d search fields, %d excluded; selection %s -> %s (%d scored sessions), warm-up "
+             "from %s; holdout %s", snapshot_id, snap.key()[:12], len(snap.fields), len(excluded),
+             selection.first_session, selection.last_session, selection.scored_sessions, selection.warmup_start,
+             hold)
+    for p in problems:
+        log.warning("snapshot %s: the holdout cannot run: %s", snapshot_id, p)
     return snap
 
 

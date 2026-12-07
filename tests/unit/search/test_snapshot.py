@@ -146,18 +146,19 @@ def test_search_fields_and_exclusion_reasons(snap):
     public = sorted(f for f in PV1_FIELDS if not f.startswith("_"))
     assert len(public) == 20
     assert snap.fields == tuple(sorted([*public, "fnd_eps", "fnd2_note"]))
-    assert snap.excluded["fnd_old"] == "no year file for 2018-2024"
+    assert snap.excluded["fnd_old"] == "no year file for 2018-2023"
     assert snap.excluded["fnd_brain"] == "field map status brain_only"
     assert snap.excluded["fnd2_spliced"] == "two recipes in one series"
     assert snap.excluded["anl_x"] == "dataset analyst4 is not in this snapshot"
     assert snap.excluded["_vwap_all"] == snap.excluded["_cumfacshr"] == "a simulator input, not a search field"
     assert snap.universes == ("TOP3000", "TOP1000", "TOP500") and snap.universe == "TOP3000"
+    assert snap.holdout_gaps == {} and snap.holdout_problems == ()  # the fixture's holdout is complete
 
 
 def test_missing_field_stops_the_candidate_before_any_data_is_read(snap, monkeypatch):
     expr = "rank(fnd_old) - rank(close) + nope + _vwap_all"
     assert snap.missing(expr) == {
-        "fnd_old": "no year file for 2018-2024",
+        "fnd_old": "no year file for 2018-2023",
         "nope": "not a known field",
         "_vwap_all": "a simulator input, not a search field",
     }
@@ -225,6 +226,19 @@ def test_fundamental_is_used_from_its_publication_not_its_period_end(snap):
     assert PERIOD_END not in sign  # not a session: the period end itself is never a trading signal date
 
 
+@pytest.mark.parametrize("lag", [0, 1])
+def test_a_selection_run_opens_no_holdout_file(root, monkeypatch, lag):
+    """The simulator appends the first session after endDate to ``pnl_extended`` and, with zero PnL lag, evaluates
+    the expression through it; for a run over the selection window that session is in the holdout (ENG-330)."""
+    conv = replace(CONV, pnl_lag=lag)
+    snap = load_snapshot("hist-test", FeatureStore(root), conv, field_map=FIELD_MAP, exclude=EXCLUDE)
+    opened, real = [], snap.store._file
+    monkeypatch.setattr(snap.store, "_file", lambda field, name: opened.append(name) or real(field, name))
+    res = snap.simulate("rank(fnd_eps) - ts_mean(returns, 5)")
+    assert opened and not [n for n in opened if n.startswith("year=2024")]
+    assert res.pnl_extended["date"].to_list()[-1] == date(2023, 12, 16)
+
+
 def test_selection_result_stops_before_the_holdout(snap):
     raw = simulate("rank(fnd_eps)", snap.settings(), snap.store, CONV)
     assert raw.pnl_extended["date"].to_list()[-1] == date(2024, 1, 2)  # the engine appends the first holdout day
@@ -263,6 +277,11 @@ def test_back_adjusted_prices_are_refused(base):
         load_snapshot("hist-test", FeatureStore(base), Conventions(), field_map=FIELD_MAP, exclude=EXCLUDE)
 
 
+def _same_selection(got, want):
+    """What selection may use is the same: search fields, exclusions and the selection window."""
+    assert got.fields == want.fields and dict(got.excluded) == dict(want.excluded) and got.selection == want.selection
+
+
 HOLDOUT_DAYS = [d for d in DATA if d >= HOLDOUT_START]
 EXPRS = ("rank(close)", "ts_delta(close, 3)", "rank(fnd_eps) - ts_mean(returns, 5)", "-ts_rank(vwap, 4)",
          "group_rank(open * volume, sector)", "ts_corr(close, adv20, 6) + rank(cap / sharesout)",
@@ -270,17 +289,33 @@ EXPRS = ("rank(close)", "ts_delta(close, 3)", "rank(fnd_eps) - ts_mean(returns, 
 RUNS = (("close", 0), ("close", 1), ("close", 2), ("vwap", 1))  # (execution, pnl_lag); vwap needs lag 1
 
 
-def rewrite_holdout(base: Path, dst: Path, seed: int, null_share: float, members: bool, new_sec: bool) -> Path:
-    """A copy of the lake whose every post-2023 value is new: each pv1 field and fnd_eps from ``seed`` (a share of
-    rows absent, returns always present), TOP3000's 2024 members on each session drawn among the securities outside TOP1000
-    (``members``), and a fifth security in 2024 only (``new_sec``). Files are hard links of ``base``; a rewritten
-    one is unlinked first, so ``base`` is untouched."""
-    shutil.copytree(base, dst, copy_function=os.link)
+HOLDOUT_FIELDS = (*sorted(PV1_FIELDS), "fnd_eps")
+
+
+def change_holdout(dst: Path, seed: int, mode: str, null_share: float, new_sec: bool) -> None:
+    """Change the 2024 files of the lake at ``dst`` (hard links of the base lake: a changed file is unlinked first,
+    so the base is untouched). Each pv1 field, fnd_eps and universe file is kept, rewritten or deleted: all
+    rewritten (``mode`` "rewrite"), each deleted or kept ("delete") or any of the three ("mixed"), drawn from ``seed``.
+    A rewritten field holds new values (a ``null_share`` of rows absent, returns always present; a fifth security
+    with ``new_sec``); a rewritten TOP3000 holds new members (TOP1000's always among them); a rewritten TOP1000 or
+    TOP500 file is kept as it is."""
     rng = np.random.default_rng(seed)
     secs = (*SECS, 5) if new_sec else SECS
-    for f in (*sorted(PV1_FIELDS), "fnd_eps"):
+
+    def action() -> str:
+        if mode == "rewrite":
+            return "rewrite"
+        if mode == "delete":
+            return "delete" if rng.random() < 0.5 else "keep"
+        return ("keep", "rewrite", "delete")[int(rng.integers(3))]
+
+    for f in HOLDOUT_FIELDS:
+        if (act := action()) == "keep":
+            continue
         for p in (dst / "features" / f).glob("year=2024.*"):
             p.unlink()
+        if act == "delete":
+            continue
         rows = []
         for d in HOLDOUT_DAYS:
             for s in secs:
@@ -290,28 +325,24 @@ def rewrite_holdout(base: Path, dst: Path, seed: int, null_share: float, members
                      else rng.uniform(0.1, 100.0))
                 rows.append((d, s, v))
         put_field(dst, f, rows, GROUP_DTYPE.get(f, pl.Float64))
-    if members:
-        for p in (dst / "universe" / "top3000").glob("year=2024.*"):
+    for name in ("top3000", "top1000", "top500"):
+        if (act := action()) == "keep" or (act == "rewrite" and name != "top3000"):
+            continue
+        for p in (dst / "universe" / name).glob("year=2024.*"):
             p.unlink()
-        put_universe(dst, "top3000", [(d, s) for d in HOLDOUT_DAYS  # TOP1000 (1-3) stays a subset
-                                      for s in (*SECS[:3], *(s for s in secs[3:] if rng.random() < 0.5))])
-    return dst
+        if act == "rewrite":
+            put_universe(dst, name, [(d, s) for d in HOLDOUT_DAYS
+                                     for s in (*SECS[:3], *(s for s in secs[3:] if rng.random() < 0.5))])
 
 
 _BASE_SNAPS: dict = {}  # Conventions -> the unchanged lake's snapshot, or its refusal message
 
 
-def _selection_run(root: Path, conv: Conventions, expr: str, variant: dict, cache: dict | None = None):
-    """The selection-window result of ``expr``, or the refusal message when the snapshot refuses ``conv``."""
-    snap = None if cache is None else cache.get(conv)
-    if snap is None:
-        try:
-            snap = load_snapshot("hist-test", FeatureStore(root), conv, field_map=FIELD_MAP, exclude=EXCLUDE)
-        except SnapshotError as e:
-            snap = str(e)
-        if cache is not None:
-            cache[conv] = snap
-    return snap if isinstance(snap, str) else snap.simulate(expr, snap.settings(**variant))
+def _snapshot(root: Path, conv: Conventions):
+    try:
+        return load_snapshot("hist-test", FeatureStore(root), conv, field_map=FIELD_MAP, exclude=EXCLUDE)
+    except SnapshotError as e:
+        return str(e)
 
 
 @settings(max_examples=20, deadline=None, suppress_health_check=[HealthCheck.too_slow])
@@ -319,22 +350,35 @@ def _selection_run(root: Path, conv: Conventions, expr: str, variant: dict, cach
        vwap_source=st.sampled_from(("rth", "all")), scope=st.sampled_from(("inputs", "operators")),
        expr=st.sampled_from(EXPRS), delay=st.sampled_from((0, 1)), decay=st.sampled_from((0, 4)),
        neutralization=st.sampled_from(("NONE", "MARKET", "SECTOR")), seed=st.integers(0, 2**32 - 1),
-       null_share=st.sampled_from((0.0, 0.3)), members=st.booleans(), new_sec=st.booleans())
+       mode=st.sampled_from(("rewrite", "delete", "mixed")), after_load=st.booleans(),
+       null_share=st.sampled_from((0.0, 0.3)), new_sec=st.booleans())
 def test_holdout_data_never_changes_a_selection_run(base, adjust, run, vwap_source, scope, expr, delay, decay,
-                                                    neutralization, seed, null_share, members, new_sec):
-    """Under any conventions the snapshot accepts, a selection-window run gives the same dates, weights, PnL,
-    traded dollars and position counts whatever the post-2023 data holds (prices, corporate-action factors,
-    returns, fundamentals, groups, universe members, a new security). Conventions it refuses run nothing."""
+                                                    neutralization, seed, mode, after_load, null_share, new_sec):
+    """Under any conventions the snapshot accepts, the 2024 files may be rewritten or deleted (prices, factors,
+    returns, fundamentals, groups, universe members, a new security), before the snapshot is loaded or between
+    loading it and running: what selection may use (search fields, exclusions, the selection window) and a
+    selection-window run (dates, weights, PnL, traded dollars, position counts) stay the same. Conventions the
+    snapshot refuses run nothing."""
     conv = replace(Conventions(), price_adjustment=adjust, execution=run[0], pnl_lag=run[1], vwap_source=vwap_source,
                    pasteurize_scope=scope)
-    variant = {"delay": delay, "decay": decay, "neutralization": neutralization}
-    want = _selection_run(base, conv, expr, variant, _BASE_SNAPS)
-    if isinstance(want, str):
+    if conv not in _BASE_SNAPS:
+        _BASE_SNAPS[conv] = _snapshot(base, conv)
+    base_snap = _BASE_SNAPS[conv]
+    if isinstance(base_snap, str):
         return
+    variant = {"delay": delay, "decay": decay, "neutralization": neutralization}
+    want = base_snap.simulate(expr, base_snap.settings(**variant))
     with tempfile.TemporaryDirectory() as tmp:
-        got = _selection_run(rewrite_holdout(base, Path(tmp) / "alphalab", seed, null_share, members, new_sec), conv,
-                             expr, variant)
-        assert not isinstance(got, str), got
+        dst = shutil.copytree(base, Path(tmp) / "alphalab", copy_function=os.link)
+        if after_load:
+            snap = _snapshot(dst, conv)
+            change_holdout(dst, seed, mode, null_share, new_sec)
+        else:
+            change_holdout(dst, seed, mode, null_share, new_sec)
+            snap = _snapshot(dst, conv)
+        assert not isinstance(snap, str), snap
+        _same_selection(snap, base_snap)
+        got = snap.simulate(expr, snap.settings(**variant))
         assert got.dates == want.dates
         for name in ("weights", "pnl", "pnl_extended"):
             assert getattr(got, name).equals(getattr(want, name)), name
@@ -376,10 +420,16 @@ def test_calendar_without_the_full_warmup_is_refused(root):
         load(root)
 
 
-def test_calendar_without_a_holdout_is_refused(root):
+def test_calendar_without_a_holdout_leaves_the_selection_whole(root, snap):
     write_calendar(root, WARMUP + SELECTION)
-    with pytest.raises(SnapshotError, match="no holdout session"):
-        load(root)
+    got = load(root)
+    _same_selection(got, snap)
+    assert got.holdout is None and got.holdout_problems == ("the calendar ends 2023-12-16: no session from 2024-01-01",)
+    with pytest.raises(SnapshotError, match="the snapshot has no holdout: the calendar ends 2023-12-16"):
+        got.settings("holdout")
+    with pytest.raises(ValueError, match="or the holdout \(none: the calendar ends"):
+        got.simulate("rank(close)", SimSettings(startDate="2024-01-01", endDate="2024-02-16"))
+    assert got.simulate("rank(close)").weights.equals(snap.simulate("rank(close)").weights)
 
 
 def test_universe_year_gap_is_refused(root):
@@ -395,11 +445,46 @@ def test_universe_built_under_another_rule_is_refused(root):
         load(root)
 
 
-def test_universe_without_members_at_a_window_edge_is_refused(root):
+def test_universe_without_members_at_the_selection_edge_is_refused(root):
+    put_universe(root, "top500", [(d, s) for d in DATA if d.year == 2023 and d != date(2023, 12, 16)
+                                  for s in SECS[:2]])
+    with pytest.raises(SnapshotError, match="universe TOP500 has no members on 2023-12-16"):
+        load(root)
+
+
+def test_holdout_problems_are_reported_and_stop_only_holdout_runs(root, snap):
+    """A holdout universe without members on its last session, a holdout universe year built under another rule
+    and a missing holdout year of a pv1 field: the selection is untouched, no holdout run is made."""
     put_universe(root, "top500", [(d, s) for d in DATA if d.year == 2024 and d != date(2024, 2, 16)
                                   for s in SECS[:2]])
-    with pytest.raises(SnapshotError, match="universe TOP500 has no members on 2024-02-16"):
-        load(root)
+    put_universe(root, "top1000", [(d, s) for d in DATA if d.year == 2024 for s in SECS[:3]],
+                 rule=UniverseRule(lookback=99))
+    for p in (root / "features" / "split").glob("year=2024.*"):
+        p.unlink()
+    got = load(root)
+    _same_selection(got, snap)
+    assert got.holdout == snap.holdout and len(got.holdout_problems) == 3
+    problems = " | ".join(got.holdout_problems)
+    assert "TOP1000 year=2024" in problems and "universe TOP500 has no members on 2024-02-16" in problems
+    assert "pv1 field split has no year file for 2024" in problems
+    with pytest.raises(SnapshotError, match="the holdout cannot be run: .*split"):
+        got.simulate("rank(close)", got.settings("holdout"))
+    assert got.simulate("rank(close)").weights.equals(snap.simulate("rank(close)").weights)
+
+
+def test_a_field_missing_a_holdout_year_is_a_search_field_with_a_holdout_gap(root, snap):
+    for p in (root / "features" / "fnd_eps").glob("year=2024.*"):
+        p.unlink()
+    got = load(root)
+    _same_selection(got, snap)  # fnd_eps stays a search field
+    assert got.holdout_gaps == {"fnd_eps": "no year file for 2024"} and got.holdout_problems == ()
+    assert got.missing("rank(fnd_eps)") == {}
+    assert got.missing("rank(fnd_eps) + nope", "holdout") == {"fnd_eps": "no year file for 2024",
+                                                               "nope": "not a known field"}
+    with pytest.raises(MissingFields, match="fnd_eps: no year file for 2024"):
+        got.simulate("rank(fnd_eps)", got.settings("holdout"))
+    assert got.simulate("rank(close)", got.settings("holdout")).dates == HOLDOUT  # other holdout runs still run
+    assert got.simulate("rank(fnd_eps)").weights.equals(snap.simulate("rank(fnd_eps)").weights)
 
 
 def test_incomplete_price_panel_is_refused(root):
@@ -408,11 +493,13 @@ def test_incomplete_price_panel_is_refused(root):
         load(root)
 
 
-def test_returns_missing_at_the_end_are_refused(root):
+def test_without_holdout_returns_there_is_no_holdout(root, snap):
     for p in (root / "features" / "returns").glob("year=2024.*"):
         p.unlink()
-    with pytest.raises(SnapshotError, match="no returns from 2024-01-01"):
-        load(root)
+    got = load(root)
+    _same_selection(got, snap)
+    assert got.holdout is None and got.holdout_problems == (
+        "no returns from 2024-01-01 to the calendar's end 2024-03-04",)
 
 
 def test_calendar_running_into_a_year_without_data_keeps_the_covered_holdout(root):

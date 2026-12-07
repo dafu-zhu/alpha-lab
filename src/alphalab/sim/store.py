@@ -414,18 +414,19 @@ class FeatureStore:
         calendar by this store must find it unchanged (``InputChanged``)."""
         return self._pin("master/calendar.parquet", _fingerprint(self.root / "master" / "calendar.parquet"))
 
-    def universe_files(self, name: str, rule=None) -> dict[int, str]:
+    def universe_files(self, name: str, rule=None, years: range | None = None) -> dict[int, str]:
         """Universe ``name``'s member files in the mirror (``sync`` updates them from S3): year -> fingerprint (S3
         ETag, or a hash of a local-only file), ascending; later reads by this store must find them unchanged
-        (``InputChanged``). ``rule``: as for ``universe``, every year file of a ranked universe must record it, else
-        ``ValueError``."""
+        (``InputChanged``). ``rule``: as for ``universe``, every year file of a ranked universe in ``years`` (default:
+        every year held) must record it, else ``ValueError``."""
         key = name.upper()
         if key not in UNIVERSES:
             raise KeyError(f"unknown universe {name!r}; valid: {', '.join(UNIVERSES)}")
         paths = _local_years(self.root / "universe" / key.lower())
         out = {y: self._pin(f"universe/{key.lower()}/{paths[y].name}", _fingerprint(paths[y])) for y in sorted(paths)}
-        if paths and rule is not None and key in RANKED_UNIVERSES:
-            self._check_rule(key, date(min(paths), 1, 1), date(max(paths), 12, 31), rule)
+        span = years if years is not None else range(min(paths), max(paths) + 1) if paths else range(0)
+        if len(span) and rule is not None and key in RANKED_UNIVERSES:
+            self._check_rule(key, date(span[0], 1, 1), date(span[-1], 12, 31), rule)
         return out
 
     def _s3_year_etags(self) -> dict[str, dict[int, str]]:
