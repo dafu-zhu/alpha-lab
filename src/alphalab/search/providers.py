@@ -37,7 +37,9 @@ subscription; ``ProviderError`` otherwise (exit status, timeout, no result).
 ``SubscriptionRouter.generate_for_run`` routes one generation of a run (a saved generation is returned without a
 call):
 
-1. Providers are asked in order (Claude, then Codex), skipping a closed one.
+1. Providers are asked in order (Claude, then Codex), skipping a closed one. The gate is checked before the login
+   check and again just before the prompt is sent, so a provider another router closed while its login was checked
+   gets no prompt (and no log entry: it is skipped like a closed one).
 2. The gate: a window a provider reported at or above ``gate`` (80%), or closed, closes that provider until the
    window resets (the latest reset when several are over; for the rest of the router's life when one has no reset
    time). The answer of the call that saw it is still used.
@@ -47,7 +49,8 @@ call):
    refused: nothing is saved, no other provider is asked, and the error propagates with the same type but a fixed
    message naming only the provider and what was wrong (``InvalidResponse.field``, or the number of failed checks),
    and with no error chained to it, since the checks' own messages quote the answer. Those go, redacted, only to the
-   provider log.
+   provider log. Neither the refusal nor a failed write of its log entry is chained to an error the caller is
+   handling either (it may quote the same answer).
 5. When no provider answered and every provider is closed, the run is stopped (``RunState.stop``) and
    ``ProvidersExhausted`` names the earliest known reopening. When some provider is still open (it failed, or the
    reset it gave has already passed), a ``ProviderError`` naming each failure propagates and the run goes on.
@@ -57,11 +60,12 @@ go to the run's provider log (``RunState.record_provider_call``), which lives wi
 accepted generation is saved together with its log entry in one transaction, and a stop with its entry, so a saved
 generation never loses the closure its call reported. When an overlapping call (another router on the run) already
 saved the same answer, the later call's entry is logged as ``duplicate``, so a saved generation has one ``accepted``
-entry. Before asking each provider a router reads the log and closes each provider until the latest reset still
-ahead that any of its entries gave, so neither a resumed run nor an overlapping router asks a provider another call
-closed, whatever order the calls were logged in. Exception messages name
-the provider and what happened, never what a CLI printed or a provider answered; a note keeps at most
-``NOTE_CHARS`` of it, with anything that looks like a key or token replaced.
+entry. Before asking each provider, and again just before sending it the prompt, a router reads the log and closes
+each provider until the latest reset still ahead that any of its entries gave, so neither a resumed run nor an
+overlapping router sends a prompt to a provider another call closed, whatever order the calls were logged in. (A
+prompt already sent when another call logs the closure still finishes.) Exception messages name the provider and
+what happened, never what a CLI printed or a provider answered; a note keeps at most ``NOTE_CHARS`` of it, with
+anything that looks like a key or token replaced.
 """
 from __future__ import annotations
 
@@ -72,6 +76,7 @@ import os
 import re
 import shutil
 import subprocess
+import sys
 import tempfile
 import time
 from collections.abc import Callable, Mapping, Sequence
@@ -437,12 +442,17 @@ class _CliProvider:
             report.note = redact(f"login check: {summary}")
             raise ProviderUnavailable(self.name, NOT_SUBSCRIPTION)
 
-    def generate(self, request: GenerationRequest) -> Mapping[str, Any] | str:
+    def generate(self, request: GenerationRequest, *,
+                 before_send: Callable[[], None] | None = None) -> Mapping[str, Any] | str:
+        """Check the login, run ``before_send`` (the router's gate: it raises to stop the call), then send the
+        prompt and read the answer."""
         report = self.last_report = CallReport(self.name)
         with tempfile.TemporaryDirectory(prefix="alphalab-gen-", ignore_cleanup_errors=True) as td:
             folder = Path(td)
             env = clean_env(self.env)
             self.check_login(folder, env, report)  # before anything is sent
+            if before_send is not None:  # after the login check, which takes a while: just before the prompt
+                before_send()
             argv = [*self.command, *self._args(request, folder)]
             start = time.monotonic()
             try:
@@ -633,6 +643,54 @@ def _now() -> datetime:
     return datetime.now(timezone.utc)
 
 
+class _ClosedMeanwhile(Exception):
+    """The run's log closed the provider after the router chose it and before its prompt was sent."""
+
+
+class _Gated:
+    """``provider`` with ``check`` run just before its prompt is sent: after a CLI's login check, else first."""
+
+    def __init__(self, provider: GenerationProvider, check: Callable[[], None]):
+        self.provider, self.check, self.name = provider, check, provider.name
+
+    def generate(self, request: GenerationRequest) -> Mapping[str, Any] | str:
+        if isinstance(self.provider, _CliProvider):
+            return self.provider.generate(request, before_send=self.check)
+        self.check()
+        return self.provider.generate(request)
+
+
+def _unlink(error: BaseException, outer: BaseException) -> None:
+    """Remove every link to ``outer`` from ``error``'s chain (its causes and contexts, recursively)."""
+    seen: list[BaseException] = []
+    todo: list[BaseException | None] = [error]
+    while todo:
+        x = todo.pop()
+        if x is None or x is outer or any(x is y for y in seen):
+            continue
+        seen.append(x)
+        if x.__context__ is outer:
+            x.__context__ = None
+        if x.__cause__ is outer:
+            x.__cause__ = None
+        todo += [x.__cause__, x.__context__, *getattr(x, "exceptions", ())]
+
+
+class _Apart:
+    """A block whose escaping exception carries no link to the exception the caller is handling, if any (Python
+    chains that one as ``__context__`` to whatever is raised meanwhile, even in a function the handler calls). A
+    refusal leaves apart from the caller's errors, which may quote the answer: a caller that ran ``parse_response``
+    on it itself, say."""
+
+    def __enter__(self) -> None:
+        self.outer = sys.exc_info()[1]
+
+    def __exit__(self, kind: Any, error: BaseException | None, tb: Any) -> bool:
+        if error is not None and self.outer is not None:
+            _unlink(error, self.outer)
+        return False
+
+
 class SubscriptionRouter:
     """Routes generations across providers within their usage limits (see the module docstring). ``providers``
     default to ``ClaudeCli()`` then ``CodexCli()``; ``clock`` returns the time (UTC)."""
@@ -677,6 +735,15 @@ class SubscriptionRouter:
                 self._close(call["provider"],
                             Closure(until, _word(detail.get("reason"), 200) or "closed earlier in this run"))
 
+    def _still_open(self, state: RunState, name: str) -> Callable[[], None]:
+        """The gate just before a prompt is sent: read the run's log again and raise ``_ClosedMeanwhile`` when
+        provider ``name`` is closed (another router on the run may have closed it while its login was checked)."""
+        def check() -> None:
+            self.restore(state)
+            if self.closure(name) is not None:
+                raise _ClosedMeanwhile(name)
+        return check
+
     def generate_for_run(
         self,
         state: RunState,
@@ -714,8 +781,10 @@ class SubscriptionRouter:
                 p.last_report = None
             refusal: InvalidResponse | InvalidCandidate | None = None
             try:
-                gen = generate(request, p, state.config.settings, state.config.snapshot, limit=limit,
-                               attempt=attempt)
+                gen = generate(request, _Gated(p, self._still_open(state, p.name)), state.config.settings,
+                               state.config.snapshot, limit=limit, attempt=attempt)
+            except _ClosedMeanwhile:  # closed while its login was checked: no prompt sent, skipped like a closed one
+                continue
             except ProviderError as e:
                 outcome = ("limit" if isinstance(e, ProviderLimit) else
                            "unavailable" if isinstance(e, ProviderUnavailable) else "error")
@@ -728,10 +797,12 @@ class SubscriptionRouter:
             except BaseException as e:
                 self._log(state, p, hypothesis_id, attempt, "error", e)
                 raise
-            if refusal is not None:  # logged and raised after the except block has ended, so neither the refusal
-                # nor a failed write of its entry carries the checks' error (which quotes the answer) as __context__
-                state.record_provider_call(hypothesis_id, attempt, p.name, outcome, detail)
-                raise refusal
+            if refusal is not None:  # logged and raised after the except block has ended, and apart from any error
+                # the caller is handling, so neither the refusal nor a failed write of its entry carries an error
+                # that quotes the answer (the checks' own, or the caller's) as __context__
+                with _Apart():
+                    state.record_provider_call(hypothesis_id, attempt, p.name, outcome, detail)
+                    raise refusal
             call = ProviderCall(hypothesis_id, attempt, p.name, "accepted", self._gate(p))
             try:  # "duplicate" instead when an overlapping call already saved the same answer
                 state.save_generation(hypothesis_id, attempt, gen.provider, gen.to_dict(), call=call)

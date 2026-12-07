@@ -348,6 +348,26 @@ def test_an_answer_off_the_schema_or_failing_the_checks_is_refused_and_no_one_el
     assert state.status == "running"
 
 
+@pytest.mark.parametrize("write", ["ok", "fails", "fails_twice"])
+def test_a_refusal_raised_while_the_caller_handles_the_parsers_error_carries_none_of_it(tmp_path, write):
+    """The review's reproduction: the caller parses an answer with an unexpected key holding a marker and, from its
+    ``except InvalidResponse`` handler, asks the router, whose CLI returns the same answer. Neither the refusal nor a
+    failed write of its log entry (one error, or a failed cleanup chained to it) is chained to the caller's error,
+    so no traceback prints the marker."""
+    answer = {**GOOD, "QZMARKERXYZ": "QZMARKERXYZ"}
+    state = RunState.open(_config(), tmp_path)
+    router = _router(FakeCli(claude_reply(answer)), FakeCli())
+    escaping = InvalidResponse if write == "ok" else sqlite3.OperationalError
+    with (FailingWrites(at=() if write == "ok" else {1}, chained=write == "fails_twice"),
+          pytest.raises(escaping) as info):
+        try:
+            parse_response(answer, VariantGrid())
+        except InvalidResponse:
+            router.generate_for_run(state, "H1")
+    assert len(_chain(info.value)) == (2 if write == "fails_twice" else 1)  # its own errors, not the caller's
+    assert not any("QZMARKERXYZ" in s for s in _shown(info.value))
+
+
 def test_a_bad_codex_answer_is_refused_too(tmp_path):
     state = RunState.open(_config(), tmp_path)
     router = SubscriptionRouter([CodexCli(runner=FakeCli(codex_reply("not json")))], clock=Clock())
@@ -629,10 +649,11 @@ def test_the_log_lives_with_the_private_run_records():
 
 class FailingWrites:
     """Makes the run's write transactions numbered in ``at`` (1 = the first while active) fail after their writes,
-    so they roll back, as a full disk or a lost file lock would."""
+    so they roll back, as a full disk or a lost file lock would. With ``chained``, the error raised is a second one
+    raised while handling the first (a failed cleanup), so a chain of two leaves the run's code."""
 
-    def __init__(self, at=()):
-        self.at, self.count, self.active = set(at), 0, True
+    def __init__(self, at=(), chained=False):
+        self.at, self.count, self.active, self.chained = set(at), 0, True, chained
         self._tx = RunState._tx
 
     def __enter__(self):
@@ -645,6 +666,11 @@ class FailingWrites:
                 if outer.active:
                     outer.count += 1
                     if outer.count in outer.at:
+                        if outer.chained:
+                            try:
+                                raise sqlite3.OperationalError("injected write failure")
+                            except sqlite3.OperationalError:
+                                raise sqlite3.OperationalError("injected cleanup failure")  # noqa: B904
                         raise sqlite3.OperationalError("injected write failure")
 
         self._patch = mock.patch.object(RunState, "_tx", tx)
@@ -741,6 +767,25 @@ def test_a_provider_another_router_closed_during_the_request_is_not_asked(tmp_pa
     assert first_codex.order == []  # not even its login was checked
     assert _outcomes(state) == [("claude", "error"), ("codex", "limit"), ("claude", "error")]
     assert _closed_until(state.provider_calls("codex")[0]) == reset
+
+
+def test_a_closure_logged_while_the_login_is_checked_stops_the_prompt(tmp_path):
+    """The review's reproduction: while router A waits for ``claude auth status``, router B answers another
+    hypothesis with Claude at 85% and a reset ahead. A's login check then succeeds, but A sends Claude no prompt:
+    it reads the log again just before sending, and asks Codex instead."""
+    state, clock = RunState.open(_config(), tmp_path), Clock()
+    reset = T0 + timedelta(hours=2)
+    b = _router(FakeCli(claude_reply(windows={"five_hour": (0.85, reset)})), FakeCli(), clock)
+
+    def login_meanwhile(argv, cwd):
+        assert b.generate_for_run(state, "H2").provider == "claude"
+        return CLAUDE_LOGIN_OK
+
+    a_claude, a_codex = FakeCli(login=login_meanwhile), FakeCli(codex_reply())
+    assert _router(a_claude, a_codex, clock).generate_for_run(state, "H1").provider == "codex"
+    assert a_claude.order == ["login"]  # its login was checked, then no prompt was sent
+    assert _outcomes(state) == [("claude", "accepted"), ("codex", "accepted")]  # B's Claude, then A's Codex
+    assert _closed_until(state.provider_calls("claude")[0]) == reset
 
 
 # -- a real subprocess -----------------------------------------------------------------------------------------------
@@ -1125,13 +1170,22 @@ _SHAPES = ["text", "cut", "list", "extra_key", "missing", "sign", "sign_object",
            "expression_type", "rationale_type", "too_long", "field", "operator", "syntax", "forward"]
 
 
+def _while_handling(error: BaseException, call):
+    """Run ``call`` from the handler of ``error``, as a caller handling its own error would."""
+    try:
+        raise error
+    except type(error):
+        call()
+
+
 @PROPERTY
 @given(m=_MARK, shape=st.sampled_from(_SHAPES), first=st.sampled_from(["claude", "codex"]),
-       write_fails=st.booleans())
-def test_property_a_refused_answer_keeps_its_type_and_shows_none_of_its_content(m, shape, first, write_fails):
+       write=st.sampled_from(["ok", "fails", "fails_twice"]), in_handler=st.booleans())
+def test_property_a_refused_answer_keeps_its_type_and_shows_none_of_its_content(m, shape, first, write, in_handler):
     """Whatever escapes the router for a refused answer (the refusal, or the error of a failed write of its log
-    entry) shows nothing of the answer: not in its message, arguments, attributes or notes, nor in any exception
-    chained to it."""
+    entry, alone or with a failed cleanup chained to it) shows nothing of the answer: not in its message, arguments,
+    attributes or notes, nor in any exception chained to it, also when the router is called while the caller
+    handles an error that quotes the answer."""
     answer = _bad_answer(shape, m)
     try:  # what the checks themselves say: the type and field the refusal must keep
         parse_response(answer, ONE)
@@ -1145,9 +1199,18 @@ def test_property_a_refused_answer_keeps_its_type_and_shows_none_of_its_content(
         (CodexCli(runner=asked), ClaudeCli(runner=other))
     with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as td:
         state = RunState.open(_config(), td)
+        write_fails = write != "ok"
         escaping = sqlite3.OperationalError if write_fails else (InvalidResponse, InvalidCandidate)
-        with FailingWrites(at={1} if write_fails else ()), pytest.raises(escaping) as info:
+
+        def call():
             SubscriptionRouter(pair, clock=Clock()).generate_for_run(state, "H1", grid=ONE)
+
+        with (FailingWrites(at={1} if write_fails else (), chained=write == "fails_twice"),
+              pytest.raises(escaping) as info):
+            if in_handler:  # the caller's own error quotes the answer, as a caller that checked it itself would
+                _while_handling(LookupError(f"the caller's own error about {answer!r}"), call)
+            else:
+                call()
         e = info.value
         shown = _shown(e)
         assert not any(m in s or m.lower() in s for s in shown), shown  # the whole chain, even a suppressed link
@@ -1173,6 +1236,11 @@ def _closed_until(call: dict) -> datetime | None:
     return _utc(call["detail"].get("closed_until"))
 
 
+def _log_closes(state: RunState, name: str, now: datetime) -> list[datetime]:
+    """The resets still ahead that the run's log gives provider ``name``: non-empty while the log closes it."""
+    return [u for c in state.provider_calls(name) if (u := _closed_until(c)) is not None and u > now]
+
+
 @hyp_settings(max_examples=150, deadline=None, suppress_health_check=[HealthCheck.too_slow])
 @given(data=st.data(), requests=st.integers(1, 6), failing=st.sets(st.integers(1, 10), max_size=3))
 def test_property_after_failed_writes_and_overlapping_calls_each_generation_has_one_entry_and_closures_hold(
@@ -1189,11 +1257,11 @@ def test_property_after_failed_writes_and_overlapping_calls_each_generation_has_
     with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as td:
         state = RunState.open(_config(), td)
         current = [0]  # the first router's attempt in flight
+        asked_while_closed: list = []  # checked after the routers ran: an assertion in a call would be suppressed
 
         def asked(provider):
-            now = clock()
-            closed = [c for c in state.provider_calls(provider.name) if (u := _closed_until(c)) and u > now]
-            assert not closed, f"{provider.name} asked while the log closed it: {closed}"
+            if closes := _log_closes(state, provider.name, clock()):
+                asked_while_closed.append((provider.name, closes))
 
         def overlapping(provider):
             asked(provider)
@@ -1212,6 +1280,7 @@ def test_property_after_failed_writes_and_overlapping_calls_each_generation_has_
                 current[0] = data.draw(st.integers(0, 2), label="attempt")
                 with contextlib.suppress(Exception):
                     first.generate_for_run(state, "H1", attempt=current[0], grid=ONE)
+        assert asked_while_closed == []  # no provider asked while the log closed it
 
         resumed = RunState.open(_config(), td)
         log = resumed.provider_calls()
@@ -1231,3 +1300,81 @@ def test_property_after_failed_writes_and_overlapping_calls_each_generation_has_
             ahead = [u for c in resumed.provider_calls(name) if (u := _closed_until(c)) is not None and u > now]
             c = fresh.closure(name)
             assert (c.until if c else None) == (max(ahead) if ahead else None), name
+
+
+# -- property: a closure logged while a login is checked stops the prompt -------------------------------------------
+
+
+_DRAWN = {"claude": st.sampled_from(["answer", "over_gate", "closed", "limit", "error"]),
+          "codex": st.sampled_from(["answer", "limit", "error"])}
+
+
+def _drawn_reply(name: str, kind: str, reset: datetime):
+    """A reply of CLI ``name``: an answer (for Claude below the gate, over it, or with its window closed), a limit
+    message with ``reset``, or a failure."""
+    if name == "codex":
+        if kind == "answer":
+            return codex_reply()
+        return codex_reply(error=f"You've hit your usage limit|limit reached|{_epoch(reset)}" if kind == "limit"
+                           else "stream disconnected")
+    if kind in ("answer", "over_gate"):
+        return claude_reply(windows={"five_hour": (0.1 if kind == "answer" else 0.85, reset)})
+    if kind == "closed":
+        return claude_reply(windows={"five_hour": (1.0, reset)}, status="rejected")
+    if kind == "limit":
+        return claude_reply(error="You've hit your session limit", windows={"five_hour": (1.0, reset)},
+                            status="rejected", rc=1)
+    return claude_reply(error="Internal server error", rc=1)
+
+
+class AtLogin:
+    """CLI ``name`` for one router. Its login check first runs ``during_login`` (when given), then succeeds; each
+    prompt draws its reply. Every prompt sent is recorded in ``sends`` with the resets the run's log still held for
+    ``name`` at that moment (non-empty: sent while the log closed it)."""
+
+    def __init__(self, name, router, data, state, clock, sends, during_login=None):
+        self.name, self.router, self.data, self.state, self.clock = name, router, data, state, clock
+        self.sends, self.during_login = sends, during_login
+
+    def __call__(self, argv, stdin, cwd, env, timeout):
+        if _is_login(argv):
+            if self.during_login is not None:
+                self.during_login()
+            return CODEX_LOGIN_OK if self.name == "codex" else CLAUDE_LOGIN_OK
+        now = self.clock()
+        self.sends.append((self.router, self.name, _log_closes(self.state, self.name, now)))
+        kind = self.data.draw(_DRAWN[self.name], label=f"{self.router} {self.name} reply")
+        reset = now + timedelta(minutes=self.data.draw(st.sampled_from([30, 120]), label="reset in"))
+        r = _drawn_reply(self.name, kind, reset)
+        return r(list(argv), Path(cwd)) if callable(r) else r
+
+
+@hyp_settings(max_examples=150, deadline=None, suppress_health_check=[HealthCheck.too_slow])
+@given(data=st.data(), requests=st.integers(1, 6))
+def test_property_no_prompt_is_sent_while_the_log_closes_its_provider_even_one_closed_during_the_login_check(
+        data, requests):
+    """Two routers with Claude and Codex CLIs answer requests on the same run. While the first router checks a
+    CLI's login, the second may make a whole request, whose reply may put Claude over the gate, close its window, or
+    hit a limit of either. No router sends a prompt to a provider while the run's log closes it. Sends are checked
+    after the routers ran, outside the blocks that suppress their errors."""
+    clock, sends = Clock(), []
+    with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as td:
+        state = RunState.open(_config(), td)
+
+        def meanwhile():
+            if data.draw(st.booleans(), label="request during the login check"):
+                with contextlib.suppress(Exception):
+                    second.generate_for_run(state, "H1", attempt=data.draw(st.integers(0, 3), label="attempt"),
+                                            grid=ONE)
+
+        second = SubscriptionRouter([ClaudeCli(runner=AtLogin("claude", "second", data, state, clock, sends)),
+                                     CodexCli(runner=AtLogin("codex", "second", data, state, clock, sends))],
+                                    clock=clock)
+        first = SubscriptionRouter([ClaudeCli(runner=AtLogin("claude", "first", data, state, clock, sends, meanwhile)),
+                                    CodexCli(runner=AtLogin("codex", "first", data, state, clock, sends, meanwhile))],
+                                   clock=clock)
+        for _ in range(requests):
+            clock.advance(minutes=data.draw(st.sampled_from([0, 0, 45, 150]), label="minutes"))
+            with contextlib.suppress(Exception):
+                first.generate_for_run(state, "H1", attempt=data.draw(st.integers(0, 3), label="attempt"), grid=ONE)
+    assert [s for s in sends if s[2]] == [], sends
