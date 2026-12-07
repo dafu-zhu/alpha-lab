@@ -32,7 +32,9 @@ from alphalab.sim.engine import WARMUP_SESSIONS, simulate
 from alphalab.sim.metrics import metrics
 from alphalab.sim.settings import Conventions, SimSettings
 from alphalab.sim.store import FeatureStore, InputChanged
-from tests.unit.sim.conftest import FakeLake, free_reads, programs, put_field, put_universe, render, write_calendar
+from tests.unit.sim.conftest import (
+    FakeLake, file_system, free_reads, programs, put_field, put_universe, render, write_calendar,
+)
 
 WARMUP = [date(2013, 3, 1) + timedelta(days=i) for i in range(306)]  # through 2013-12-31
 SELECTION = [date(y, m, d) for y in range(2014, 2024) for m in range(1, 13) for d in (2, 16)]
@@ -859,72 +861,122 @@ def long_snap(long_base):
     return load(long_base)
 
 
+@pytest.fixture(scope="module")
+def long_lake(long_base, tmp_path_factory):
+    """The long lake in S3, a warm mirror of all of it (every copy with its ETag sidecar), and the snapshot loaded
+    through a fresh mirror: the reference of a load through the lake client."""
+    remote = _s3_of(long_base)
+    warm = tmp_path_factory.mktemp("long_warm")
+    for key, (body, etag) in remote.items():
+        p = warm / key
+        p.parent.mkdir(parents=True, exist_ok=True)
+        p.write_bytes(body)
+        p.with_name(p.name + ".etag").write_text(etag)
+    fresh = FakeLake(tmp_path_factory.mktemp("long_fresh"), remote)
+    ref = load_snapshot("hist-test", FeatureStore(fresh.local_path("alphalab"), fresh), CONV, field_map=FIELD_MAP,
+                        exclude=EXCLUDE)
+    return remote, warm, ref
+
+
 def _spoil(path: Path, how: str) -> None:
-    """Make the year file at ``path`` (a hard link of a base lake) unreadable: truncate it to half, or put an ETag
-    sidecar that cannot be read as text next to it."""
+    """Spoil the year file at ``path`` (a hard link of a base lake, as is its sidecar): ``truncated`` to half;
+    ``sidecar``: an ETag sidecar that is not ASCII text; ``locked``: an ETag sidecar there (its own, else one with
+    some ETag) that another process holds open (``file_system``)."""
+    side = path.with_name(path.name + ".etag")
     if how == "truncated":
         body = path.read_bytes()
         path.unlink()
         path.write_bytes(body[: len(body) // 2])
-    else:
-        path.with_name(path.name + ".etag").write_bytes(b"\xff\xfe not text")
+    elif how == "sidecar":
+        side.unlink(missing_ok=True)
+        side.write_bytes(b"\xff\xfe not text")
+    elif not side.exists():
+        side.write_text("e-locked")
 
 
 _BAD = st.one_of(
     st.tuples(st.sampled_from(_HOLDOUT_INPUTS), st.sampled_from(_HOLDOUT_YEARS),
-              st.sampled_from(("truncated", "sidecar"))),
-    # a search field's holdout file is fingerprinted, not opened, at load (683 fields): its sidecar only
-    st.tuples(st.just("features/fnd_eps"), st.sampled_from(_HOLDOUT_YEARS), st.just("sidecar")),
+              st.sampled_from(("truncated", "sidecar", "locked"))),
+    # a search field's holdout file is fingerprinted, not opened, at load (hundreds of fields): its sidecar only
+    st.tuples(st.just("features/fnd_eps"), st.sampled_from(_HOLDOUT_YEARS), st.sampled_from(("sidecar", "locked"))),
 )
+_RUNS: dict = {}  # "local" / "client" -> the reference snapshot's selection run
 
 
-@settings(max_examples=25, deadline=None, suppress_health_check=[HealthCheck.too_slow])
-@given(bad=st.sets(_BAD, min_size=1, max_size=3))
-@example(bad={("features/returns", 2025, "truncated")})  # the reported cases (ENG-420)
-@example(bad={("features/close", 2025, "truncated")})
-@example(bad={("universe/top3000", 2025, "truncated")})
-@example(bad={("universe/top500", 2026, "sidecar")})
-@example(bad={("features/fnd_eps", 2025, "sidecar")})
-def test_an_unreadable_file_of_any_holdout_year_is_reported_and_the_selection_loads(long_base, long_snap, bad):
-    """A holdout of three years (2024-2026). Any of its year files that every holdout run reads (returns, a
-    simulator input, a universe's member file) truncated, or given an ETag sidecar that cannot be read, in any
-    holdout year: the snapshot loads with the recorded selection identity and the same selection run, and the
-    holdout is not ready (no holdout when returns cannot be read). Every file a problem says cannot be read is one
-    of the spoiled ones, at least one is named, and a single spoiled file is named exactly (a check stops at the
-    first file it cannot read). A search field's holdout sidecar that cannot be read is a holdout gap of that field;
-    the other holdout runs still run (ENG-420)."""
-    want = long_snap.simulate("rank(close)")
+@settings(max_examples=40, deadline=None, suppress_health_check=[HealthCheck.too_slow])
+@given(bad=st.sets(_BAD, min_size=1, max_size=3), via=st.sampled_from(("local", "client")),
+       encoding=st.sampled_from((None, "cp1252")))
+@example(bad={("features/returns", 2025, "truncated")}, via="local", encoding=None)  # the reported cases (ENG-420)
+@example(bad={("features/close", 2025, "truncated")}, via="local", encoding=None)
+@example(bad={("universe/top3000", 2025, "truncated")}, via="local", encoding=None)
+@example(bad={("universe/top500", 2026, "sidecar")}, via="local", encoding=None)
+@example(bad={("features/fnd_eps", 2025, "sidecar")}, via="local", encoding=None)
+@example(bad={("universe/top500", 2025, "locked")}, via="client", encoding=None)  # the review of PR #89 (ENG-435)
+@example(bad={("universe/top500", 2026, "sidecar")}, via="local", encoding="cp1252")
+@example(bad={("features/fnd_eps", 2025, "sidecar")}, via="local", encoding="cp1252")
+def test_an_unreadable_file_of_any_holdout_year_is_reported_and_the_selection_loads(long_base, long_snap, long_lake,
+                                                                                      bad, via, encoding):
+    """A holdout of three years (2024-2026), loaded from the lake itself or through the lake client from a warm
+    mirror of it, in a UTF-8 or a Windows-1252 locale. Any of its year files that every holdout run reads (returns, a
+    simulator input, a universe's member file) truncated, given an ETag sidecar that is not ASCII text, or with a
+    sidecar another process holds locked, in any holdout year: the snapshot loads with the recorded selection
+    identity and the same selection run. A universe copy the mirror can repair (truncated, or a sidecar that is not
+    text) is downloaded again and reports nothing; for every other spoiled file the holdout is not ready (no holdout
+    when returns cannot be read). Every file a problem names as unreadable or not brought up to date is a spoiled
+    one, at least one is named, and a single one is named exactly (a check stops at the first file it cannot read).
+    A search field's spoiled holdout sidecar is a holdout gap of that field; the other holdout runs still run
+    (ENG-420, ENG-435)."""
     with tempfile.TemporaryDirectory() as tmp:
-        dst = shutil.copytree(long_base, Path(tmp) / "alphalab", copy_function=os.link)
+        if via == "local":
+            ref, lake = long_snap, None
+            dst = shutil.copytree(long_base, Path(tmp) / "alphalab", copy_function=os.link)
+        else:
+            remote, warm, ref = long_lake
+            lake = FakeLake(shutil.copytree(warm, Path(tmp) / "m", copy_function=os.link), remote)
+            dst = lake.local_path("alphalab")
+        if via not in _RUNS:
+            _RUNS[via] = ref.simulate("rank(close)")
         for rel, year, how in bad:
             _spoil(dst / rel / f"year={year}.parquet", how)
-        got = load(dst, expect=long_snap.inputs)
-        _same_selection(got, long_snap)
-        assert got.key() == long_snap.key() and got.simulate("rank(close)").weights.equals(want.weights)
-        inputs = {rel for rel, _, _ in bad if rel in _HOLDOUT_INPUTS}
-        spoiled = {f"{rel}/year={year}.parquet" for rel, year, _ in bad if rel in _HOLDOUT_INPUTS}
-        problems = " | ".join(got.holdout_problems)
-        named = set(re.findall(r"((?:features|universe)/[^/\s]+/year=\d{4}\.parquet)(?:\.etag)? cannot be read",
-                               problems))
-        assert named <= spoiled, (named, spoiled)
-        if got.holdout is None:
-            assert "features/returns" in inputs and len(got.holdout_problems) == 1
-            assert problems.startswith("the returns from 2024-01-01 cannot be read")
-            assert named and all(n.startswith("features/returns/") for n in named)
-            return
-        if any(rel == "features/fnd_eps" for rel, _, _ in bad):
-            assert "fnd_eps" in got.holdout_gaps and "fnd_eps" in got.missing("rank(fnd_eps)", "holdout")
-        if not inputs:  # only the search field's sidecar: the holdout runs, without that field
-            assert got.holdout_problems == ()
-            with pytest.raises(MissingFields, match="fnd_eps"):
-                got.simulate("rank(fnd_eps)", got.settings("holdout"))
-            assert got.simulate("rank(close)", got.settings("holdout")).dates == LONG_HOLDOUT
-            return
-        assert named, problems
-        if len(spoiled) == 1:
-            assert named == spoiled, problems
-        with pytest.raises(SnapshotError, match="the holdout cannot be run"):
-            got.simulate("rank(close)", got.settings("holdout"))
+        hows: dict = {}
+        for rel, year, how in bad:
+            hows.setdefault((rel, year), set()).add(how)
+        unhealed = {f for f, h in hows.items()  # the lake client repairs a universe copy unless it is locked
+                    if not (via == "client" and f[0].startswith("universe/") and "locked" not in h)}
+        locked = [dst / rel / f"year={year}.parquet.etag" for rel, year, how in bad if how == "locked"]
+        with file_system(locked, encoding):
+            got = load_snapshot("hist-test", FeatureStore(dst, lake), CONV, field_map=FIELD_MAP, exclude=EXCLUDE,
+                                expect=ref.inputs)
+            _same_selection(got, ref)
+            assert got.key() == ref.key() and got.simulate("rank(close)").weights.equals(_RUNS[via].weights)
+            inputs = {rel for rel, _ in unhealed if rel in _HOLDOUT_INPUTS}
+            spoiled = {f"{rel}/year={year}.parquet" for rel, year in unhealed if rel in _HOLDOUT_INPUTS}
+            problems = " | ".join(got.holdout_problems)
+            named = set(re.findall(r"((?:features|universe)/[^/\s]+/year=\d{4}\.parquet)(?:\.etag)? "
+                                   r"(?:cannot be read|could not be brought up to date)", problems))
+            assert named <= spoiled, (named, spoiled)
+            if got.holdout is None:
+                assert "features/returns" in inputs and len(got.holdout_problems) == 1
+                assert problems.startswith("the returns from 2024-01-01 cannot be read")
+                assert named and all(n.startswith("features/returns/") for n in named)
+                return
+            gap = any(rel == "features/fnd_eps" for rel, _ in unhealed)
+            if gap:
+                assert "fnd_eps" in got.holdout_gaps and "fnd_eps" in got.missing("rank(fnd_eps)", "holdout")
+            if not inputs:  # the holdout runs: every spoiled input was repaired, or only a search field is spoiled
+                assert got.holdout_problems == ()
+                if gap:
+                    with pytest.raises(MissingFields, match="fnd_eps"):
+                        got.simulate("rank(fnd_eps)", got.settings("holdout"))
+                else:
+                    assert got.holdout == ref.holdout and got.holdout_inputs == ref.holdout_inputs
+                assert got.simulate("rank(close)", got.settings("holdout")).dates == LONG_HOLDOUT
+                return
+            assert named, problems
+            if len(spoiled) == 1:
+                assert named == spoiled, problems
+            with pytest.raises(SnapshotError, match="the holdout cannot be run"):
+                got.simulate("rank(close)", got.settings("holdout"))
 
 
 _SESSION_YEARS = tuple(range(2014, 2027))

@@ -32,14 +32,18 @@ PINNED = ("alphalab/master/", "alphalab/universe/")
 DEFAULT_CACHE_GB = 20.0
 
 
+ETAG_ENCODING = "ascii"  # of the ETag sidecars (S3 ETags are ASCII): the same bytes read alike in every locale
+
+
 def _sidecar(path: Path) -> Path:
     return path.with_name(path.name + ".etag")
 
 
 def _recorded(sidecar: Path) -> str | None:
-    """The ETag ``sidecar`` records; None when it cannot be read as text (the copy is then unverified)."""
+    """The ETag ``sidecar`` records; None when it cannot be read as ASCII text, or at all (the copy is then
+    unverified)."""
     try:
-        return sidecar.read_text().strip()
+        return sidecar.read_text(encoding=ETAG_ENCODING).strip()
     except (OSError, UnicodeDecodeError):
         return None
 
@@ -56,6 +60,18 @@ class LakeWriteError(Exception):
 class LakeKeyCollision(Exception):
     """Raised when an S3 key would land on a mirror path that already holds another key, which differs from it
     only in letter case (a case-insensitive file system, as on Windows): the mirror cannot hold both."""
+
+
+class LakeMirrorIncomplete(Exception):
+    """``mirror`` brought every other key up to date but could not replace or drop the copies of these, e.g. a file
+    another process holds locked. ``failed``: S3 key -> why. Such a copy may be stale or have lost its ETag sidecar,
+    so it must not be read as S3's object (``FeatureStore.sync`` records them as unverified)."""
+
+    def __init__(self, failed: dict[str, str]):
+        self.failed = dict(failed)
+        shown = "; ".join(f"{k} ({why})" for k, why in sorted(self.failed.items())[:5])
+        more = f" and {len(self.failed) - 5} more" if len(self.failed) > 5 else ""
+        super().__init__(f"{len(self.failed)} mirror copies could not be brought up to date with S3: {shown}{more}")
 
 
 @dataclass(frozen=True)
@@ -260,16 +276,21 @@ class LakeClient:
         are kept. ``LakeKeyCollision`` (before any change) when a listed key would land on a path holding another key
         that differs from it only in letter case, so the mirror never merges two S3 keys into one folder or file; a
         refused ``prefix`` is not recorded in ``mirrored``, so ``evict_mirrored`` never deletes what it would have
-        reached (another prefix's copies)."""
+        reached (another prefix's copies). A copy it cannot replace or drop (``OSError``, e.g. a locked file) does
+        not stop the other keys: ``LakeMirrorIncomplete`` names them at the end."""
         listed = self.list_keys(prefix)
         held = {info.key for info in listed}
         self._check_case([info.key for info in listed if info.key.endswith(suffixes)])  # before any change
         self.mirrored.add(prefix)  # only once accepted; from here on copies under it may change
+        failed: dict[str, str] = {}
         for f in self._copies(prefix):
             key = f.relative_to(self.mirror_root).as_posix()
             if key.startswith(prefix) and key.endswith(suffixes) and key not in held:
-                f.unlink()
-                _sidecar(f).unlink(missing_ok=True)
+                try:
+                    f.unlink()
+                    _sidecar(f).unlink(missing_ok=True)
+                except OSError as e:
+                    failed[key] = f"{type(e).__name__}: {e}"
         for info in listed:
             if not info.key.endswith(suffixes):
                 continue
@@ -282,10 +303,15 @@ class LakeClient:
                 and dest.stat().st_size == info.size
             ):
                 continue
-            dest.parent.mkdir(parents=True, exist_ok=True)
-            sidecar.unlink(missing_ok=True)
-            self._s3.download_file(self.bucket, info.key, str(dest))
-            sidecar.write_text(info.etag)
+            try:
+                dest.parent.mkdir(parents=True, exist_ok=True)
+                sidecar.unlink(missing_ok=True)  # first: an interrupted download is downloaded again, not trusted
+                self._s3.download_file(self.bucket, info.key, str(dest))
+                sidecar.write_text(info.etag, encoding=ETAG_ENCODING)
+            except OSError as e:
+                failed[info.key] = f"{type(e).__name__}: {e}"
+        if failed:
+            raise LakeMirrorIncomplete(failed)
         return self.local_path(prefix)
 
     @staticmethod
@@ -300,7 +326,7 @@ class LakeClient:
     def _record_etag(self, key: str) -> None:
         """Write the uploaded object's ETag (head_object) to the mirror file's sidecar."""
         etag = self._s3.head_object(Bucket=self.bucket, Key=key)["ETag"].strip('"')
-        _sidecar(self.local_path(key)).write_text(etag)
+        _sidecar(self.local_path(key)).write_text(etag, encoding=ETAG_ENCODING)
 
     def put_file(self, local: Path, key: str) -> None:
         """Upload ``local`` to ``key``. When ``local`` is the mirror path of ``key``, record the new ETag in its

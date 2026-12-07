@@ -15,9 +15,11 @@ and the simulator for one search run, and refuses (``SnapshotError``) a snapshot
   ``holdout_problems`` (no holdout run at all) and ``holdout_gaps`` (search fields a holdout run cannot read).
   The holdout years are fingerprinted apart from the selection years, and the files every holdout run reads
   (returns, the ``pv1`` fields, the universes' member files) are opened for every holdout year: one of them, or an
-  ETag sidecar there, that cannot be read is a holdout problem (no holdout when returns cannot be read). A search
-  field's holdout years are fingerprinted, not opened (that would download them all): a sidecar there that cannot be
-  read is a holdout gap of the field.
+  ETag sidecar there, that cannot be read is a holdout problem (no holdout when returns cannot be read). So is a
+  holdout universe year whose mirror copy the lake client could not bring up to date with S3 (e.g. a file another
+  process holds open; ``FeatureStore.sync``): the selection still loads from the other years. A search field's
+  holdout years are fingerprinted, not opened (that would download them all): a sidecar there that cannot be read is
+  a holdout gap of the field. ETag sidecars are read as ASCII, so this does not depend on the locale.
 - **Years.** A year is covered when it holds a calendar session in the window a run reads (its warm-up included):
   the store never opens a year without one, so such a year needs no file (``FeatureStore.session_years``).
 - **Fields.** The search fields are the public ``pv1`` price, volume and group fields plus the fields of the other

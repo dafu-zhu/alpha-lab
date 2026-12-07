@@ -99,6 +99,9 @@ def _etag_file(path: Path) -> Path:
     return path.with_name(path.name + ".etag")
 
 
+_ETAG_ENCODING = "ascii"  # of the sidecars, as ``LakeClient`` writes them (``alphalab.lake.client.ETAG_ENCODING``)
+
+
 class InputChanged(RuntimeError):
     """A file this store fingerprinted (``calendar_fingerprint``, ``universe_files``, ``year_files``) is missing or
     holds another object when it is read: its source changed after the fingerprint was taken."""
@@ -118,8 +121,9 @@ def _read(name: str, read):
 
 
 def _recorded_etag(side: Path) -> str:
-    """The ETag the sidecar ``side`` records (``UnreadableInput`` when it cannot be read as text)."""
-    return _read(side.as_posix(), lambda: side.read_text().strip())
+    """The ETag the sidecar ``side`` records (``UnreadableInput`` when it cannot be read as ASCII text, whatever the
+    locale, or at all)."""
+    return _read(side.as_posix(), lambda: side.read_text(encoding=_ETAG_ENCODING).strip())
 
 
 def _fingerprint(path: Path) -> str:
@@ -155,6 +159,7 @@ class FeatureStore:
         self._ykinds: dict[tuple[str, int], str | None] = {}  # (field, year) -> kind of its year file's columns
         self._urules: dict[tuple[str, int], dict | None] = {}  # (name, year) -> meta "rule" of the universe file
         self._pins: dict[str, str] = {}  # path under root -> the fingerprint reported for it; reads must match
+        self._unverified: dict[str, str] = {}  # universe file under root -> why sync could not update its copy
 
     @classmethod
     def from_env(cls) -> FeatureStore:
@@ -180,6 +185,7 @@ class FeatureStore:
         view._s3_fields, view._s3_years = self._s3_fields, self._s3_years
         view._years, view._calendar, view._memory = self._years, self._calendar, memory
         view._kinds, view._ykinds, view._pins = self._kinds, self._ykinds, self._pins
+        view._unverified = self._unverified
         return view
 
     def fields(self) -> set[str]:
@@ -298,6 +304,7 @@ class FeatureStore:
             else:
                 rel = f"universe/{name.lower()}/year={year}.parquet"
                 p = self.root / rel
+                self._check_unverified(name, year)
                 self._check_pin(rel, p)
                 if not p.exists():
                     return None
@@ -431,20 +438,39 @@ class FeatureStore:
         """Forget every fingerprint taken and everything this store cached. With a lake client, first bring the
         mirror's calendar and the member files of ``universes`` up to date with S3 (``LakeClient.mirror`` downloads
         what is missing or whose ETag changed) and take a fresh S3 listing of the feature year files (from here on
-        every feature read is of the listed object, ``_file``)."""
+        every feature read is of the listed object, ``_file``). A member file whose copy the mirror could not bring up
+        to date (``LakeMirrorIncomplete``, e.g. a locked file) is recorded as unverified: ``universe_files`` and every
+        read of its year raise ``UnreadableInput`` instead of using the copy; the other years stay usable. A calendar
+        that cannot be brought up to date raises."""
         keys = [name.upper() for name in universes]
         if bad := [k for k in keys if k not in UNIVERSES]:
             raise KeyError(f"unknown universe(s) {', '.join(bad)}; valid: {', '.join(UNIVERSES)}")
         self._pins.clear()
+        self._unverified.clear()
         self._forget()
         if self._client is None:
             return
+        from alphalab.lake.client import LakeMirrorIncomplete
+
         self._client.mirror("alphalab/master/calendar.parquet")
         for key in keys:
-            self._client.mirror(f"alphalab/universe/{key.lower()}/")
+            try:
+                self._client.mirror(f"alphalab/universe/{key.lower()}/")
+            except LakeMirrorIncomplete as e:
+                for k, why in e.failed.items():
+                    self._unverified[k.removeprefix("alphalab/")] = why
+                log.warning("universe %s: %s", key, e)
         self._forget()
         self._s3_years = None
         self._s3_year_etags()
+
+    def _check_unverified(self, name: str, year: int) -> None:
+        """``UnreadableInput`` when ``sync`` could not bring universe ``name``'s ``year`` member file or its meta JSON
+        up to date with S3: the copy may be stale or have lost its ETag sidecar."""
+        for suffix in ("parquet", "meta.json"):
+            rel = f"universe/{name.lower()}/year={year}.{suffix}"
+            if (why := self._unverified.get(rel)) is not None:
+                raise UnreadableInput(f"{rel} could not be brought up to date with S3 ({why})")
 
     def calendar_fingerprint(self) -> str:
         """Fingerprint of the master calendar file (its S3 ETag, or a hash of a local-only file). A later read of the
@@ -455,12 +481,15 @@ class FeatureStore:
         """Universe ``name``'s member files in the mirror (``sync`` updates them from S3) of the years in ``years``
         (default: every year held): year -> fingerprint (S3 ETag, or a hash of a local-only file), ascending; later
         reads by this store must find them unchanged (``InputChanged``). Only those years' files and ETag sidecars
-        are read (one that cannot be read: ``UnreadableInput``). ``rule``: as for ``universe``, every year file of a
-        ranked universe in ``years`` must record it, else ``ValueError``."""
+        are read (one that cannot be read, or a copy ``sync`` could not bring up to date: ``UnreadableInput``).
+        ``rule``: as for ``universe``, every year file of a ranked universe in ``years`` must record it, else
+        ``ValueError``."""
         key = name.upper()
         if key not in UNIVERSES:
             raise KeyError(f"unknown universe {name!r}; valid: {', '.join(UNIVERSES)}")
         paths = _local_years(self.root / "universe" / key.lower())
+        for y in sorted(set(paths) if years is None else set(years)):
+            self._check_unverified(key, y)
         out = {y: self._pin(f"universe/{key.lower()}/{paths[y].name}", _fingerprint(paths[y]))
                for y in sorted(paths) if years is None or y in years}
         span = years if years is not None else range(min(paths), max(paths) + 1) if paths else range(0)

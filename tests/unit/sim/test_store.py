@@ -663,3 +663,12 @@ def test_sync_refreshes_calendar_and_universes_from_s3(root, tmp_path):
     lake.remote["alphalab/master/calendar.parquet"] = (cal.read_bytes(), "c2")
     s.sync()
     assert s.sessions(D[0], D[3]).tolist() == D and s.calendar_fingerprint() == "c2"  # the cached calendar is gone
+
+
+def test_the_store_reads_etag_sidecars_in_the_encoding_the_client_writes_them():
+    """The store keeps its own copy of the sidecar encoding (so importing it does not import boto3); the two agree
+    (ENG-435)."""
+    from alphalab.lake.client import ETAG_ENCODING
+    from alphalab.sim import store
+
+    assert store._ETAG_ENCODING == ETAG_ENCODING

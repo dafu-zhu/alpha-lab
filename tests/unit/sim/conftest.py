@@ -1,9 +1,12 @@
 """Synthetic FeatureStore builders shared by the sim tests (layout as read by ``FeatureStore``)."""
 
+from contextlib import ExitStack, contextmanager
 from datetime import date
 from pathlib import Path
+from unittest.mock import patch
 
 import json
+import os
 
 import polars as pl
 from hypothesis import strategies as st
@@ -62,7 +65,50 @@ class _FakeS3:
         self.remote = remote
 
     def download_file(self, bucket, key, filename):
-        Path(filename).write_bytes(self.remote[key][0])
+        """As boto3 does: into a temporary file, then renamed over ``filename`` (a hard link there is replaced, not
+        written through)."""
+        part = Path(f"{filename}.part")
+        part.write_bytes(self.remote[key][0])
+        os.replace(part, filename)
+
+
+@contextmanager
+def file_system(locked=(), default_encoding=None):
+    """The files ``locked`` behave as held open by another process, as on Windows, on any OS: reading, writing,
+    deleting or replacing one raises ``PermissionError`` (WinError 32). With ``default_encoding``, text read without
+    an explicit encoding is decoded with it, as in a locale that uses it (Windows-1252 decodes any byte)."""
+    held = {os.path.normcase(os.path.abspath(p)) for p in locked}
+
+    def is_held(p) -> bool:
+        return os.path.normcase(os.path.abspath(p)) in held
+
+    def refuse(p):
+        raise PermissionError(13, "the file is being used by another process", str(p))
+
+    real = {name: getattr(Path, name) for name in ("read_text", "read_bytes", "write_text", "write_bytes", "unlink")}
+
+    def guarded(name):
+        def call(self, *args, **kwargs):
+            if is_held(self):
+                refuse(self)
+            if name == "read_text" and default_encoding and not args and kwargs.get("encoding") is None:
+                kwargs["encoding"] = default_encoding
+            return real[name](self, *args, **kwargs)
+        return call
+
+    real_replace = os.replace
+
+    def replace(src, dst, **kwargs):
+        for p in (src, dst):
+            if is_held(p):
+                refuse(p)
+        return real_replace(src, dst, **kwargs)
+
+    with ExitStack() as stack:
+        for name in real:
+            stack.enter_context(patch.object(Path, name, guarded(name)))
+        stack.enter_context(patch.object(os, "replace", replace))
+        yield
 
 
 class FakeLake(LakeClient):
