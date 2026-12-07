@@ -10,6 +10,7 @@ from hypothesis import strategies as st
 
 from alphalab.build.features_pv1 import write_wide
 from alphalab.build.universe import UniverseRule, rule_meta
+from alphalab.lake.client import KeyInfo, LakeClient
 
 
 def write_calendar(root: Path, dates: list[date]) -> None:
@@ -50,32 +51,35 @@ def put_universe(root: Path, name: str, rows, rule: UniverseRule | None = Univer
             p.with_name(f"year={y}.meta.json").write_text(json.dumps({"rule": rule_meta(rule)}))
 
 
-class FakeLake:
-    """Fake ``LakeClient``: ``remote`` S3 key -> (bytes, ETag); ``mirror`` writes each file with its ETag sidecar."""
+class _Calls(list):
+    """The prefixes ``LakeClient.mirror`` was called with, in order (it records them with ``add``)."""
+
+    add = list.append
+
+
+class _FakeS3:
+    def __init__(self, remote):
+        self.remote = remote
+
+    def download_file(self, bucket, key, filename):
+        Path(filename).write_bytes(self.remote[key][0])
+
+
+class FakeLake(LakeClient):
+    """The real ``LakeClient`` (``mirror``, ``evict``, ...) over an in-memory S3: ``remote`` S3 key -> (bytes, ETag),
+    changed by assigning or deleting keys. ``mirrored`` lists the prefixes mirrored, ``listed`` those listed."""
 
     def __init__(self, mirror_root, remote):
-        self.mirror_root, self.remote, self.mirrored, self.listings = mirror_root, remote, [], 0
+        self.bucket, self.mirror_root, self.remote, self.listed = "fake", Path(mirror_root), remote, []
+        self.mirrored = _Calls()
+        self._s3 = _FakeS3(remote)
 
     def list_keys(self, prefix):
-        from alphalab.lake.client import KeyInfo
-        self.listings += 1
+        self.listed.append(prefix)
         return [KeyInfo(k, len(b), e) for k, (b, e) in self.remote.items() if k.startswith(prefix)]
 
     def list_dirs(self, prefix):
         return sorted({k[len(prefix):].split("/")[0] for k in self.remote if k.startswith(prefix)})
-
-    def local_path(self, key):
-        return self.mirror_root / key
-
-    def mirror(self, prefix, suffixes=(".parquet", ".json")):
-        self.mirrored.append(prefix)
-        for k, (b, e) in self.remote.items():
-            if k.startswith(prefix) and k.endswith(suffixes):
-                p = self.local_path(k)
-                p.parent.mkdir(parents=True, exist_ok=True)
-                p.write_bytes(b)
-                p.with_name(p.name + ".etag").write_text(e)
-        return self.local_path(prefix)
 
 
 # --- multi-statement expressions for property tests: (kind, target, target2, reads) statements ---

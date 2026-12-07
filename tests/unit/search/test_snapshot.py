@@ -4,6 +4,7 @@ Calendar: 306 daily warm-up sessions in 2013, the 2nd and 16th of each month 201
 sessions in 2024, then one calendar session without data. Four securities. Field names are made up.
 """
 
+import hashlib
 import json
 import os
 import shutil
@@ -560,7 +561,7 @@ def test_without_holdout_returns_there_is_no_holdout(root, snap):
     got = load(root)
     _same_selection(got, snap)
     assert got.holdout is None and got.holdout_problems == (
-        "no returns from 2024-01-01 to the calendar's end 2024-03-04",)
+        "no returns on a session from 2024-01-01 to the calendar's end 2024-03-04",)
 
 
 def test_calendar_running_into_a_year_without_data_keeps_the_covered_holdout(root):
@@ -583,3 +584,105 @@ def test_a_stale_local_returns_copy_does_not_shorten_the_holdout(root):
     assert stale.read_text() == "e-new"  # replaced before it was read
     again = load_snapshot("hist-test", FeatureStore(root, lake), CONV, field_map=FIELD_MAP, exclude=EXCLUDE)
     assert again.inputs == snap.inputs and again.holdout == snap.holdout
+
+
+# --- ENG-350: settled inputs before a fresh load ---
+@pytest.mark.parametrize("cover", [date(2023, 12, 16), date(2023, 12, 20)])
+def test_topsp500_covering_the_selections_last_session_runs_the_default_selection(root, snap, cover):
+    """TOPSP500's source covers through the selection's last session (2023-12-16) or a non-session after it, but not
+    through SELECTION_END (2023-12-31): the default selection run is not refused and gives the fully covered lake's
+    result; the snapshot keeps its selection identity (ENG-350)."""
+    universes = (*UNIVERSES, "TOPSP500")
+    full = load(root, universes=universes)
+    want = full.simulate("rank(close)", universe_override="TOPSP500")
+    for p in (root / "universe" / "topsp500").glob("year=2024.*"):
+        p.unlink()
+    put_sp500(root, [(d, s) for d in DATA if d <= SELECTION_END for s in SECS[:2]], cover)
+    got = load(root, universes=universes, expect=full.inputs)
+    _same_selection(got, snap)
+    assert got.key() == full.key()
+    assert "universe TOPSP500 has no member file for 2024" in got.holdout_problems
+    run = got.simulate("rank(close)", universe_override="TOPSP500")
+    assert run.dates == want.dates and run.weights.equals(want.weights) and run.pnl.equals(want.pnl)
+
+
+_POST = [date(2024, 1, 1), date(2024, 1, 2), date(2024, 1, 16), date(2024, 1, 20), date(2024, 2, 2),
+         date(2024, 2, 16), date(2024, 2, 22), date(2024, 3, 4), date(2025, 1, 2)]  # candidate post-2023 dates
+
+
+@settings(max_examples=40, deadline=None, suppress_health_check=[HealthCheck.too_slow])
+@given(sessions=st.sets(st.sampled_from(_POST)), rets=st.dictionaries(st.sampled_from(_POST), st.booleans()))
+def test_the_holdout_ends_on_the_last_calendar_session_with_returns(base, snap, sessions, rets):
+    """The post-2023 calendar sessions and the dates of the post-2023 returns rows (valued or all null) are drawn on
+    their own: the holdout ends on the last calendar session with a valued return and starts on the first calendar
+    session from 2024-01-01; with no such session there is no holdout (a problem says why). A return dated off the
+    calendar never extends the holdout or stops the load, and the selection is untouched (ENG-350)."""
+    with tempfile.TemporaryDirectory() as tmp:
+        dst = shutil.copytree(base, Path(tmp) / "alphalab", copy_function=os.link)  # unlink before rewriting
+        for p in [dst / "master" / "calendar.parquet", *(dst / "features" / "returns").glob("year=202[45].*")]:
+            p.unlink()
+        write_calendar(dst, [*WARMUP, *SELECTION, *sorted(sessions)])
+        put_field(dst, "returns", [(d, s, 0.001 * s if valued else None) for d, valued in rets.items() for s in SECS])
+        got = load(dst)
+        _same_selection(got, snap)
+        assert got.key() == snap.key()
+        cal = sorted(sessions)
+        last = max((d for d in cal if rets.get(d)), default=None)
+        if last is None:
+            assert got.holdout is None and len(got.holdout_problems) == 1
+            assert got.holdout_problems[0].startswith("the calendar ends 2023-12-16" if not cal else "no returns on")
+        else:
+            covered = [d for d in cal if d <= last]
+            assert (got.holdout.first_session, got.holdout.last_session, got.holdout.sessions) == (
+                cal[0], last, len(covered))
+
+
+def _s3_of(lake: Path) -> dict[str, tuple[bytes, str]]:
+    """S3 holding the lake at ``lake``: key -> (bytes, ETag)."""
+    out = {}
+    for p in sorted(lake.rglob("*")):
+        if p.is_file() and not p.name.endswith(".etag"):
+            body = p.read_bytes()
+            out[f"alphalab/{p.relative_to(lake).as_posix()}"] = (body, hashlib.md5(body).hexdigest())
+    return out
+
+
+_DELETABLE = ("universe/top3000/year=2024", "universe/top1000/year=2024", "universe/topsp500/year=2024",
+              "universe/top500/year=2016", "features/returns/year=2024", "features/fnd_eps/year=2024",
+              "features/split/year=2024", "features/fnd_old/year=2016", "features/close/year=2015")
+
+
+@settings(max_examples=12, deadline=None, suppress_health_check=[HealthCheck.too_slow])
+@given(gone=st.sets(st.sampled_from(_DELETABLE), min_size=1))
+def test_a_warm_mirror_loads_what_a_fresh_one_does(base, gone):
+    """S3 holds the synthetic lake and a mirror holds a copy of every object (as after earlier runs). Whichever
+    objects are then deleted from S3 (holdout or selection years of universes and fields), loading through the warm
+    mirror gives what loading through a fresh one does: the same search fields, exclusions, windows, identities,
+    holdout problems and gaps, or the same refusal. A deleted holdout universe year is a holdout problem (ENG-350)."""
+    remote = _s3_of(base)
+    with tempfile.TemporaryDirectory() as tmp:
+        warm, fresh = FakeLake(Path(tmp) / "warm", remote), FakeLake(Path(tmp) / "fresh", remote)
+        for key, (body, etag) in remote.items():
+            p = warm.local_path(key)
+            p.parent.mkdir(parents=True, exist_ok=True)
+            p.write_bytes(body)
+            p.with_name(p.name + ".etag").write_text(etag)
+        for key in [k for k in remote if any(k.startswith(f"alphalab/{stem}.") for stem in gone)]:
+            del remote[key]
+
+        def outcome(lake):
+            try:
+                got = load_snapshot("hist-test", FeatureStore(lake.local_path("alphalab"), lake), CONV,
+                                    universes=PROP_UNIVERSES, field_map=FIELD_MAP, exclude=EXCLUDE)
+            except SnapshotError as e:
+                return str(e)
+            return (got.fields, dict(got.excluded), got.selection, got.inputs, got.key(), got.holdout,
+                    got.holdout_problems, dict(got.holdout_gaps), got.holdout_inputs, got.holdout_key())
+
+        hot, cold = outcome(warm), outcome(fresh)
+        assert hot == cold
+        if not isinstance(cold, str) and cold[5] is not None:
+            for stem in gone:
+                kind, name, year = stem.split("/")
+                if kind == "universe" and year == "year=2024":
+                    assert f"universe {name.upper()} has no member file for 2024" in cold[6]

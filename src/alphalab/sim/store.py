@@ -175,6 +175,18 @@ class FeatureStore:
         m = _YEAR_FILE.fullmatch(name)
         return (self._s3_years or {}).get(field, {}).get(int(m.group(1))) if m else None
 
+    def _gone(self, field: str, name: str, path: Path) -> bool:
+        """``path`` is a mirror copy (ETag recorded) of a year file missing from this store's S3 listing: its object
+        was deleted. A local-only file (no ETag recorded) is not a copy and stays."""
+        return (self._s3_years is not None and _YEAR_FILE.fullmatch(name) is not None
+                and self._listed(field, name) is None and path.is_file() and _etag_file(path).is_file())
+
+    @staticmethod
+    def _drop_copy(path: Path, why: str) -> None:
+        log.info("dropping mirror copy %s: %s", path, why)
+        path.unlink()
+        _etag_file(path).unlink(missing_ok=True)
+
     @staticmethod
     def _copy_of_other(path: Path, etag: str | None) -> bool:
         """``path`` is a mirror copy (ETag recorded) of an object other than ``etag``."""
@@ -210,14 +222,15 @@ class FeatureStore:
     def _file(self, field: str, name: str) -> Path:
         """Local path of ``features/<field>/<name>``, downloaded (with its year meta) when missing and a client is
         set; touched as used. The object read is the one fingerprinted for it (``year_files``) or, without one, the
-        one the S3 listing holds (``sync``): a mirror copy of another object is downloaded again first, and a file
-        that still differs from its fingerprint raises ``InputChanged``."""
+        one the S3 listing holds (``sync``): a mirror copy of another object is downloaded again first, a mirror copy
+        of an object the listing no longer holds is dropped (the year is missing), and a file that still differs
+        from its fingerprint raises ``InputChanged``."""
         rel = f"features/{field}/{name}"
         path = self.root / rel
         if self._copy_of_other(path, self._pins.get(rel) or self._listed(field, name)):
-            log.info("replacing stale mirror copy %s", path)
-            path.unlink()
-            _etag_file(path).unlink(missing_ok=True)
+            self._drop_copy(path, "S3 holds another object")
+        elif self._gone(field, name, path):
+            self._drop_copy(path, "its S3 object was deleted")
         if not path.exists() and self._client is not None:
             self._client.mirror(f"alphalab/features/{field}/{name.split('.', 1)[0]}.")
         self._check_pin(rel, path)
@@ -450,7 +463,8 @@ class FeatureStore:
         Without a lake client, the local files: a mirror copy is fingerprinted by the S3 ETag it was downloaded with,
         a local-only file (no ETag recorded) by a hash of its bytes. With a client (S3 listing taken on first use),
         also every year only in S3, and a stale mirror copy counts as the listed object, by its listed ETag: ``load``
-        downloads it again before reading it (``_file``). A local-only file is read in preference to S3's.
+        downloads it again before reading it (``_file``). A mirror copy of an object the listing no longer holds
+        (deleted in S3) is dropped, not counted. A local-only file is read in preference to S3's.
 
         Every later read of these years by this store is of exactly these objects: one that changed since (in S3
         before its first download, or locally) raises ``InputChanged`` instead of being read.
@@ -458,20 +472,27 @@ class FeatureStore:
         remote = self._s3_year_etags().get(field, {}) if self._client is not None else {}
         out: dict[int, str] = {}
         for year, path in _local_years(self.root / "features" / field).items():
+            if self._gone(field, path.name, path):
+                self._drop_copy(path, "its S3 object was deleted")
+                continue
             out[year] = remote[year] if self._copy_of_other(path, remote.get(year)) else _fingerprint(path)
         for year, etag in remote.items():
             out.setdefault(year, etag)
         return {y: self._pin(f"features/{field}/year={y}.parquet", out[y]) for y in sorted(out)}
 
     def last_valued(self, field: str, start: date, end: date) -> date | None:
-        """The last date in [start, end] on which ``field``'s year files hold a value for any security, whatever the
-        universes hold (``load`` only has columns for TOP3000 members); None when there is none."""
-        for year in range(end.year, start.year - 1, -1):  # latest year first: one year file each
+        """The last calendar session in [start, end] on which ``field``'s year files hold a value for any security,
+        whatever the universes hold (``load`` only has columns for TOP3000 members); a row dated off the calendar
+        does not count. None when there is none."""
+        days = self._sessions(start, end)
+        if not len(days):
+            return None
+        for year in range(days[-1].item().year, days[0].item().year - 1, -1):  # latest year first: one file each
             yr = self._year(field, year)
             if yr is None:
                 continue
             dates, _, vals, _ = yr
-            ok = (dates >= _d64(start)) & (dates <= _d64(end)) & ~np.isnan(vals).all(axis=1)
+            ok = np.isin(dates.astype("datetime64[D]"), days) & ~np.isnan(vals).all(axis=1)
             if ok.any():
                 return dates[np.flatnonzero(ok)[-1]].astype("datetime64[D]").item()
         return None
@@ -564,27 +585,28 @@ class FeatureStore:
                 )
 
     def _check_coverage(self, key: str, end: date) -> None:
-        """Raise unless the ``coverage_end`` recorded for ``universe/<key>`` is on or after ``end`` (a window past
-        the source's coverage would silently hold no members). It is read from the meta JSON of ``end``'s year or,
-        when that year's member list is missing (``_uyear_or_previous`` then uses the previous year's), of the
-        previous year: every year's meta records the same archive-wide ``coverage_end``."""
+        """Raise unless the ``coverage_end`` recorded for ``universe/<key>`` is on or after ``end``, the window's last
+        session (a window past the source's coverage would silently hold no members). It is read from the meta JSON
+        of ``end``'s year or, when that year's member list is missing (``_uyear_or_previous`` then uses the previous
+        year's), of the previous year: every year's meta records the same archive-wide ``coverage_end``."""
         d = self.root / "universe" / key.lower()
         year = end.year if (d / f"year={end.year}.parquet").is_file() else end.year - 1
         meta = d / f"year={year}.meta.json"
         cover = json.loads(meta.read_text()).get("coverage_end") if meta.is_file() else None
         if cover is None or date.fromisoformat(cover) < end:
             known = f"its source covers through {cover}" if cover else f"there is no {meta.name} with a coverage_end"
-            raise ValueError(f"universe {key} has no membership for a window ending {end}: {known}")
+            raise ValueError(f"universe {key} has no membership for a window whose last session is {end}: {known}")
 
     def universe(self, name: str, start: date, end: date, rule=None) -> pl.DataFrame:
         """Boolean membership mask of universe ``name`` on the window (frame layout as ``load``).
 
         ``rule`` (a ``UniverseRule``; the engine passes ``conv.universe_rule``): a file-backed ranked universe
         (``RANKED_UNIVERSES``) must record exactly this rule in its year meta JSON, else ``ValueError`` (no check when
-        None). A file-backed TOPSP500 is not ranked: instead the window must end on or before its meta's
-        ``coverage_end``, else ``ValueError``. Universes served from memory (``with_universes``) are exempt from both.
-        A file-backed TOPSP500 year of the window whose file is missing takes the previous year's list (its last
-        session's members) with a logged warning; ``ValueError`` if the previous year's file is missing too.
+        None). A file-backed TOPSP500 is not ranked: instead the window's last session (not ``end``, which may fall
+        after it) must be on or before its meta's ``coverage_end``, else ``ValueError``. Universes served from memory
+        (``with_universes``) are exempt from both. A file-backed TOPSP500 year of the window whose file is missing
+        takes the previous year's list (its last session's members) with a logged warning; ``ValueError`` if the
+        previous year's file is missing too.
 
         The columns include securities in TOP3000 on at least one session of the window. A TOPSP500 member that
         never appears in TOP3000 during the window is omitted from the mask.
@@ -594,7 +616,8 @@ class FeatureStore:
             raise KeyError(f"unknown universe {name!r}; valid: {', '.join(UNIVERSES)}")
         fallback = key not in self._memory and key not in RANKED_UNIVERSES
         if fallback:
-            self._check_coverage(key, end)
+            if len(days := self._sessions(start, end)):
+                self._check_coverage(key, days[-1].item())
         elif key not in self._memory and rule is not None:
             self._check_rule(key, start, end, rule)
 

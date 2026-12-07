@@ -5,9 +5,9 @@ and the simulator for one search run, and refuses (``SnapshotError``) a snapshot
 
 - **Windows.** Selection is ``SELECTION_START`` -> ``SELECTION_END`` (2014-01-01 -> 2023-12-31, the IS ladder's
   ten years; the ``SimSettings`` default dates). The holdout is every session from ``HOLDOUT_START`` (2024-01-01)
-  through the last one with returns data. Each ``Window`` gives the sessions actually covered, their count with and
-  without the conventions' excluded windows, and the session where the simulator's ``WARMUP_SESSIONS`` warm-up
-  starts. The calendar must hold the whole warm-up before the selection window.
+  through the last one with returns data (a return dated off the calendar does not count). Each ``Window`` gives
+  the sessions actually covered, their count with and without the conventions' excluded windows, and the session
+  where the simulator's ``WARMUP_SESSIONS`` warm-up starts. The calendar must hold the whole warm-up before the selection window.
 - **Selection never sees the holdout.** What selection may use (the search fields, the selection window) is decided
   from the years through the selection window's end only, and a selection run reads no later session (the
   simulator's ``read_until``). The holdout is checked on its own: a missing one (no calendar session or no returns
@@ -272,10 +272,12 @@ def _windows(store: FeatureStore, conv: Conventions) -> tuple[Window, Window | N
     selection = window("selection", SELECTION_START, SELECTION_END, sel)
     if not len(hold):
         return selection, None, [f"the calendar ends {cal[-1].item()}: no session from {HOLDOUT_START}"]
-    # the holdout ends on the last session with returns (the PnL input), which may be before the calendar's end
-    last = store.last_valued("returns", HOLDOUT_START, cal[-1].item())  # read whatever the universes hold
+    # the holdout ends on the last session with returns (the PnL input), which may be before the calendar's end;
+    # whatever the universes hold, and a return dated off the calendar does not count
+    last = store.last_valued("returns", HOLDOUT_START, cal[-1].item())
     if last is None:
-        return selection, None, [f"no returns from {HOLDOUT_START} to the calendar's end {cal[-1].item()}"]
+        return selection, None, [f"no returns on a session from {HOLDOUT_START} to the calendar's end "
+                                 f"{cal[-1].item()}"]
     hold = hold[: int(np.searchsorted(cal[hold], np.datetime64(last, "D"), side="right"))]
     return selection, window("holdout", HOLDOUT_START, None, hold), []
 

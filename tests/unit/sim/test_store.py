@@ -1,5 +1,5 @@
 import tempfile
-from datetime import date
+from datetime import date, timedelta
 from pathlib import Path
 
 import polars as pl
@@ -310,6 +310,52 @@ def test_topsp500_two_missing_years_in_a_row_raise(root):
         FeatureStore(root).universe("TOPSP500", D[0], D[3])
 
 
+_DAYS = [date(2020, 12, 26) + timedelta(days=i) for i in range(14)]  # 2020-12-26 -> 2021-01-08
+_CALENDARS = st.sets(st.sampled_from(_DAYS), min_size=2).filter(lambda c: {d.year for d in c} == {2020, 2021})
+
+
+@settings(max_examples=200, deadline=None, suppress_health_check=[HealthCheck.too_slow])
+@given(cal=_CALENDARS, lo=st.sampled_from(_DAYS), span=st.integers(0, 13), cover=st.sampled_from(_DAYS))
+def test_topsp500_coverage_is_checked_through_the_windows_last_session(cal, lo, span, cover):
+    """Whatever the calendar, the window and the source's coverage end (each drawn on its own): the TOPSP500 mask is
+    refused exactly when a session of the window lies after the coverage end; a window end date after its last
+    session (a weekend, a holiday, SELECTION_END) is not a session and needs no coverage (ENG-350)."""
+    hi, days = lo + timedelta(days=span), sorted(cal)
+    inside = [d for d in days if lo <= d <= hi]
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        write_calendar(root, days)
+        _universe(root, "top3000", [(d, 1) for d in days])
+        _sp500(root, cover=str(cover), rows=[(d, 1) for d in days])
+        try:
+            m = FeatureStore(root).universe("TOPSP500", lo, hi)
+        except ValueError as e:
+            assert inside and inside[-1] > cover, e
+            assert f"last session is {inside[-1]}" in str(e) and f"through {cover}" in str(e)
+        else:
+            assert not inside or inside[-1] <= cover
+            assert m["date"].to_list() == inside  # no session, no column
+            assert not inside or m["1"].to_list() == [True] * len(inside)
+
+
+@settings(max_examples=200, deadline=None, suppress_health_check=[HealthCheck.too_slow])
+@given(cal=_CALENDARS, rows=st.dictionaries(st.sampled_from(_DAYS), st.sampled_from(("both", "sec2", "none"))),
+       lo=st.sampled_from(_DAYS), span=st.integers(0, 13))
+def test_last_valued_is_the_last_calendar_session_with_a_value(cal, rows, lo, span):
+    """Calendar dates and data dates drawn on their own: ``last_valued`` is the last calendar session in the window on
+    which any security has a value, also one outside the universes (TOP3000 holds only security 1 here), and None
+    when there is none. A row dated off the calendar, or holding only nulls, never counts (ENG-350)."""
+    hi, days = lo + timedelta(days=span), sorted(cal)
+    value = {"both": (1.0, 2.0), "sec2": (None, 2.0), "none": (None, None)}
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        write_calendar(root, days)
+        _universe(root, "top3000", [(d, 1) for d in days])
+        _put(root, "returns", [(d, s, v) for d, kind in rows.items() for s, v in zip((1, 2), value[kind])])
+        want = max((d for d in days if lo <= d <= hi and rows.get(d, "none") != "none"), default=None)
+        assert FeatureStore(root).last_valued("returns", lo, hi) == want
+
+
 def test_with_universes_accepts_topsp500_without_coverage_meta(root):
     view = FeatureStore(root).with_universes({"TOPSP500": _members([(d, 1) for d in D])})
     assert view.universe("TOPSP500", D[0], D[3])["1"].to_list() == [True] * 4
@@ -357,25 +403,27 @@ def test_year_files_with_client_use_s3_etags_and_replace_stale_copies(tmp_path):
     assert s._year("x", 2022)[2][0, 0] == 2.0 and s._year("x", 2020)[2][0, 0] == 1.0  # current, local-only
     assert lake.mirrored == ["alphalab/features/x/year=2021."]
     s.year_files("x"), s.year_files("y")
-    assert lake.listings == 1  # one S3 listing per store
+    assert lake.listed.count("alphalab/features/") == 1  # one S3 listing of the feature files per store
 
 
 _STATES = ("absent", "current", "stale", "local_only")
 
 
-@settings(max_examples=40, deadline=None, suppress_health_check=[HealthCheck.too_slow])
+@settings(max_examples=80, deadline=None, suppress_health_check=[HealthCheck.too_slow])
 @given(st.tuples(st.sampled_from(_STATES), st.sampled_from(_STATES)), st.booleans(),
-       st.sampled_from(("sync", "other_field", "same_field")))
-def test_after_the_listing_every_read_is_the_object_fingerprinted(states, read_before, listing_by):
-    """Whatever the mirror holds per year (nothing, the current copy, a stale copy, a local-only file), whatever was
-    read before and however the S3 listing was taken: from then on ``load`` returns what ``year_files``
-    fingerprints, S3's object for an ETag and the local file for a local-only hash, whether read before or after
-    the fingerprints."""
+       st.sampled_from(("sync", "other_field", "same_field")), st.tuples(st.booleans(), st.booleans()))
+def test_after_the_listing_every_read_is_the_object_fingerprinted(states, read_before, listing_by, in_s3):
+    """Whatever the mirror holds per year (nothing, the current copy, a stale copy, a local-only file), whether S3
+    still holds the year's object or it was deleted (``in_s3``), whatever was read before and however the S3 listing
+    was taken: from then on ``load`` returns what ``year_files`` fingerprints, S3's object for an ETag and the local
+    file for a local-only hash, whether read before or after the fingerprints. The mirror copy of a deleted object is
+    dropped, not read: a warm mirror reads what a fresh one would (ENG-350)."""
     with tempfile.TemporaryDirectory() as tmp:
         tmp = Path(tmp)
         days = [date(2020, 12, 31), date(2021, 1, 4)]
         put = {y: (lambda v, d=d: _frame_bytes(tmp, d, v)) for y, d in zip((2020, 2021), days)}
-        remote = {f"alphalab/features/x/year={y}.parquet": (put[y](float(y)), f"e{y}") for y in (2020, 2021)}
+        remote = {f"alphalab/features/x/year={y}.parquet": (put[y](float(y)), f"e{y}")
+                  for y, held in zip((2020, 2021), in_s3) if held}
         lake = FakeLake(tmp / "lake", remote)
         root = lake.local_path("alphalab")
         write_calendar(root, days)
@@ -383,17 +431,17 @@ def test_after_the_listing_every_read_is_the_object_fingerprinted(states, read_b
         feats = root / "features" / "x"
         feats.mkdir(parents=True)
         expect = {}
-        for (y, state), d in zip(zip((2020, 2021), states), days):
+        for (y, state), d, held in zip(zip((2020, 2021), states), days, in_s3):
             p = feats / f"year={y}.parquet"
             if state == "current":
-                p.write_bytes(remote[f"alphalab/features/x/year={y}.parquet"][0])
+                p.write_bytes(put[y](float(y)))
                 p.with_name(p.name + ".etag").write_text(f"e{y}")
             elif state == "stale":
                 p.write_bytes(put[y](-1.0))
                 p.with_name(p.name + ".etag").write_text("e-old")
             elif state == "local_only":
                 p.write_bytes(put[y](-2.0))
-            expect[d] = -2.0 if state == "local_only" else float(y)
+            expect[d] = -2.0 if state == "local_only" else float(y) if held else None
         s = FeatureStore(root, lake)
         if read_before:
             s.load("x", days[0], days[1])
@@ -401,8 +449,13 @@ def test_after_the_listing_every_read_is_the_object_fingerprinted(states, read_b
         first = s.load("x", days[0], days[1])["1"].to_list()
         files = s.year_files("x")
         assert first == s.load("x", days[0], days[1])["1"].to_list() == [expect[d] for d in days]
-        for y, state in zip((2020, 2021), states):
-            assert files[y].startswith("sha1:") if state == "local_only" else files[y] == f"e{y}"
+        for y, state, held in zip((2020, 2021), states, in_s3):
+            if state == "local_only":
+                assert files[y].startswith("sha1:")
+            elif held:
+                assert files[y] == f"e{y}"
+            else:  # deleted in S3: no year, and no copy left in the mirror
+                assert y not in files and not (feats / f"year={y}.parquet").exists()
 
 
 _CHANGES = ("none", "s3", "local")

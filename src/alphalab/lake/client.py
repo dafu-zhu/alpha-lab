@@ -2,7 +2,8 @@
 
 Reads are allowed everywhere; writes are restricted to the ``alphalab/`` prefix.
 Raw lake files are mirrored byte-for-byte to ``$LOCAL_STORAGE_PATH/lake/<key>``; ``<file>.etag`` next to a mirror
-file records the S3 ETag it matches (``mirror`` skips files whose sidecar and size match the listing). Uploading
+file records the S3 ETag it matches (``mirror`` skips files whose sidecar and size match the listing, and drops
+the copies of objects S3 no longer holds, so a warm mirror shows what a fresh one would). Uploading
 the mirror file itself records the new object's ETag; a builder about to rewrite a mirror file drops its sidecar
 first (``clear_etag``), so an interrupted build is downloaded again rather than trusted.
 
@@ -14,6 +15,7 @@ used files first; ``PINNED`` prefixes (master tables, universes) are never prune
 
 from __future__ import annotations
 
+import glob
 import json
 import os
 from dataclasses import dataclass
@@ -110,6 +112,16 @@ class LakeClient:
             return []
         return [f for f in hits if f.is_file() and not f.name.endswith(".etag") and _sidecar(f).exists()]
 
+    def _copies(self, prefix: str) -> list[Path]:
+        """Mirror files (ETag recorded) whose key starts with ``prefix`` as S3 matches it: ``a/b`` also matches
+        ``a/bc/...``, unlike ``_cached``'s folder reading."""
+        head, _, tail = prefix.rpartition("/")
+        base = self.local_path(head) if head else self.mirror_root
+        if not base.is_dir():
+            return []
+        hits = [g for m in base.glob(glob.escape(tail) + "*") for g in ([m] if m.is_file() else m.rglob("*"))]
+        return [f for f in hits if f.is_file() and not f.name.endswith(".etag") and _sidecar(f).exists()]
+
     def evict(self, prefix: str) -> tuple[int, int]:
         """Delete the local mirror files under ``prefix`` that equal an S3 object (sidecar present), with their
         sidecars. Local-only files are kept. Returns (files deleted, bytes freed)."""
@@ -171,8 +183,17 @@ class LakeClient:
         return self.mirror_root / key
 
     def mirror(self, prefix: str, suffixes: tuple[str, ...] = (".parquet", ".json")) -> Path:
+        """Bring the mirror of the ``suffixes`` objects under ``prefix`` (a folder, an object key or a partial key)
+        up to date with S3: download what is missing or whose ETag or size differs, and drop the copies (ETag
+        recorded) of objects S3 no longer holds. Local-only files (no ETag recorded) are kept."""
         self.mirrored.add(prefix)
-        for info in self.list_keys(prefix):
+        listed = self.list_keys(prefix)
+        held = {info.key for info in listed}
+        for f in self._copies(prefix):
+            if f.name.endswith(suffixes) and f.relative_to(self.mirror_root).as_posix() not in held:
+                f.unlink()
+                _sidecar(f).unlink(missing_ok=True)
+        for info in listed:
             if not info.key.endswith(suffixes):
                 continue
             dest = self.local_path(info.key)
