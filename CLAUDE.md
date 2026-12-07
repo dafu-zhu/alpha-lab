@@ -23,7 +23,7 @@ It applies to every agent (Claude Code, Codex, Antigravity, Cursor), interactive
 5. **WRDS connections and server changes need the user's yes,** asked on the task as a
    `request_confirmation` card whose title starts `WRDS: ` or `Server change: `, then wait. A server
    change is installing or changing services, timers, packages, config or containers outside our
-   own job containers. School access (WRDS, ThetaData, Databento) ends 2026-12-09.
+   own job containers.
 6. **Merges need the user's yes** in this repo: open the PR, get it reviewed, then ask with an
    approval card on the task, never by handing the task to the user: a `request_confirmation`
    (`"resolverPolicy": "human_only"`, `"continuationPolicy": "wake_assignee"`) titled as the
@@ -87,8 +87,25 @@ same team, loop and review rubric as the Event Study Engine (see `CLAUDE.md` in
   description, and are next, now or done. One phase is one milestone: Lead plans it, links every
   task to it (the task's goal), makes "Plan phase <n+1>" its last task, and marks it done when
   its tasks close. Task titles carry no codes. Current phases: 1 · Foundation (done, was M0 to
-  M2), 2 · Copy BRAIN's data fields (now, was M3), 3 · Automated alpha search (was M4),
-  4 · Nightly runs and daily picks (was M5), 5 · Keep data fresh after Dec 9.
+  M2), 2 · Copy BRAIN's data fields (was M3), 3 · Automated alpha search (was M4),
+  4 · Nightly runs and daily picks (was M5). Phase 3 can begin alongside the Phase 2 closeout.
+
+## The goal, checked with the user
+
+Use a human-only `request_confirmation` card with `continuationPolicy: "wake_assignee"` for
+each check.
+
+- **The goal page.** Keep `docs/goal.md` to one screen in plain words, with an example of what
+  Alpha Lab gives the user. Show the previous and proposed wording on a card and wait for a yes
+  before changing the page or publishing its first version.
+- **In your own words (Lead).** When a user direction changes the plan, post an "In my words: <one
+  line>" card first. Restate the goal, the problem it solves, what will change and when the user
+  will see it, with a concrete example. Use "Yes, that's it" and "Not quite" buttons. Wait for a
+  yes before acting. On "Not quite", read the user's feedback and restate the direction again.
+- **An example before work starts.** Before filing phase tasks or starting a server run expected
+  to take more than two hours, post a "When this is done you'll see: <example>" card. Show the
+  output in the form the user will see, with concrete names, dates and labeled numbers. State the
+  question the output answers in full words. Wait for acceptance before filing or starting work.
 
 ## Project Overview
 
@@ -107,7 +124,7 @@ This section contains domain knowledge that cannot be inferred from code — dat
 
 1. **BRAIN-compatible semantics.** Every operator and field must behave identically to BRAIN so that alphas developed locally can be copy-pasted into BRAIN (after field name translation) and produce matching results.
 2. **Point-in-time correctness.** No lookahead bias. Fundamentals use filing dates, not period-end dates. Restatements are handled.
-3. **Sustainability over perfection.** Free data sources (Alpaca, EDGAR, GDELT) are preferred for ongoing pipelines. Premium data (WRDS/CRSP, IBES, Bloomberg) is pulled aggressively while university access exists, then managed as historical seeds via DVC. Correlation > identity — if a replicated field maintains >0.95 correlation with the BRAIN original, it's acceptable.
+3. **Historical research first.** Use the retained datasets to build and test the search. A replicated field with a correlation above 0.95 against BRAIN is acceptable.
 4. **Monorepo, single package.** All modules live in one repo under `src/alphalab/`. No microservices, no Docker until there's a real deployment need.
 5. **Parquet/Arrow native.** All data stored as wide matrices (Date × security_id) in Parquet. No database server.
 6. **Alpha-count-driven field prioritization.** When deciding which BRAIN fields to replicate, use BRAIN's "Alphas" column as a crowdsourced feature importance signal. High alpha count = proven signal value. Fields with <50 alphas are low-priority unless there is a specific hypothesis.
@@ -158,9 +175,9 @@ Datasets split into two categories: locally replicable vs. BRAIN-only.
 
 ### Historical Data Strategy
 
-Data is managed in two tiers: one-time historical seeds from premium sources, and ongoing sustainable pipelines from free/low-cost sources. Large datasets managed via DVC — GitHub stores code + `.dvc` pointers, actual `.parquet` files live on private cloud remote. Raw paid-source exports are never committed to Git.
+Use a fixed historical dataset for alpha search. The source options below are reference material for future work. Large datasets are managed via DVC. GitHub stores code and `.dvc` pointers, and the actual `.parquet` files live on private cloud storage. Raw paid-source exports are never committed to Git.
 
-**Premium sources (pull aggressively while university access exists):**
+**Premium historical sources**
 - WRDS/CRSP — Full price/volume history (1986+), delisting returns, share codes. Security master backbone.
 - WRDS/IBES — Analyst consensus estimates, revision counts, individual broker detail. Primary seed for analyst4.
 - WRDS/Compustat — Quarterly fundamentals, cross-checked against SEC EDGAR.
@@ -169,7 +186,7 @@ Data is managed in two tiers: one-time historical seeds from premium sources, an
 
 **Stitching contract:** For any field with a paid historical seed + free ongoing source, document cutover date and validate adjustment methodology alignment (e.g., split/dividend adjustments between CRSP and Alpaca). Use overlap period for correlation validation.
 
-**Ongoing sustainable sources:**
+**Free and low-cost sources for future work**
 - Price/volume: Alpaca (free, 2017+)
 - Fundamentals: SEC EDGAR (free, 2009+)
 - Analyst estimates: FMP API Starter ($19/mo) — ~0.90-0.95 correlation with IBES for consensus, ~0.80-0.85 on revision dynamics.
