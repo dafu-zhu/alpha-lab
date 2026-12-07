@@ -80,15 +80,34 @@ same team, loop and review rubric as the Event Study Engine (see `CLAUDE.md` in
     still apply.
 - **One task per run.** End every run at a clean point: branch pushed, a handoff comment saying
   what is done, what is next and how to resume.
-- **Review:** must-fix is only wrong results, look-ahead, broken tests and broken rules (including
+- **Review:** must-fix is only wrong results, look-ahead, broken tests, a bug fix without a test
+  that would have caught its whole class (see "Aim high"), and broken rules (including
   BRAIN-derived data in a diff or PR text). At most three other notes go in one follow-up task.
 - **Phases (the Roadmap), the same rule as every project:** phases are numbered 1, 2, 3 with no
   codes or gaps, titled `<n> · <what you get, in 2 to 5 plain words>` with a one-sentence
   description, and are next, now or done. One phase is one milestone: Lead plans it, links every
-  task to it (the task's goal), makes "Plan phase <n+1>" its last task, and marks it done when
-  its tasks close. Task titles carry no codes. Current phases: 1 · Foundation (done, was M0 to
+  task to it (the task's goal), makes a "Delete pass" (see "Aim high") and then "Plan phase
+  <n+1>" its last two tasks, and marks it done when its tasks close. Task titles carry no codes. Current phases: 1 · Foundation (done, was M0 to
   M2), 2 · Copy BRAIN's data fields (was M3), 3 · Automated alpha search (was M4),
   4 · Nightly runs and daily picks (was M5). Phase 3 can begin alongside the Phase 2 closeout.
+
+## Aim high: four habits
+
+The same habits as the Event Study Engine (its `CLAUDE.md`, "Aim high"); the user wants
+outrageous targets as a habit, not a one-time rewrite. The target is the direction; a task still
+stops at its time box and keeps only what passes every test. BRAIN stays read-only throughout.
+
+1. **Every bug fix ships a property test** that would have caught its whole class, not just the
+   one case (`hypothesis`; `uv add --dev hypothesis` the first time). Reviewer treats a fix
+   without one as must-fix.
+2. **Speed before long reruns.** Before rerunning any job that took more than 2 hours, one task
+   (under 2 hours) first tries to make it 10x faster, measured on a sample.
+3. **A moonshot every night,** alternating with the Event Study Engine: the router files "Pick
+   tonight's moonshot" for Lead at midnight (100x faster, delete half, every fixed bug into a
+   property test, implicit invariants proved or broken, in rotation). Lead aims it at what hurts
+   most, measured, and files one "Moonshot: <target>" task under 2 hours, a standing order with no
+   "In my words" or example card. The 8:00 card reports it.
+4. **A delete pass at each phase close:** remove what the phase made obsolete, every test passing.
 
 ## The goal, checked with the user
 
