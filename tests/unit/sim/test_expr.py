@@ -6,9 +6,14 @@ import numpy as np
 import polars as pl
 import pytest
 
-from alphalab.dsl import compute, operators
+from hypothesis import given, settings
+from hypothesis import strategies as st
+
+from alphalab.dsl import AlphaParseError, compute, operators
+from alphalab.dsl.parser import _evaluate
 from alphalab.sim.expr import BRAIN_TO_LOCAL, prepare, referenced_fields, unsupported_operators, variable_names
 from tests.unit.sim.calib_expressions import CALIB_EXPRESSIONS
+from tests.unit.sim.conftest import free_reads, programs, render
 
 KNOWN = {"open", "high", "low", "close", "volume", "vwap", "_vwap_all", "returns", "adv20", "cap", "sharesout",
          "adjfactor", "_cumfacshr", "dividend", "split", "sector", "industry", "subindustry", "exchange", "market",
@@ -77,6 +82,47 @@ def test_variable_names_reads_every_free_name():
     assert variable_names("d = ts_delta(close, 1); if_else(d > 0, d, -d)") == {"close"}  # assigned names are not free
     assert variable_names("1") == set() and variable_names("2 * (3 - 1)") == set()
     assert variable_names("group_rank(x, sector)") == {"x", "sector"}  # function names are not variables
+
+
+def test_a_name_read_before_its_own_assignment_is_an_input():
+    assert variable_names("x = rank(x); x") == {"x"}  # the right side reads the input x
+    assert variable_names("x = rank(close); y = x + y; y") == {"close", "y"}
+    assert variable_names("x += 1") == {"x"}
+    assert referenced_fields("close = rank(close); close", KNOWN) == {"close"}
+    assert referenced_fields("close = rank(vwap); rank(close)", KNOWN) == {"vwap"}  # close is a local here
+
+
+NAMES = ("x1", "x2", "close", "fnd")  # few names, so reads and assignments collide often
+
+
+@settings(max_examples=300, deadline=None)
+@given(programs(NAMES), st.sampled_from(("; ", chr(10))))  # statements split by ";" or by newlines
+def test_variable_names_are_the_reads_before_assignment(program, sep):
+    src = render(program, sep)
+    assert variable_names(src) == free_reads(program)
+    assert referenced_fields(src, {"close", "fnd"}) == free_reads(program) & {"close", "fnd"}
+
+
+def _runs(src: str, inputs: set[str]) -> bool:
+    """Whether the DSL evaluates ``src`` given only ``inputs`` (False on an unknown name)."""
+    frame = pl.DataFrame({"date": [date(2024, 1, d) for d in (2, 3, 4)], "1": [1.0, 2.0, 3.0], "2": [3.0, 1.0, 2.0]})
+    try:
+        _evaluate(prepare(src), {n: frame for n in inputs}, ops=operators)
+    except AlphaParseError as e:
+        if "Unknown variable" in str(e):
+            return False
+        raise
+    return True
+
+
+@settings(max_examples=100, deadline=None)
+@given(programs(NAMES, kinds=("expr", "assign"), min_reads=1))
+def test_variable_names_are_exactly_what_the_evaluator_reads(program):
+    src = render(program)
+    free = variable_names(src)
+    assert _runs(src, free)  # enough inputs
+    for name in free:
+        assert not _runs(src, free - {name}), name  # and each one is needed
 
 
 def test_referenced_fields_a058():

@@ -32,22 +32,34 @@ def _tree(expr: str) -> ast.Module:
 
 
 def referenced_fields(expr: str, known: set[str]) -> set[str]:
-    """Names in ``known`` that the expression reads as variables (function names are not counted)."""
-    tree = _tree(expr)
-    calls = {id(n.func) for n in ast.walk(tree) if isinstance(n, ast.Call)}
-    return {
-        n.id for n in ast.walk(tree)
-        if isinstance(n, ast.Name) and isinstance(n.ctx, ast.Load) and id(n) not in calls and n.id in known
-    }
+    """Names in ``known`` that the expression reads from its inputs: ``variable_names`` that are in ``known``.
+
+    A known name the expression assigns before reading it is a local, not a field read (the evaluator's assignment
+    replaces the input), so it is not counted.
+    """
+    return variable_names(expr) & set(known)
 
 
 def variable_names(expr: str) -> set[str]:
-    """Every free name the expression reads (not function names, not names it assigns itself)."""
+    """Every name the expression reads before assigning it itself, i.e. what its inputs must provide (not function
+    names).
+
+    Statements are taken in order, as the evaluator runs them: a statement's reads come before its own assignment
+    (``x = rank(x)`` reads the input ``x``; ``x += 1`` reads ``x``), and a name assigned by an earlier statement is a
+    local from then on. A name both read and assigned inside one statement otherwise (``:=``) counts as read.
+    """
     tree = _tree(expr)
     calls = {id(n.func) for n in ast.walk(tree) if isinstance(n, ast.Call)}
-    names = [n for n in ast.walk(tree) if isinstance(n, ast.Name)]
-    assigned = {n.id for n in names if isinstance(n.ctx, ast.Store)}
-    return {n.id for n in names if isinstance(n.ctx, ast.Load) and id(n) not in calls and n.id not in assigned}
+    free: set[str] = set()
+    bound: set[str] = set()
+    for stmt in tree.body:
+        names = [n for n in ast.walk(stmt) if isinstance(n, ast.Name)]
+        reads = {n.id for n in names if isinstance(n.ctx, ast.Load) and id(n) not in calls}
+        if isinstance(stmt, ast.AugAssign) and isinstance(stmt.target, ast.Name):
+            reads.add(stmt.target.id)
+        free |= reads - bound
+        bound |= {n.id for n in names if isinstance(n.ctx, ast.Store)}
+    return free
 
 
 def unsupported_operators(expr: str, allowed: set[str]) -> list[str]:

@@ -164,10 +164,23 @@ class FeatureStore:
             self._s3_fields = set(self._client.list_dirs("alphalab/features/"))
         return local | (self._s3_fields or set())
 
+    def _stale(self, field: str, name: str, path: Path) -> bool:
+        """``path`` is a mirror copy of a year file whose recorded ETag is not the one this store's S3 listing
+        holds (False when there is no listing, the file is local-only or S3 lacks it)."""
+        m = _YEAR_FILE.fullmatch(name)
+        listed = (self._s3_years or {}).get(field, {}).get(int(m.group(1))) if m else None
+        etag = _etag_file(path)
+        return listed is not None and etag.is_file() and etag.read_text().strip() != listed
+
     def _file(self, field: str, name: str) -> Path:
         """Local path of ``features/<field>/<name>``, downloaded (with its year meta) when missing and a client is
-        set; touched as used."""
+        set; touched as used. Once the store holds the S3 listing (``sync``, ``year_files``), a stale mirror copy
+        (``_stale``) is downloaded again first, so every read is of the listed object."""
         path = self.root / "features" / field / name
+        if self._s3_years is not None and path.exists() and self._stale(field, name, path):
+            log.info("replacing stale mirror copy %s (S3 has a newer object)", path)
+            path.unlink()
+            _etag_file(path).unlink(missing_ok=True)
         if not path.exists() and self._client is not None:
             self._client.mirror(f"alphalab/features/{field}/{name.split('.', 1)[0]}.")
         if path.exists():
@@ -337,8 +350,9 @@ class FeatureStore:
     # --- what a read uses: the files behind the calendar, a universe and a field, with fingerprints ---
     def sync(self, universes: Iterable[str] = ("TOP3000",)) -> None:
         """With a lake client: bring the mirror's calendar and the member files of ``universes`` up to date with S3
-        (``LakeClient.mirror`` downloads what is missing or whose ETag changed) and forget the calendar, universe
-        and window state this store cached. Nothing to do without a client."""
+        (``LakeClient.mirror`` downloads what is missing or whose ETag changed), take a fresh S3 listing of the
+        feature year files (from here on every feature read is of the listed object, ``_file``) and forget what this
+        store cached. Nothing to do without a client."""
         keys = [name.upper() for name in universes]
         if bad := [k for k in keys if k not in UNIVERSES]:
             raise KeyError(f"unknown universe(s) {', '.join(bad)}; valid: {', '.join(UNIVERSES)}")
@@ -348,8 +362,11 @@ class FeatureStore:
         for key in keys:
             self._client.mirror(f"alphalab/universe/{key.lower()}/")
         self._calendar = None
-        for cache in (self._uyears, self._urules, self._meta, self._arrays, self._frames):
-            cache.clear()
+        self._uyears.clear()
+        self._urules.clear()
+        self._meta.clear()
+        self._s3_years = None
+        self._s3_year_etags()
 
     def calendar_fingerprint(self) -> str:
         """Fingerprint of the master calendar file (its S3 ETag, or a hash of a local-only file)."""
@@ -368,7 +385,9 @@ class FeatureStore:
         return {y: _fingerprint(paths[y]) for y in sorted(paths)}
 
     def _s3_year_etags(self) -> dict[str, dict[int, str]]:
-        """field -> {year: ETag} of the feature year files in S3: one listing of ``features/`` per store."""
+        """field -> {year: ETag} of the feature year files in S3: one listing of ``features/`` per store (``sync``
+        takes a fresh one). Taking it drops the feature data cached so far, which may have come from stale mirror
+        copies; reads after it are checked against it (``_file``)."""
         if self._s3_years is None:
             out: dict[str, dict[int, str]] = {}
             for info in self._client.list_keys("alphalab/features/"):
@@ -376,32 +395,22 @@ class FeatureStore:
                 if len(parts) == 4 and (m := _YEAR_FILE.fullmatch(parts[3])):
                     out.setdefault(parts[2], {})[int(m.group(1))] = info.etag
             self._s3_years = out
+            for cache in (self._years, self._arrays, self._frames):
+                cache.clear()
         return self._s3_years
 
     def year_files(self, field: str) -> dict[int, str]:
         """``field``'s year files, as ``load`` reads them: year -> fingerprint, ascending.
 
-        A local file is read first: a mirror copy is fingerprinted by the S3 ETag it was downloaded with, a
-        local-only file (no ETag recorded) by a hash of its bytes. With a lake client, a year only in S3 counts too,
-        with its listed ETag (``load`` downloads it on first use); a mirror copy whose ETag differs from the listed one
-        is stale and is deleted here, so the next read downloads the current object and the fingerprint is S3's.
+        Without a lake client, the local files: a mirror copy is fingerprinted by the S3 ETag it was downloaded with,
+        a local-only file (no ETag recorded) by a hash of its bytes. With a client (S3 listing taken on first use),
+        also every year only in S3, and a stale mirror copy counts as the listed object, by its listed ETag: ``load``
+        downloads it again before reading it (``_file``). A local-only file is read in preference to S3's.
         """
         remote = self._s3_year_etags().get(field, {}) if self._client is not None else {}
         out: dict[int, str] = {}
-        stale = False
         for year, path in _local_years(self.root / "features" / field).items():
-            fp = _fingerprint(path)
-            if year in remote and fp != remote[year] and _etag_file(path).is_file():
-                path.unlink()
-                _etag_file(path).unlink(missing_ok=True)
-                self._years.pop((field, year), None)
-                stale = True
-                log.info("dropped stale mirror copy %s (S3 has a newer object)", path)
-                continue
-            out[year] = fp
-        if stale:
-            self._arrays.clear()
-            self._frames.clear()
+            out[year] = remote[year] if self._stale(field, path.name, path) else _fingerprint(path)
         for year, etag in remote.items():
             out.setdefault(year, etag)
         return dict(sorted(out.items()))

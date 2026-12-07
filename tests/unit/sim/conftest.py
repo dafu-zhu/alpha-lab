@@ -6,6 +6,7 @@ from pathlib import Path
 import json
 
 import polars as pl
+from hypothesis import strategies as st
 
 from alphalab.build.features_pv1 import write_wide
 from alphalab.build.universe import UniverseRule, rule_meta
@@ -47,3 +48,58 @@ def put_universe(root: Path, name: str, rows, rule: UniverseRule | None = Univer
         df.filter(pl.col("date").dt.year() == y).write_parquet(p)
         if rule is not None:
             p.with_name(f"year={y}.meta.json").write_text(json.dumps({"rule": rule_meta(rule)}))
+
+
+class FakeLake:
+    """Fake ``LakeClient``: ``remote`` S3 key -> (bytes, ETag); ``mirror`` writes each file with its ETag sidecar."""
+
+    def __init__(self, mirror_root, remote):
+        self.mirror_root, self.remote, self.mirrored, self.listings = mirror_root, remote, [], 0
+
+    def list_keys(self, prefix):
+        from alphalab.lake.client import KeyInfo
+        self.listings += 1
+        return [KeyInfo(k, len(b), e) for k, (b, e) in self.remote.items() if k.startswith(prefix)]
+
+    def list_dirs(self, prefix):
+        return sorted({k[len(prefix):].split("/")[0] for k in self.remote if k.startswith(prefix)})
+
+    def local_path(self, key):
+        return self.mirror_root / key
+
+    def mirror(self, prefix, suffixes=(".parquet", ".json")):
+        self.mirrored.append(prefix)
+        for k, (b, e) in self.remote.items():
+            if k.startswith(prefix) and k.endswith(suffixes):
+                p = self.local_path(k)
+                p.parent.mkdir(parents=True, exist_ok=True)
+                p.write_bytes(b)
+                p.with_name(p.name + ".etag").write_text(e)
+        return self.local_path(prefix)
+
+
+# --- multi-statement expressions for property tests: (kind, target, reads) statements ---
+def programs(names, kinds=("expr", "assign", "augassign"), min_reads=0):
+    """Programs over ``names``: 1-5 statements, each an expression (``kind`` "expr"), ``target = ...`` or
+    ``target += ...`` reading 0-3 (at least ``min_reads``) of the names."""
+    reads = st.lists(st.sampled_from(names), min_size=min_reads, max_size=3)
+    return st.lists(st.tuples(st.sampled_from(kinds), st.sampled_from(names), reads), min_size=1, max_size=5)
+
+
+def render(program, sep="; ") -> str:
+    out = []
+    for kind, target, reads in program:
+        rhs = " + ".join(f"rank({r})" for r in reads) or "1"
+        out.append(rhs if kind == "expr" else f"{target} {'=' if kind == 'assign' else '+='} {rhs}")
+    return sep.join(out)
+
+
+def free_reads(program) -> set[str]:
+    """What a run of ``program`` reads from its inputs, statement by statement: a read of a name no earlier
+    statement assigned (a statement reads its right side before binding its target; ``+=`` reads its target)."""
+    free, bound = set(), set()
+    for kind, target, reads in program:
+        free |= (set(reads) | ({target} if kind == "augassign" else set())) - bound
+        if kind != "expr":
+            bound.add(target)
+    return free

@@ -9,6 +9,7 @@ from datetime import date, timedelta
 
 import polars as pl
 import pytest
+from hypothesis import given, settings
 
 from alphalab.build.features_pv1 import FIELDS as PV1_FIELDS
 from alphalab.build.universe import UniverseRule
@@ -20,7 +21,7 @@ from alphalab.sim.engine import WARMUP_SESSIONS, simulate
 from alphalab.sim.metrics import metrics
 from alphalab.sim.settings import Conventions, SimSettings
 from alphalab.sim.store import FeatureStore
-from tests.unit.sim.conftest import put_field, put_universe, write_calendar
+from tests.unit.sim.conftest import FakeLake, free_reads, programs, put_field, put_universe, render, write_calendar
 
 WARMUP = [date(2013, 3, 1) + timedelta(days=i) for i in range(306)]  # through 2013-12-31
 SELECTION = [date(y, m, d) for y in range(2014, 2024) for m in range(1, 13) for d in (2, 16)]
@@ -165,6 +166,42 @@ def test_missing_field_stops_the_candidate_before_any_data_is_read(snap, monkeyp
     assert set(e.value.missing) == {"fnd_old", "nope", "_vwap_all"}
 
 
+def test_reading_an_excluded_field_before_reassigning_it_is_stopped(snap, monkeypatch):
+    expr = "fnd_brain = rank(fnd_brain); fnd_brain"  # reads the excluded field, then reuses its name
+    assert snap.missing(expr) == {"fnd_brain": "field map status brain_only"}
+
+    def no_read(*a, **k):
+        raise AssertionError("data was read")
+
+    monkeypatch.setattr(snap.store, "load", no_read)
+    with pytest.raises(MissingFields, match="fnd_brain"):
+        snap.simulate(expr)
+
+
+def test_a_local_named_like_an_excluded_field_runs_without_loading_it(snap, monkeypatch):
+    loaded, load = [], snap.store.load
+
+    def spy(field, *a, **k):
+        loaded.append(field)
+        return load(field, *a, **k)
+
+    monkeypatch.setattr(snap.store, "load", spy)
+    expr = "fnd_brain = rank(close); fnd_brain - 0.5"  # assigned before it is read: a local, not the field
+    assert snap.missing(expr) == {}
+    res = snap.simulate(expr)
+    assert "close" in loaded and "fnd_brain" not in loaded and len(res.dates) == 238
+
+
+GATE_NAMES = ("close", "fnd_eps", "fnd_brain", "fnd_old", "_vwap_all", "nope", "tmp")
+
+
+@settings(max_examples=200, deadline=None)
+@given(programs(GATE_NAMES))
+def test_the_gate_names_every_read_of_a_field_the_snapshot_lacks(snap, program):
+    src = render(program)
+    assert set(snap.missing(src)) == free_reads(program) - set(snap.fields)
+
+
 def test_fundamental_is_used_from_its_publication_not_its_period_end(snap):
     res = snap.simulate("fnd_eps", snap.settings(truncation=0.0))
     w = res.weights.select("date", "1")
@@ -279,3 +316,18 @@ def test_calendar_running_into_a_year_without_data_keeps_the_covered_holdout(roo
     snap = load(root)
     assert (snap.holdout.last_session, snap.holdout.sessions) == (date(2024, 2, 16), 4)
     assert "fnd_eps" in snap.fields  # its years end where the covered holdout ends, not at the calendar's end
+
+
+def test_a_stale_local_returns_copy_does_not_shorten_the_holdout(root):
+    """S3 holds 2024 returns through 2024-02-16; the mirror holds an older copy that ends 2024-01-16."""
+    key = "alphalab/features/returns/year=2024.parquet"
+    lake = FakeLake(root.parent, {key: ((root / "features" / "returns" / "year=2024.parquet").read_bytes(), "e-new")})
+    put_field(root, "returns", [(d, s, 0.001) for d in DATA if d.year == 2024 and d <= date(2024, 1, 16)
+                                for s in SECS])
+    stale = root / "features" / "returns" / "year=2024.parquet.etag"
+    stale.write_text("e-old")
+    snap = load_snapshot("hist-test", FeatureStore(root, lake), CONV, field_map=FIELD_MAP, exclude=EXCLUDE)
+    assert (snap.holdout.last_session, snap.holdout.sessions) == (date(2024, 2, 16), 4)
+    assert stale.read_text() == "e-new"  # replaced before it was read
+    again = load_snapshot("hist-test", FeatureStore(root, lake), CONV, field_map=FIELD_MAP, exclude=EXCLUDE)
+    assert again.inputs == snap.inputs and again.holdout == snap.holdout

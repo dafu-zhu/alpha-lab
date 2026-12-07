@@ -1,10 +1,15 @@
+import tempfile
 from datetime import date
+from pathlib import Path
 
 import polars as pl
 import pytest
+from hypothesis import HealthCheck, given, settings
+from hypothesis import strategies as st
 
 from alphalab.build.universe import UniverseRule
 from alphalab.sim.store import FeatureStore
+from tests.unit.sim.conftest import FakeLake
 from tests.unit.sim.conftest import put_field as _put
 from tests.unit.sim.conftest import put_universe as _universe
 from tests.unit.sim.conftest import write_calendar
@@ -311,38 +316,14 @@ def test_with_universes_accepts_topsp500_without_coverage_meta(root):
 
 
 # --- the files behind a read, with fingerprints (search snapshots) ---
-class _Lake:
-    """Fake ``LakeClient``: ``remote`` S3 key -> (bytes, ETag); ``mirror`` writes each file with its ETag sidecar."""
-
-    def __init__(self, mirror_root, remote):
-        self.mirror_root, self.remote, self.mirrored, self.listings = mirror_root, remote, [], 0
-
-    def list_keys(self, prefix):
-        from alphalab.lake.client import KeyInfo
-        self.listings += 1
-        return [KeyInfo(k, len(b), e) for k, (b, e) in self.remote.items() if k.startswith(prefix)]
-
-    def list_dirs(self, prefix):
-        return sorted({k[len(prefix):].split("/")[0] for k in self.remote if k.startswith(prefix)})
-
-    def local_path(self, key):
-        return self.mirror_root / key
-
-    def mirror(self, prefix, suffixes=(".parquet", ".json")):
-        self.mirrored.append(prefix)
-        for k, (b, e) in self.remote.items():
-            if k.startswith(prefix) and k.endswith(suffixes):
-                p = self.local_path(k)
-                p.parent.mkdir(parents=True, exist_ok=True)
-                p.write_bytes(b)
-                p.with_name(p.name + ".etag").write_text(e)
-        return self.local_path(prefix)
+def _frame_bytes(tmp_path, day, value):
+    p = tmp_path / f"v{day}-{value}.parquet"
+    pl.DataFrame({"date": [day], "1": [value]}).write_parquet(p)
+    return p.read_bytes()
 
 
 def _parquet_bytes(tmp_path, value):
-    p = tmp_path / f"v{value}.parquet"
-    pl.DataFrame({"date": [date(2021, 1, 4)], "1": [value]}).write_parquet(p)
-    return p.read_bytes()
+    return _frame_bytes(tmp_path, date(2021, 1, 4), value)
 
 
 def test_year_files_local_only_are_hashed(root):
@@ -356,10 +337,10 @@ def test_year_files_local_only_are_hashed(root):
     assert s.year_files("nope") == {}
 
 
-def test_year_files_with_client_use_s3_etags_and_drop_stale_copies(tmp_path):
+def test_year_files_with_client_use_s3_etags_and_replace_stale_copies(tmp_path):
     new, old = _parquet_bytes(tmp_path, 2.0), _parquet_bytes(tmp_path, 1.0)
     remote = {f"alphalab/features/x/year={y}.parquet": (new, f"e{y}") for y in (2021, 2022)}
-    lake = _Lake(tmp_path / "lake", remote)
+    lake = FakeLake(tmp_path / "lake", remote)
     feats = lake.local_path("alphalab/features/x")
     feats.mkdir(parents=True)
     (feats / "year=2020.parquet").write_bytes(old)  # local-only: no ETag recorded
@@ -368,15 +349,60 @@ def test_year_files_with_client_use_s3_etags_and_drop_stale_copies(tmp_path):
     (feats / "year=2022.parquet").write_bytes(new)  # current
     (feats / "year=2022.parquet.etag").write_text("e2022")
     s = FeatureStore(lake.local_path("alphalab"), lake)
-    assert s._year("x", 2021)[2][0, 0] == 1.0  # cached from the stale copy
+    assert s._year("x", 2021)[2][0, 0] == 1.0  # no listing yet: the stale copy is read (and cached)
     files = s.year_files("x")
     assert files[2020].startswith("sha1:") and (files[2021], files[2022]) == ("e2021", "e2022")
-    assert not (feats / "year=2021.parquet").exists() and not (feats / "year=2021.parquet.etag").exists()
-    assert (feats / "year=2022.parquet").exists()
-    assert s._year("x", 2021)[2][0, 0] == 2.0  # re-downloaded on the next read, not served from the cache
+    assert s._year("x", 2021)[2][0, 0] == 2.0  # the listing dropped the cache; the stale copy is downloaded again
+    assert (feats / "year=2021.parquet.etag").read_text() == "e2021"
+    assert s._year("x", 2022)[2][0, 0] == 2.0 and s._year("x", 2020)[2][0, 0] == 1.0  # current, local-only
     assert lake.mirrored == ["alphalab/features/x/year=2021."]
     s.year_files("x"), s.year_files("y")
     assert lake.listings == 1  # one S3 listing per store
+
+
+_STATES = ("absent", "current", "stale", "local_only")
+
+
+@settings(max_examples=40, deadline=None, suppress_health_check=[HealthCheck.too_slow])
+@given(st.tuples(st.sampled_from(_STATES), st.sampled_from(_STATES)), st.booleans(),
+       st.sampled_from(("sync", "other_field", "same_field")))
+def test_after_the_listing_every_read_is_the_object_fingerprinted(states, read_before, listing_by):
+    """Whatever the mirror holds per year (nothing, the current copy, a stale copy, a local-only file), whatever was
+    read before and however the S3 listing was taken: from then on ``load`` returns what ``year_files``
+    fingerprints, S3's object for an ETag and the local file for a local-only hash, whether read before or after
+    the fingerprints."""
+    with tempfile.TemporaryDirectory() as tmp:
+        tmp = Path(tmp)
+        days = [date(2020, 12, 31), date(2021, 1, 4)]
+        put = {y: (lambda v, d=d: _frame_bytes(tmp, d, v)) for y, d in zip((2020, 2021), days)}
+        remote = {f"alphalab/features/x/year={y}.parquet": (put[y](float(y)), f"e{y}") for y in (2020, 2021)}
+        lake = FakeLake(tmp / "lake", remote)
+        root = lake.local_path("alphalab")
+        write_calendar(root, days)
+        _universe(root, "top3000", [(d, 1) for d in days])
+        feats = root / "features" / "x"
+        feats.mkdir(parents=True)
+        expect = {}
+        for (y, state), d in zip(zip((2020, 2021), states), days):
+            p = feats / f"year={y}.parquet"
+            if state == "current":
+                p.write_bytes(remote[f"alphalab/features/x/year={y}.parquet"][0])
+                p.with_name(p.name + ".etag").write_text(f"e{y}")
+            elif state == "stale":
+                p.write_bytes(put[y](-1.0))
+                p.with_name(p.name + ".etag").write_text("e-old")
+            elif state == "local_only":
+                p.write_bytes(put[y](-2.0))
+            expect[d] = -2.0 if state == "local_only" else float(y)
+        s = FeatureStore(root, lake)
+        if read_before:
+            s.load("x", days[0], days[1])
+        {"sync": s.sync, "other_field": lambda: s.year_files("y"), "same_field": lambda: s.year_files("x")}[listing_by]()
+        first = s.load("x", days[0], days[1])["1"].to_list()
+        files = s.year_files("x")
+        assert first == s.load("x", days[0], days[1])["1"].to_list() == [expect[d] for d in days]
+        for y, state in zip((2020, 2021), states):
+            assert files[y].startswith("sha1:") if state == "local_only" else files[y] == f"e{y}"
 
 
 def test_universe_files_and_their_rule(root):
@@ -399,7 +425,7 @@ def test_sync_refreshes_calendar_and_universes_from_s3(root, tmp_path):
 
     cal = tmp_path / "cal.parquet"
     pl.DataFrame({"date": D[:2], "source": "x"}).write_parquet(cal)
-    lake = _Lake(tmp_path / "lake", {"alphalab/master/calendar.parquet": (cal.read_bytes(), "c1")})
+    lake = FakeLake(tmp_path / "lake", {"alphalab/master/calendar.parquet": (cal.read_bytes(), "c1")})
     s = FeatureStore(lake.local_path("alphalab"), lake)
     s.sync(["top1000"])
     assert lake.mirrored == ["alphalab/master/calendar.parquet", "alphalab/universe/top1000/"]
