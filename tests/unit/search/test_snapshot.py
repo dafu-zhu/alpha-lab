@@ -4,6 +4,7 @@ Calendar: 306 daily warm-up sessions in 2013, the 2nd and 16th of each month 201
 sessions in 2024, then one calendar session without data. Four securities. Field names are made up.
 """
 
+import json
 import os
 import shutil
 import tempfile
@@ -21,7 +22,8 @@ from alphalab.build.features_pv1 import FIELDS as PV1_FIELDS
 from alphalab.build.universe import UniverseRule
 from alphalab.fields.field_map import FieldSpec
 from alphalab.search.snapshot import (
-    HOLDOUT_START, SELECTION_END, SELECTION_START, MissingFields, SnapshotError, SnapshotMismatch, load_snapshot,
+    HOLDOUT_START, SELECTION_END, SELECTION_START, UNIVERSES, MissingFields, SnapshotError, SnapshotMismatch,
+    load_snapshot,
 )
 from alphalab.sim.engine import WARMUP_SESSIONS, simulate
 from alphalab.sim.metrics import metrics
@@ -101,6 +103,14 @@ def build(root):
     put_field(root, "fnd2_spliced", [(d, s, 1.0 * s) for d in DATA for s in SECS])
     for name, members in (("top3000", SECS), ("top1000", SECS[:3]), ("top500", SECS[:2])):
         put_universe(root, name, [(d, s) for d in DATA for s in members])
+    put_sp500(root, [(d, s) for d in DATA for s in SECS[:2]], DATA[-1])
+
+
+def put_sp500(root, rows, cover: date) -> None:
+    """TOPSP500 member files (not ranked: no rule) whose meta records the source's coverage end."""
+    put_universe(root, "topsp500", rows, rule=None)
+    for p in (root / "universe" / "topsp500").glob("year=*.parquet"):
+        p.with_name(p.name.replace(".parquet", ".meta.json")).write_text(json.dumps({"coverage_end": str(cover)}))
 
 
 @pytest.fixture(scope="module")
@@ -297,8 +307,8 @@ def change_holdout(dst: Path, seed: int, mode: str, null_share: float, new_sec: 
     so the base is untouched). Each pv1 field, fnd_eps and universe file is kept, rewritten or deleted: all
     rewritten (``mode`` "rewrite"), each deleted or kept ("delete") or any of the three ("mixed"), drawn from ``seed``.
     A rewritten field holds new values (a ``null_share`` of rows absent, returns always present; a fifth security
-    with ``new_sec``); a rewritten TOP3000 holds new members (TOP1000's always among them); a rewritten TOP1000 or
-    TOP500 file is kept as it is."""
+    with ``new_sec``); a rewritten TOP3000 holds new members (TOP1000's always among them); a rewritten TOPSP500
+    records an earlier coverage end; a rewritten TOP1000 or TOP500 file is kept as it is."""
     rng = np.random.default_rng(seed)
     secs = (*SECS, 5) if new_sec else SECS
 
@@ -325,22 +335,28 @@ def change_holdout(dst: Path, seed: int, mode: str, null_share: float, new_sec: 
                      else rng.uniform(0.1, 100.0))
                 rows.append((d, s, v))
         put_field(dst, f, rows, GROUP_DTYPE.get(f, pl.Float64))
-    for name in ("top3000", "top1000", "top500"):
-        if (act := action()) == "keep" or (act == "rewrite" and name != "top3000"):
+    for name in ("top3000", "top1000", "top500", "topsp500"):
+        if (act := action()) == "keep" or (act == "rewrite" and name in ("top1000", "top500")):
             continue
         for p in (dst / "universe" / name).glob("year=2024.*"):
             p.unlink()
-        if act == "rewrite":
+        if act == "rewrite" and name == "top3000":
             put_universe(dst, name, [(d, s) for d in HOLDOUT_DAYS
                                      for s in (*SECS[:3], *(s for s in secs[3:] if rng.random() < 0.5))])
+        elif act == "rewrite":  # TOPSP500's source now ends inside the holdout
+            put_sp500(dst, [(d, s) for d in HOLDOUT_DAYS for s in SECS[:2]], HOLDOUT_DAYS[int(rng.integers(3))])
 
 
 _BASE_SNAPS: dict = {}  # Conventions -> the unchanged lake's snapshot, or its refusal message
 
 
+PROP_UNIVERSES = (*UNIVERSES, "TOPSP500")
+
+
 def _snapshot(root: Path, conv: Conventions):
     try:
-        return load_snapshot("hist-test", FeatureStore(root), conv, field_map=FIELD_MAP, exclude=EXCLUDE)
+        return load_snapshot("hist-test", FeatureStore(root), conv, universes=PROP_UNIVERSES, field_map=FIELD_MAP,
+                             exclude=EXCLUDE)
     except SnapshotError as e:
         return str(e)
 
@@ -355,10 +371,11 @@ def _snapshot(root: Path, conv: Conventions):
 def test_holdout_data_never_changes_a_selection_run(base, adjust, run, vwap_source, scope, expr, delay, decay,
                                                     neutralization, seed, mode, after_load, null_share, new_sec):
     """Under any conventions the snapshot accepts, the 2024 files may be rewritten or deleted (prices, factors,
-    returns, fundamentals, groups, universe members, a new security), before the snapshot is loaded or between
-    loading it and running: what selection may use (search fields, exclusions, the selection window) and a
-    selection-window run (dates, weights, PnL, traded dollars, position counts) stay the same. Conventions the
-    snapshot refuses run nothing."""
+    returns, fundamentals, groups, universe members and coverage, a new security), before the snapshot is loaded or
+    between loading it and running: what selection may use (search fields, exclusions, the selection window), its
+    identity (``inputs``, ``key()``: a recorded run resumes) and a selection-window run (dates, weights, PnL, traded
+    dollars, position counts) stay the same. The holdout ends on the last session the returns files hold, and a
+    missing holdout universe file is a holdout problem. Conventions the snapshot refuses run nothing."""
     conv = replace(Conventions(), price_adjustment=adjust, execution=run[0], pnl_lag=run[1], vwap_source=vwap_source,
                    pasteurize_scope=scope)
     if conv not in _BASE_SNAPS:
@@ -379,6 +396,15 @@ def test_holdout_data_never_changes_a_selection_run(base, adjust, run, vwap_sour
         assert not isinstance(snap, str), snap
         _same_selection(snap, base_snap)
         got = snap.simulate(expr, snap.settings(**variant))
+        fresh = _snapshot(dst, conv) if after_load else snap  # a reload of the changed lake
+        assert fresh.inputs == base_snap.inputs and fresh.key() == base_snap.key()
+        rets = dst / "features" / "returns" / "year=2024.parquet"
+        last = (pl.read_parquet(rets).filter(pl.any_horizontal(pl.exclude("date").is_not_null()))["date"].max()
+                if rets.exists() else None)
+        assert (fresh.holdout.last_session if fresh.holdout else None) == last
+        for name in ("top3000", "top1000", "top500", "topsp500"):
+            if fresh.holdout and not (dst / "universe" / name / "year=2024.parquet").exists():
+                assert f"universe {name.upper()} has no member file for 2024" in fresh.holdout_problems
         assert got.dates == want.dates
         for name in ("weights", "pnl", "pnl_extended"):
             assert getattr(got, name).equals(getattr(want, name)), name
@@ -491,6 +517,41 @@ def test_incomplete_price_panel_is_refused(root):
     (root / "features" / "split" / "year=2015.parquet").unlink()
     with pytest.raises(SnapshotError, match="pv1 field split has no year file for 2015"):
         load(root)
+
+
+def test_a_holdout_only_rebuild_keeps_the_selection_identity(root, snap):
+    """A run recorded on the selection resumes after any post-2023 change (ENG-344): new 2024 returns and a new
+    calendar session in 2025 leave ``inputs`` and ``key()`` as they were; ``holdout_key()`` changes."""
+    put_field(root, "returns", [(d, s, 0.002 * s) for d in HOLDOUT_DAYS for s in SECS])
+    write_calendar(root, [*CAL, date(2025, 1, 2)])
+    got = load(root, expect=snap.inputs)
+    assert got.inputs == snap.inputs and got.key() == snap.key()
+    assert got.holdout_key() != snap.holdout_key() and got.holdout_inputs["returns"] != snap.holdout_inputs["returns"]
+    put_field(root, "returns", [(d, s, 0.002 * s) for d in DATA if d.year == 2023 for s in SECS])
+    with pytest.raises(SnapshotMismatch, match="changed returns"):  # a selection year still counts
+        load(root, expect=snap.inputs)
+
+
+def test_the_holdout_extent_does_not_depend_on_the_universes(root):
+    """The holdout ends on the last session with returns, whichever securities the universes hold (ENG-344)."""
+    for p in (root / "universe" / "top3000").glob("year=2024.*"):
+        p.unlink()
+    got = load(root)
+    assert got.holdout.last_session == date(2024, 2, 16)
+    assert "universe TOP3000 has no member file for 2024" in got.holdout_problems
+    write_calendar(root, [*CAL, date(2025, 1, 2)])
+    put_field(root, "returns", [(date(2025, 1, 2), s, 0.001) for s in SECS])
+    got = load(root)
+    assert got.holdout.last_session == date(2025, 1, 2)
+    assert "universe TOP3000 has no member file for 2024-2025" in got.holdout_problems
+
+
+def test_a_holdout_coverage_error_is_a_holdout_problem(root, snap):
+    """TOPSP500's source ends before the holdout does: only holdout runs are stopped (ENG-344)."""
+    put_sp500(root, [(d, s) for d in HOLDOUT_DAYS for s in SECS[:2]], date(2024, 2, 2))
+    got = load(root, universes=(*UNIVERSES, "TOPSP500"))
+    _same_selection(got, snap)
+    assert [p for p in got.holdout_problems if "TOPSP500" in p and "2024-02-02" in p]
 
 
 def test_without_holdout_returns_there_is_no_holdout(root, snap):

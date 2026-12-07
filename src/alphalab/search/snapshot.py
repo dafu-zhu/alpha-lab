@@ -29,9 +29,11 @@ and the simulator for one search run, and refuses (``SnapshotError``) a snapshot
   problem.
 - **Identity.** ``snapshot_id`` is a name (1-128 letters, digits, ``.``, ``_``, ``-``). ``inputs`` maps every
   field and internal input, each universe (``universe:<NAME>``), the calendar and the conventions to a fingerprint
-  of what is read (S3 ETags; a hash of local-only files). ``to_dict()`` is the id plus the inputs, the shape of a
-  search run's snapshot reference; ``key()`` is its sha1. ``expect`` (inputs a run recorded earlier): any
-  difference raises ``SnapshotMismatch`` naming the inputs that changed. Each input is fingerprinted before it is
+  of what a selection run reads: the year files of the selection years (S3 ETags; a hash of local-only files) and
+  the calendar's sessions through ``SELECTION_END``, so no post-2023 change touches it. ``to_dict()`` is the id plus
+  the inputs, the shape of a search run's snapshot reference; ``key()`` is its sha1. ``expect`` (inputs a run
+  recorded earlier): any difference raises ``SnapshotMismatch`` naming the inputs that changed. ``holdout_inputs``
+  and ``holdout_key()`` are the same for what a holdout run reads (its years and the whole calendar file). Each input is fingerprinted before it is
   read, and every later read through the snapshot's store is of the fingerprinted object: one whose source changed
   since raises ``InputChanged`` (``alphalab.sim.store``) instead of being read.
 
@@ -58,7 +60,6 @@ from dataclasses import asdict, dataclass
 from datetime import date
 
 import numpy as np
-import polars as pl
 
 from alphalab.build.features_pv1 import FIELDS as PV1_FIELDS
 from alphalab.fields.field_map import FieldSpec, load_field_map
@@ -131,9 +132,9 @@ def _sha1(obj) -> str:
     return hashlib.sha1(_canon(obj).encode()).hexdigest()
 
 
-def _digest(files: Mapping[int, str], first_year: int) -> str:
-    """One fingerprint for the year files a run may read: every one from ``first_year`` on."""
-    return _sha1({str(y): fp for y, fp in files.items() if y >= first_year})
+def _digest(files: Mapping[int, str], years: range) -> str:
+    """One fingerprint for the year files of ``years`` that a run may read."""
+    return _sha1({str(y): fp for y, fp in files.items() if y in years})
 
 
 def _years_text(years: Sequence[int]) -> str:
@@ -168,7 +169,9 @@ class SearchSnapshot:
     excluded: Mapping[str, str]  # every other known field -> why it is not a search field
     holdout_gaps: Mapping[str, str]  # search field -> why a holdout run cannot read it
     holdout_problems: tuple[str, ...]  # why no holdout run can be made; empty: the holdout is ready
-    inputs: Mapping[str, str]  # field, internal input, universe:<NAME>, calendar, conventions -> fingerprint
+    inputs: Mapping[str, str]  # what a selection run reads: field, internal input, universe:<NAME>, calendar,
+    # conventions -> fingerprint (selection years only)
+    holdout_inputs: Mapping[str, str]  # the same for a holdout run (its years); empty without a holdout
 
     @property
     def universe(self) -> str:
@@ -178,7 +181,12 @@ class SearchSnapshot:
         return {"snapshot_id": self.snapshot_id, "inputs": dict(sorted(self.inputs.items()))}
 
     def key(self) -> str:
+        """Identifies what selection runs read: the id and ``inputs`` (no post-2023 change alters it)."""
         return _sha1(self.to_dict())
+
+    def holdout_key(self) -> str:
+        """Identifies what holdout runs read: the id and ``holdout_inputs``."""
+        return _sha1({"snapshot_id": self.snapshot_id, "holdout_inputs": dict(sorted(self.holdout_inputs.items()))})
 
     def window(self, name: str) -> Window:
         """The "selection" or the "holdout" window (``SnapshotError`` when there is no holdout)."""
@@ -265,17 +273,10 @@ def _windows(store: FeatureStore, conv: Conventions) -> tuple[Window, Window | N
     if not len(hold):
         return selection, None, [f"the calendar ends {cal[-1].item()}: no session from {HOLDOUT_START}"]
     # the holdout ends on the last session with returns (the PnL input), which may be before the calendar's end
-    last = None
-    for year in range(cal[-1].item().year, HOLDOUT_START.year - 1, -1):  # latest year first: one year file each
-        ret = store.load("returns", max(date(year, 1, 1), HOLDOUT_START), min(date(year, 12, 31), cal[-1].item()))
-        if ret.width > 1 and ret.height:
-            has = ret.select(pl.any_horizontal(pl.exclude("date").is_not_null()))[:, 0].to_numpy()
-            if has.any():
-                last = ret["date"].to_numpy()[np.flatnonzero(has)[-1]]
-                break
+    last = store.last_valued("returns", HOLDOUT_START, cal[-1].item())  # read whatever the universes hold
     if last is None:
         return selection, None, [f"no returns from {HOLDOUT_START} to the calendar's end {cal[-1].item()}"]
-    hold = hold[: int(np.searchsorted(cal[hold], last, side="right"))]
+    hold = hold[: int(np.searchsorted(cal[hold], np.datetime64(last, "D"), side="right"))]
     return selection, window("holdout", HOLDOUT_START, None, hold), []
 
 
@@ -285,9 +286,12 @@ def _has_members(store: FeatureStore, name: str, day: date, conv: Conventions) -
 
 
 def _check_universes(store: FeatureStore, conv: Conventions, universes: Sequence[str], sel_years: range,
-                     selection: Window, hold_years: range, holdout: Window | None) -> tuple[dict[str, str], list[str]]:
-    """Universe fingerprints; a selection-year problem raises ``SnapshotError``, a holdout one is returned."""
+                     selection: Window, hold_years: range, holdout: Window | None
+                     ) -> tuple[dict[str, str], dict[str, str], list[str]]:
+    """Universe fingerprints for selection and holdout runs; a selection-year problem raises (``SnapshotError``, or
+    the store's ``ValueError`` for a rule or coverage), a holdout one is returned."""
     inputs: dict[str, str] = {}
+    hold_inputs: dict[str, str] = {}
     problems: list[str] = []
     for name in universes:
         files = store.universe_files(name, rule=conv.universe_rule, years=sel_years)
@@ -296,9 +300,10 @@ def _check_universes(store: FeatureStore, conv: Conventions, universes: Sequence
         for d in (selection.first_session, selection.last_session):
             if not _has_members(store, name, d, conv):
                 raise SnapshotError(f"universe {name} has no members on {d}")
-        inputs[f"universe:{name}"] = _digest(files, sel_years.start)
+        inputs[f"universe:{name}"] = _digest(files, sel_years)
         if holdout is None:
             continue
+        hold_inputs[f"universe:{name}"] = _digest(files, hold_years)
         if gaps := [y for y in hold_years if y not in files]:
             problems.append(f"universe {name} has no member file for {_years_text(gaps)}")
             continue
@@ -307,9 +312,13 @@ def _check_universes(store: FeatureStore, conv: Conventions, universes: Sequence
         except ValueError as e:
             problems.append(str(e))
             continue
-        problems += [f"universe {name} has no members on {d}" for d in (holdout.first_session, holdout.last_session)
-                     if not _has_members(store, name, d, conv)]
-    return inputs, problems
+        for d in (holdout.first_session, holdout.last_session):
+            try:
+                if not _has_members(store, name, d, conv):
+                    problems.append(f"universe {name} has no members on {d}")
+            except ValueError as e:  # e.g. a TOPSP500 source whose coverage ends before the holdout does
+                problems.append(str(e))
+    return inputs, hold_inputs, problems
 
 
 def load_snapshot(
@@ -346,14 +355,18 @@ def load_snapshot(
     store.sync(names)  # forgets earlier fingerprints and cached reads
 
     # fingerprint, then read: the store reads only the fingerprinted objects from here on (else InputChanged)
-    inputs = {"calendar": store.calendar_fingerprint(), "conventions": _sha1(asdict(conv))}
+    calendar_file = store.calendar_fingerprint()
     store.year_files("returns")  # _windows reads it; fingerprinted with the pv1 fields below
     selection, holdout, problems = _windows(store, conv)
+    sel_days = store.sessions(date.min, SELECTION_END)  # the calendar a selection run reads
+    inputs = {"calendar": _sha1([str(d) for d in sel_days]), "conventions": _sha1(asdict(conv))}
+    hold_inputs = {"calendar": calendar_file, "conventions": inputs["conventions"]} if holdout else {}
     # every year a selection run reads; a holdout run's (they overlap through the holdout's warm-up)
     sel_years = range(selection.warmup_start.year, selection.last_session.year + 1)
     hold_years = range(holdout.warmup_start.year, holdout.last_session.year + 1) if holdout else range(0)
-    found, upro = _check_universes(store, conv, names, sel_years, selection, hold_years, holdout)
+    found, hold_found, upro = _check_universes(store, conv, names, sel_years, selection, hold_years, holdout)
     inputs.update(found)
+    hold_inputs.update(hold_found)
     problems += upro
 
     def gaps(field: str) -> tuple[list[int], list[int], dict[int, str]]:
@@ -367,7 +380,9 @@ def load_snapshot(
             raise SnapshotError(f"pv1 field {f} has no year file for {_years_text(sel_gaps)}")
         if hold_gaps:
             problems.append(f"pv1 field {f} has no year file for {_years_text(hold_gaps)}")
-        inputs[f] = _digest(files, sel_years.start)
+        inputs[f] = _digest(files, sel_years)
+        if holdout:
+            hold_inputs[f] = _digest(files, hold_years)
 
     excluded: dict[str, str] = {f: "a simulator input, not a search field" for f in PV1_INTERNAL}
     holdout_gaps: dict[str, str] = {}
@@ -387,7 +402,9 @@ def load_snapshot(
                 excluded[fid] = f"no year file for {_years_text(sel_gaps)}"
                 continue
             fields.append(fid)
-            inputs[fid] = _digest(files, sel_years.start)
+            inputs[fid] = _digest(files, sel_years)
+            if holdout:
+                hold_inputs[fid] = _digest(files, hold_years)
             if hold_gaps:
                 holdout_gaps[fid] = f"no year file for {_years_text(hold_gaps)}"
     if not fields:
@@ -396,7 +413,7 @@ def load_snapshot(
     if expect is not None:
         _compare(snapshot_id, dict(expect), inputs)
     snap = SearchSnapshot(snapshot_id, store, conv, names, selection, holdout, tuple(sorted(fields)), excluded,
-                          holdout_gaps, tuple(problems), dict(sorted(inputs.items())))
+                          holdout_gaps, tuple(problems), dict(sorted(inputs.items())), dict(sorted(hold_inputs.items())))
     hold = ("none" if holdout is None else
             f"{holdout.first_session} -> {holdout.last_session} ({holdout.scored_sessions}), "
             f"{len(problems)} problem(s), {len(holdout_gaps)} field(s) it lacks")

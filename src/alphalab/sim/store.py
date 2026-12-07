@@ -463,6 +463,19 @@ class FeatureStore:
             out.setdefault(year, etag)
         return {y: self._pin(f"features/{field}/year={y}.parquet", out[y]) for y in sorted(out)}
 
+    def last_valued(self, field: str, start: date, end: date) -> date | None:
+        """The last date in [start, end] on which ``field``'s year files hold a value for any security, whatever the
+        universes hold (``load`` only has columns for TOP3000 members); None when there is none."""
+        for year in range(end.year, start.year - 1, -1):  # latest year first: one year file each
+            yr = self._year(field, year)
+            if yr is None:
+                continue
+            dates, _, vals, _ = yr
+            ok = (dates >= _d64(start)) & (dates <= _d64(end)) & ~np.isnan(vals).all(axis=1)
+            if ok.any():
+                return dates[np.flatnonzero(ok)[-1]].astype("datetime64[D]").item()
+        return None
+
     def kind(self, field: str) -> Literal["MATRIX", "VECTOR"]:
         """``kind`` recorded in the field's year meta JSON (first year file found); MATRIX when absent."""
         if field not in self._kinds:
