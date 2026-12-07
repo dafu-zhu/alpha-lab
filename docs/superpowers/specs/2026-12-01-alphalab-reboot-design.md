@@ -326,8 +326,11 @@ One run = a budgeted batch of hypotheses.
    failing check. That order follows `brain/checks.py` (turnover before sub-universe), so the first failure always
    matches BRAIN's message. A neighbour is a declared variant one grid step away in window or neutralization; one
    declared but not screened fails the plateau gate. "0.85 × the ladder" scales the ladder's PASS bars and keeps its
-   FAIL bar (1.59), as BRAIN's status bands do. Eligible candidates are ordered by the pool score of step 9 (trials per
-   card, max correlation to submitted alphas); ties go to the variant nearest its base.
+   FAIL bar (1.59), as BRAIN's status bands do. A run compares every screen with the pool members and check config it
+   first used, so a resumed run never mixes pool states, and both screening and ranking refuse any input dated outside
+   the selection window. Eligible candidates are ordered by the pool score of step 9 (trials charged to the card in the
+   run, max correlation to submitted alphas); a trial two cards share is ranked once, for the card it was charged to,
+   with that card's sign; ties go to the variant fewest grid steps from its base.
 7. **Revision**: on failure, the LLM gets the BRAIN-style message plus metrics and proposes at most 3 targeted
    revisions per card (e.g. decay for turnover, ranking for concentration, group neutralization for crowding).
 8. **Crowding prior**:

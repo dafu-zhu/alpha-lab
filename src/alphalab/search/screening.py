@@ -2,41 +2,54 @@
 consultant checks, the robustness gates, and a ranking of the eligible candidates (design spec section 6.4, steps 5,
 6 and 9).
 
-``screen`` (one candidate) refuses settings outside the snapshot's selection window, so it never reads the holdout.
-It simulates the candidate on the search universe and on each sub-universe of the consultant tests, compares its
-daily PnL with the pool when one is given (``evaluate`` does the same from a simulation already made), and returns a
-``ScreenResult``:
+**One candidate.** ``screen`` refuses settings outside the snapshot's selection window, so it never reads the
+holdout. It simulates the candidate on the search universe and on each sub-universe of the consultant tests and
+hands the simulations to ``evaluate``, which refuses any simulation whose settings or data leave the selection
+window (or a window that is not the selection's). The ``ScreenResult`` holds only what does not depend on which
+candidate asked for the simulation, since the run shares one trial between identical candidates:
 
 - every line of ``alphalab.brain.checks.run_checks`` and BRAIN's status message. The lines group into ``STAGES`` in
   the order of that message: weight, pool correlation, IS ladder (with the Sharpe line), fitness, turnover,
   sub-universe. ``first_failure`` is the first stage that fails, so it always names the check the message is about.
   The pool correlation applies when a pool is given and one of its members overlaps the candidate's PnL by
   ``MIN_OVERLAP`` days; otherwise its line passes with no value, as BRAIN's does before any submission.
-- ``sign``: the in-sample Sharpe (the expression as written, long its higher values) has the candidate's expected
-  sign. A candidate whose expected sign is -1 earns a negative Sharpe when its hypothesis holds: it passes this gate
-  and fails the ladder; negating it is a revision.
 - ``years``: of the last ``YEARS`` calendar years of the window, at most ``MAX_WEAK_YEARS`` have a non-positive
   Sharpe; a year without sessions counts as non-positive.
 - ``plateau``: whether it clears ``PLATEAU_SCALE`` x the IS ladder, the bar its neighbours are held to. It is
   ``is_ladder`` at that scale, as in BRAIN's status bands: the PASS bars are scaled and the FAIL bar is not.
 - ``max_corr_submitted``: the max PnL correlation with the pool's submitted alphas (None: nothing to compare with).
+- where it came from: the first and last day its simulations cover, the ``PoolView`` it was compared with and the
+  key of the consultant-test config.
 
-``screen_generation`` screens a generation's candidates in order as trials of the run (``RunState.run_trial``): each
-is charged once and a resumed run reuses a recorded result instead of simulating again. It stops when the run's
-budget or the hypothesis's trial cap is spent, leaving the remaining candidates unscreened.
+The sign gate is per candidate: ``ScreenResult.sign(expected_sign)``. The in-sample Sharpe (the expression as
+written, long its higher values) must have the candidate's expected sign. A candidate whose expected sign is -1
+earns a negative Sharpe when its hypothesis holds: it passes this gate and fails the ladder; negating it is a
+revision.
 
-``rank`` takes generations (their candidates are the predeclared variants) and the results available at selection
-time, keyed by trial key. A candidate is eligible when every check line and both gates pass and it is stable: it has
-at least one adjacent variant in its generation (the next grid window up or down at the same decay and
-neutralization, or the next grid neutralization at the same window and decay) and every such variant was screened
-and clears ``PLATEAU_SCALE`` x the ladder. A neighbour declared but not screened fails the gate, since without it a
-spike cannot be told from a plateau. Eligible candidates are ordered by the pool score (``score_of``: in-sample
-Sharpe and fitness, less a penalty for the trials of the hypothesis and for correlation with submitted alphas), best
-first. Ties go to the variant nearest its base, then by hypothesis id, attempt and trial key, so the order never
-depends on the order of the inputs. A ``ScreenResult`` holds nothing from the holdout, so neither does the ranking.
+**A run.** ``screen_generation`` screens a generation's candidates in order as trials of the run
+(``RunState.run_trial``): each is charged once and a resumed run reuses a recorded result instead of simulating
+again. The run's first screen fixes its ``PoolView`` (the pool members it compares with) and its check config; every
+later screen of the run, resumed or new, uses the same view, whatever happened to the pool since, and a different
+config, or a pool where the run had none (or none where it had one), raises ``IncompatibleCheckpoint``. It stops
+when the run's budget or the hypothesis's trial cap is spent, leaving the remaining candidates unscreened.
+
+**Ranking.** ``rank`` takes the generations (their candidates are the predeclared variants) and the run's trial
+records, what is known at selection time. Every trial and result must lie inside the selection window (else
+``ValueError``). A trial declared by several candidates is ranked once, as the candidate of the hypothesis charged
+for it; a hypothesis's trial count is every trial charged to it, failed and interrupted ones included. A candidate
+is eligible when every check line, its sign gate and the years gate pass and it is stable: it has at least one
+adjacent variant in its generation (the next grid window up or down at the same decay and neutralization, or the
+next grid neutralization at the same window and decay) and every such variant was screened and clears
+``PLATEAU_SCALE`` x the ladder. A neighbour declared but not screened fails the gate, since without it a spike cannot
+be told from a plateau. Eligible candidates are ordered by the pool score (``score_of``: in-sample Sharpe and
+fitness, less a penalty for the trials of the hypothesis and for correlation with submitted alphas), best first.
+Ties go to the smaller grid distance from the candidate's base, then by variant, hypothesis id, attempt and trial
+key, so the order never depends on the order of the inputs.
 """
 from __future__ import annotations
 
+import hashlib
+import json
 import math
 from collections import Counter
 from collections.abc import Iterable, Mapping, Sequence
@@ -47,12 +60,12 @@ from typing import Any
 import polars as pl
 
 from alphalab.brain.checks import CheckLine, CorrResult, is_ladder, load_config, run_checks
-from alphalab.brain.pool.admission import DEFAULT_AGAINST, correlation_check, pool_pnls
+from alphalab.brain.pool.admission import DEFAULT_AGAINST, correlation_check
 from alphalab.brain.pool.export import score_of
 from alphalab.brain.pool.registry import Pool
 from alphalab.search.generation import Candidate, Generation
-from alphalab.search.run_state import BudgetExhausted, IncompatibleCheckpoint, RunClosed, RunState, trial_key
-from alphalab.search.snapshot import SearchSnapshot
+from alphalab.search.run_state import BudgetExhausted, IncompatibleCheckpoint, RunClosed, RunState, Trial, trial_key
+from alphalab.search.snapshot import SearchSnapshot, Window
 from alphalab.sim.engine import SimResult
 from alphalab.sim.metrics import Metrics, metrics, yearly
 
@@ -72,6 +85,11 @@ def stage_of(line: str) -> str:
     if line not in _LINE_STAGE:
         raise ValueError(f"unknown check line {line!r}")
     return _LINE_STAGE[line]
+
+
+def config_key(cfg: Mapping[str, Any]) -> str:
+    """Identifies a consultant-test config."""
+    return hashlib.sha1(json.dumps(cfg, sort_keys=True, default=str).encode()).hexdigest()
 
 
 @dataclass(frozen=True)
@@ -102,14 +120,47 @@ def years_gate(yearly_sharpe: Iterable[tuple[int, float]], last_year: int) -> Ga
                 + (f": {detail}" if weak else ""))
 
 
+Others = Mapping[str, tuple[pl.DataFrame, float]]  # id -> (IS daily PnL, IS Sharpe), as correlation_check takes
+
+
+@dataclass(frozen=True)
+class PoolView:
+    """The pool members a run's screens compare with, fixed when the run first screens: ``against``, the members
+    whose status was one of ``statuses`` (the correlation check), and ``submitted`` (the ranking's penalty). A
+    member's IS PnL and Sharpe never change, so a view gives the same comparison whatever happened to the pool since
+    it was taken (``pool.get`` raises for a member that is gone)."""
+
+    statuses: tuple[str, ...]
+    against: tuple[str, ...]
+    submitted: tuple[str, ...]
+
+    @classmethod
+    def of(cls, pool: Pool, statuses: Iterable[str] = DEFAULT_AGAINST) -> PoolView:
+        st = tuple(sorted(set(statuses)))
+        return cls(st, tuple(sorted(m.pool_id for m in pool.members(set(st)))),
+                   tuple(sorted(m.pool_id for m in pool.members({"submitted"}))))
+
+    @staticmethod
+    def pnls(pool: Pool, ids: Iterable[str]) -> Others:
+        return {i: (pool.pnl(i, "IS"), pool.get(i).is_metrics.sharpe) for i in ids}
+
+    def to_dict(self) -> dict:
+        return {"statuses": list(self.statuses), "against": list(self.against), "submitted": list(self.submitted)}
+
+    @classmethod
+    def from_dict(cls, d: Mapping[str, Any]) -> PoolView:
+        return cls(tuple(d["statuses"]), tuple(d["against"]), tuple(d["submitted"]))
+
+
 def _line(d: Mapping[str, Any]) -> CheckLine:
     return CheckLine(d["name"], d["passed"], d["value"], d["cutoff"], d["message"])
 
 
 @dataclass(frozen=True)
 class ScreenResult:
-    """One candidate's screen on the selection window (see the module docstring). JSON round trip: ``to_dict`` /
-    ``from_dict``; ``to_dict`` also writes ``stages`` and ``first_failure`` for readers of the run records."""
+    """One simulation's screen on the selection window (see the module docstring); it does not depend on which
+    candidate asked for it. JSON round trip: ``to_dict`` / ``from_dict``; ``to_dict`` also writes ``stages`` and
+    ``first_failure`` for readers of the run records."""
 
     metrics: Metrics  # in-window, on the search universe
     sub_metrics: Mapping[str, Metrics]  # per sub-universe of the consultant tests
@@ -119,8 +170,11 @@ class ScreenResult:
     max_corr_submitted: float | None  # with the pool's submitted alphas; None: nothing to compare with
     plateau: CheckLine  # the IS ladder at PLATEAU_SCALE
     yearly_sharpe: tuple[tuple[int, float], ...]  # (year, Sharpe) of every calendar year of the window
-    sign: Gate
     years: Gate
+    first_day: date  # the first and last day the simulations' settings and data cover
+    last_day: date
+    pool_view: PoolView | None  # what the pool comparisons used; None: no pool
+    config_key: str  # the consultant-test config's key
 
     @property
     def stages(self) -> dict[str, bool]:
@@ -144,9 +198,12 @@ class ScreenResult:
         """A pool member overlapped the candidate's PnL enough to be compared with it."""
         return self.correlation is not None and self.correlation.max_corr is not None
 
-    @property
-    def gates(self) -> tuple[Gate, Gate]:
-        return self.sign, self.years
+    def sign(self, expected_sign: int) -> Gate:
+        """The sign gate for a candidate expecting ``expected_sign``."""
+        return sign_gate(self.metrics.sharpe, expected_sign)
+
+    def gates(self, expected_sign: int) -> tuple[Gate, Gate]:
+        return self.sign(expected_sign), self.years
 
     def to_dict(self) -> dict:
         return {"metrics": asdict(self.metrics),
@@ -155,50 +212,93 @@ class ScreenResult:
                 "stages": self.stages, "first_failure": self.first_failure,
                 "correlation": None if self.correlation is None else asdict(self.correlation),
                 "max_corr_submitted": self.max_corr_submitted, "plateau": asdict(self.plateau),
-                "yearly_sharpe": [[y, s] for y, s in self.yearly_sharpe],
-                "sign": asdict(self.sign), "years": asdict(self.years)}
+                "yearly_sharpe": [[y, s] for y, s in self.yearly_sharpe], "years": asdict(self.years),
+                "first_day": self.first_day.isoformat(), "last_day": self.last_day.isoformat(),
+                "pool_view": None if self.pool_view is None else self.pool_view.to_dict(),
+                "config_key": self.config_key}
 
     @classmethod
     def from_dict(cls, d: Mapping[str, Any]) -> ScreenResult:
-        c = d["correlation"]
+        c, v = d["correlation"], d["pool_view"]
         return cls(metrics=Metrics(**d["metrics"]),
-                   sub_metrics={k: Metrics(**v) for k, v in d["sub_metrics"].items()},
+                   sub_metrics={k: Metrics(**m) for k, m in d["sub_metrics"].items()},
                    lines=tuple(_line(ln) for ln in d["lines"]), status=d["status"],
                    correlation=None if c is None else CorrResult(c["passed"], c["max_corr"], c["max_corr_id"],
                                                                  list(c["blocking"])),
                    max_corr_submitted=d["max_corr_submitted"], plateau=_line(d["plateau"]),
-                   yearly_sharpe=tuple((int(y), float(s)) for y, s in d["yearly_sharpe"]),
-                   sign=Gate(**d["sign"]), years=Gate(**d["years"]))
+                   yearly_sharpe=tuple((int(y), float(s)) for y, s in d["yearly_sharpe"]), years=Gate(**d["years"]),
+                   first_day=date.fromisoformat(d["first_day"]), last_day=date.fromisoformat(d["last_day"]),
+                   pool_view=None if v is None else PoolView.from_dict(v), config_key=d["config_key"])
 
 
-Others = Mapping[str, tuple[pl.DataFrame, float]]  # id -> (IS daily PnL, IS Sharpe), as correlation_check takes
+# -- the selection window ---------------------------------------------------------------------------------------
 
 
-def evaluate(result: SimResult, sub: Mapping[str, Metrics], expected_sign: int, *, others: Others | None = None,
-             submitted: Others | None = None, cfg: Mapping[str, Any] | None = None) -> ScreenResult:
-    """The screen of a selection-window simulation ``result`` and its sub-universe metrics ``sub``.
+def _check_selection(window: Window) -> None:
+    if window.name != "selection":
+        raise ValueError(f"screening and ranking use the selection window only, got the {window.name!r} window")
 
-    ``others``: the alphas the pool-correlation check compares with (None: no pool, the line passes unchecked);
-    ``submitted``: the submitted alphas for ``max_corr_submitted`` (None or empty: nothing to compare with).
-    ``cfg``: the consultant-test config (default ``load_config()``)."""
+
+def _inside(window: Window, first: date, last: date, what: str) -> None:
+    if not window.start <= first <= last <= window.bound:
+        raise ValueError(f"{what} covers {first} -> {last}, outside the selection window "
+                         f"({window.start} -> {window.bound})")
+
+
+def _span(result: SimResult) -> tuple[date, date]:
+    """The first and last day a simulation's settings and data cover."""
+    s = result.settings
+    days = [date.fromisoformat(s.startDate), date.fromisoformat(s.endDate), *result.dates[:1], *result.dates[-1:]]
+    for frame in (result.pnl, result.pnl_extended, result.weights):
+        if frame.height:
+            days += [frame["date"].min(), frame["date"].max()]
+    return min(days), max(days)
+
+
+# -- one candidate -------------------------------------------------------------------------------------------------
+
+
+def evaluate(result: SimResult, sub: Mapping[str, SimResult], window: Window, *, pool: Pool | None = None,
+             view: PoolView | None = None, cfg: Mapping[str, Any] | None = None) -> ScreenResult:
+    """The screen of a selection-window simulation ``result`` and its sub-universe simulations ``sub`` (same
+    settings). ``window`` must be the snapshot's selection window and hold every setting and day of them, else
+    ``ValueError``.
+
+    ``pool``: compare with the members of ``view`` (default ``PoolView.of(pool)``: its members now); None: no pool,
+    the correlation line passes unchecked. ``cfg``: the consultant-test config (default ``load_config()``)."""
+    _check_selection(window)
+    if view is not None and pool is None:
+        raise ValueError("a pool view needs its pool")
     cfg = load_config() if cfg is None else cfg
+    spans = [_span(result)]
+    _inside(window, *spans[0], "the simulation")
+    for name, r in sorted(sub.items()):
+        if r.settings != result.settings:
+            raise ValueError(f"the {name} simulation ran under other settings than the main one")
+        spans.append(_span(r))
+        _inside(window, *spans[-1], f"the {name} simulation")
     m = metrics(result, extended=False)  # nothing after endDate
-    corr = None if others is None else correlation_check(result.pnl, m.sharpe, others)
-    to_submitted = correlation_check(result.pnl, m.sharpe, submitted).max_corr if submitted else None
-    report = run_checks(result, m, dict(sub), corr, dict(cfg))
+    sub_m = {name: metrics(r, extended=False) for name, r in sorted(sub.items())}
+    corr = to_submitted = None
+    if pool is not None:
+        view = PoolView.of(pool) if view is None else view
+        corr = correlation_check(result.pnl, m.sharpe, PoolView.pnls(pool, view.against))
+        if view.submitted:
+            to_submitted = correlation_check(result.pnl, m.sharpe, PoolView.pnls(pool, view.submitted)).max_corr
+    report = run_checks(result, m, sub_m, corr, dict(cfg))
     end = date.fromisoformat(result.settings.endDate)
     plateau = is_ladder(result.pnl, end, m.turnover, result.settings.delay, scale=PLATEAU_SCALE, cfg=dict(cfg),
                         annualization=result.conventions.annualization)
     per_year = tuple((int(r["year"]), float(r["sharpe"])) for r in yearly(result).iter_rows(named=True))
-    return ScreenResult(m, dict(sorted(sub.items())), tuple(report.lines), report.status, corr, to_submitted, plateau,
-                        per_year, sign_gate(m.sharpe, expected_sign), years_gate(per_year, end.year))
+    return ScreenResult(m, sub_m, tuple(report.lines), report.status, corr, to_submitted, plateau, per_year,
+                        years_gate(per_year, end.year), min(a for a, _ in spans), max(b for _, b in spans), view,
+                        config_key(cfg))
 
 
-def screen(candidate: Candidate, snapshot: SearchSnapshot, pool: Pool | None = None, *,
-           cfg: Mapping[str, Any] | None = None, against: Iterable[str] = DEFAULT_AGAINST) -> ScreenResult:
+def screen(candidate: Candidate, snapshot: SearchSnapshot, pool: Pool | None = None, *, view: PoolView | None = None,
+           cfg: Mapping[str, Any] | None = None) -> ScreenResult:
     """Simulate ``candidate`` on the selection window of ``snapshot`` (search universe and sub-universes) and screen
-    it; ``pool``: compare with its members of status ``against`` and its submitted alphas. Settings outside the
-    selection window raise ``ValueError`` before anything is read."""
+    it (``evaluate``). Settings outside the selection window raise ``ValueError`` before anything is read."""
     s = candidate.settings
     start, end = date.fromisoformat(s.startDate), date.fromisoformat(s.endDate)
     sel = snapshot.selection
@@ -207,11 +307,11 @@ def screen(candidate: Candidate, snapshot: SearchSnapshot, pool: Pool | None = N
                          f"{end}: screening reads only the selection window ({sel.start} -> {sel.bound})")
     cfg = load_config() if cfg is None else cfg
     result = snapshot.simulate(candidate.expression, s)
-    sub = {u: metrics(snapshot.simulate(candidate.expression, s, universe_override=u), extended=False)
-           for u in cfg["sub_universes"]}
-    others = None if pool is None else pool_pnls(pool, against)
-    submitted = None if pool is None else pool_pnls(pool, {"submitted"})
-    return evaluate(result, sub, candidate.expected_sign, others=others, submitted=submitted, cfg=cfg)
+    sub = {u: snapshot.simulate(candidate.expression, s, universe_override=u) for u in cfg["sub_universes"]}
+    return evaluate(result, sub, sel, pool=pool, view=view, cfg=cfg)
+
+
+# -- a run -----------------------------------------------------------------------------------------------------------
 
 
 @dataclass(frozen=True)
@@ -224,25 +324,54 @@ class Screening:
     stopped: str
 
 
+def _recorded(trials: Iterable[Trial]) -> dict[str, ScreenResult]:
+    return {t.key: ScreenResult.from_dict(t.result) for t in trials if t.status == "done"}
+
+
+def run_inputs(state: RunState) -> tuple[PoolView | None, str] | None:
+    """The pool view and check-config key the run's screens used; None before its first screen. Raises
+    ``IncompatibleCheckpoint`` when its screens used more than one."""
+    seen = {(r.pool_view, r.config_key) for r in _recorded(state.trials()).values()}
+    if len(seen) > 1:
+        raise IncompatibleCheckpoint(f"run {state.config.run_id}'s screens used {len(seen)} different pool views or "
+                                     f"check configs")
+    return next(iter(seen), None)
+
+
 def screen_generation(state: RunState, generation: Generation, snapshot: SearchSnapshot, pool: Pool | None = None, *,
                       cfg: Mapping[str, Any] | None = None, against: Iterable[str] = DEFAULT_AGAINST) -> Screening:
     """Screen ``generation``'s candidates in order as trials of the run ``state`` (charged once each; a recorded
-    result is reused). ``snapshot`` must be the run's (``IncompatibleCheckpoint`` otherwise). Stops at the run's
-    budget, the hypothesis's cap or a finished run."""
-    run_snap, ref = state.config.snapshot, snapshot.ref()
+    result is reused). ``snapshot`` must be the run's. The run's first screen takes the pool view (members with a
+    status in ``against``, and the submitted ones) and the config; later screens reuse that view and must have the
+    same config and the same pool-or-none, else ``IncompatibleCheckpoint``. Stops at the run's budget, the
+    hypothesis's cap or a finished run."""
+    run_id, run_snap, ref = state.config.run_id, state.config.snapshot, snapshot.ref()
     if ref.key() != run_snap.key():
-        raise IncompatibleCheckpoint(f"run {state.config.run_id} reads snapshot {run_snap.snapshot_id} "
-                                     f"({run_snap.key()[:12]}), not {ref.snapshot_id} ({ref.key()[:12]})")
-    against = frozenset(against)
+        raise IncompatibleCheckpoint(f"run {run_id} reads snapshot {run_snap.snapshot_id} ({run_snap.key()[:12]}), "
+                                     f"not {ref.snapshot_id} ({ref.key()[:12]})")
+    cfg = load_config() if cfg is None else cfg
+    fixed = run_inputs(state)
+    if fixed is None:
+        view = None if pool is None else PoolView.of(pool, against)
+    else:
+        view, key = fixed
+        if key != config_key(cfg):
+            raise IncompatibleCheckpoint(f"the consultant-test config differs from the one run {run_id} screened with")
+        if (view is None) != (pool is None):
+            raise IncompatibleCheckpoint(f"run {run_id} was screened {'without' if view is None else 'with'} a pool; "
+                                         f"resume it the same way")
+        if view is not None and view.statuses != tuple(sorted(set(against))):
+            raise IncompatibleCheckpoint(f"run {run_id} compares with pool statuses {list(view.statuses)}, not "
+                                         f"{sorted(set(against))}")
     results: dict[str, ScreenResult] = {}
     failed: dict[str, str] = {}
     for c in generation.candidates:
         if trial_key(c.expression, c.settings, run_snap) != c.trial_key:  # checked before anything is charged
             raise IncompatibleCheckpoint(f"candidate {c.variant} of hypothesis {c.hypothesis_id} (attempt "
-                                         f"{c.attempt}) does not match its trial key in run {state.config.run_id}")
+                                         f"{c.attempt}) does not match its trial key in run {run_id}")
         try:
             t = state.run_trial(c.hypothesis_id, c.expression, c.settings,
-                                lambda c=c: screen(c, snapshot, pool, cfg=cfg, against=against).to_dict())
+                                lambda c=c: screen(c, snapshot, pool, view=view, cfg=cfg).to_dict())
         except (BudgetExhausted, RunClosed) as e:
             return Screening(results, failed, str(e))
         if t.status == "failed":
@@ -252,7 +381,7 @@ def screen_generation(state: RunState, generation: Generation, snapshot: SearchS
     return Screening(results, failed, "")
 
 
-# -- ranking -------------------------------------------------------------------------------------------------------
+# -- ranking ---------------------------------------------------------------------------------------------------------
 
 
 @dataclass(frozen=True)
@@ -289,12 +418,14 @@ class Stability:
 
 @dataclass(frozen=True)
 class Ranked:
-    """A declared candidate after ranking: its screen (None when not screened), stability, the trials counted for
-    its hypothesis, its pool score (None when not screened), why it is not eligible (empty when it is) and its
-    rank among the eligible (1 = best; None when not eligible)."""
+    """A declared trial after ranking, as the candidate of the hypothesis charged for it: its screen (None when not
+    screened), its grid distance from its base, stability, the trials charged to its hypothesis, its pool score (None
+    when not screened), why it is not eligible (empty when it is) and its rank among the eligible (1 = best; None
+    when not eligible)."""
 
     candidate: Candidate
     result: ScreenResult | None
+    distance: int
     stability: Stability
     trial_count: int
     score: float | None
@@ -306,11 +437,12 @@ class Ranked:
         return not self.reasons
 
     def to_dict(self) -> dict:
+        gates = [] if self.result is None else [asdict(g) for g in self.result.gates(self.candidate.expected_sign)]
         return {"candidate": self.candidate.to_dict(),
-                "result": None if self.result is None else self.result.to_dict(),
-                "neighbours": [asdict(n) for n in self.stability.neighbours], "stable": self.stability.passed,
-                "trial_count": self.trial_count, "score": self.score, "reasons": list(self.reasons),
-                "rank": self.rank}
+                "result": None if self.result is None else self.result.to_dict(), "gates": gates,
+                "distance": self.distance, "neighbours": [asdict(n) for n in self.stability.neighbours],
+                "stable": self.stability.passed, "trial_count": self.trial_count, "score": self.score,
+                "reasons": list(self.reasons), "rank": self.rank}
 
 
 def _adjacent(values: Sequence, a, b) -> bool:
@@ -334,6 +466,16 @@ def neighbours(candidate: Candidate, generation: Generation) -> list[tuple[str, 
     return out
 
 
+def grid_distance(candidate: Candidate, generation: Generation) -> int:
+    """Grid steps (window, decay, neutralization) from ``generation``'s base, the distance generation orders by."""
+    grid, s, b = generation.grid, candidate.settings, generation.base.settings
+    d = (abs(grid.decays.index(s.decay) - grid.decays.index(b.decay))
+         + abs(grid.neutralizations.index(s.neutralization) - grid.neutralizations.index(b.neutralization)))
+    if candidate.window is not None and generation.base.window is not None:
+        d += abs(grid.windows.index(candidate.window) - grid.windows.index(generation.base.window))
+    return d
+
+
 def _stability(candidate: Candidate, generation: Generation, results: Mapping[str, ScreenResult]) -> Stability:
     out = []
     for axis, o in neighbours(candidate, generation):
@@ -347,11 +489,12 @@ def _stability(candidate: Candidate, generation: Generation, results: Mapping[st
     return Stability(tuple(out))
 
 
-def _reasons(result: ScreenResult | None, stability: Stability, score: float | None) -> tuple[str, ...]:
+def _reasons(candidate: Candidate, trial: Trial | None, result: ScreenResult | None, stability: Stability,
+             score: float | None) -> tuple[str, ...]:
     if result is None:
-        return (NOT_SCREENED,)
+        return (f"screen failed: {trial.error}",) if trial is not None and trial.status == "failed" else (NOT_SCREENED,)
     out = [f"{ln.name}: {ln.message}" for ln in result.lines if not ln.passed]
-    out += [f"{g.name}: {g.message}" for g in result.gates if not g.passed]
+    out += [f"{g.name}: {g.message}" for g in result.gates(candidate.expected_sign) if not g.passed]
     if not stability.passed:
         out.append(f"stability: {stability.message}")
     if not math.isfinite(score):
@@ -359,39 +502,48 @@ def _reasons(result: ScreenResult | None, stability: Stability, score: float | N
     return tuple(out)
 
 
-def charged_trials(state: RunState) -> dict[str, int]:
-    """Hypothesis id -> the trials the run charged to it, for ``rank``'s ``trial_counts``."""
-    return dict(Counter(t.hypothesis_id for t in state.trials()))
-
-
-def rank(generations: Iterable[Generation], results: Mapping[str, ScreenResult],
-         trial_counts: Mapping[str, int] | None = None) -> list[Ranked]:
-    """Every declared candidate, the eligible first in rank order, then the others by hypothesis, attempt and
-    variant. ``results``: trial key -> screen, what is known at selection time. ``trial_counts``: hypothesis id ->
-    trials made for it (e.g. ``charged_trials``); default, the distinct trials of its candidates in ``results``.
-    A trial declared again by a later generation is ranked once, where first declared."""
+def rank(generations: Iterable[Generation], trials: Iterable[Trial], selection: Window) -> list[Ranked]:
+    """Every declared trial, the eligible first in rank order, then the others in declaration order (hypothesis,
+    attempt, variant). ``trials``: the run's trial records (``RunState.trials()``), what is known at selection time;
+    every one must lie inside ``selection``, the snapshot's selection window (else ``ValueError``)."""
+    _check_selection(selection)
     gens = sorted(generations, key=lambda g: (g.hypothesis_id, g.attempt))
     ids = [(g.hypothesis_id, g.attempt) for g in gens]
     if len(set(ids)) != len(ids):
         raise ValueError(f"repeated generation in {ids}")
-    if trial_counts is None:
-        screened = {(c.hypothesis_id, c.trial_key) for g in gens for c in g.candidates if c.trial_key in results}
-        trial_counts = Counter(h for h, _ in screened)
-    rows: list[Ranked] = []
-    seen: set[str] = set()
+    trials = list(trials)
+    for t in trials:
+        _inside(selection, date.fromisoformat(t.settings.startDate), date.fromisoformat(t.settings.endDate),
+                f"trial {t.seq} ({t.hypothesis_id})")
+    results = _recorded(trials)
+    for key, r in results.items():
+        _inside(selection, r.first_day, r.last_day, f"the screen of trial {key[:12]}")
+    if len({(r.pool_view, r.config_key) for r in results.values()}) > 1:
+        raise ValueError("the screens were made against different pool views or check configs")
+    by_key = {t.key: t for t in trials}
+    charged = Counter(t.hypothesis_id for t in trials)
+    declared: dict[str, list[tuple[Candidate, Generation]]] = {}
     for g in gens:
         for c in g.candidates:
-            if c.trial_key in seen:
-                continue
-            seen.add(c.trial_key)
-            r = results.get(c.trial_key)
-            n = trial_counts.get(c.hypothesis_id)
-            if r is not None and (isinstance(n, bool) or not isinstance(n, int) or n < 1):
-                raise ValueError(f"hypothesis {c.hypothesis_id} has a screened candidate but trial count {n!r}")
-            stab = _stability(c, g, results)
-            sc = None if r is None else score_of(r.metrics.sharpe, r.metrics.fitness, n, r.max_corr_submitted)
-            rows.append(Ranked(c, r, stab, n or 0, sc, _reasons(r, stab, sc)))
+            declared.setdefault(c.trial_key, []).append((c, g))
+
+    rows: list[Ranked] = []
+    for key, decl in declared.items():
+        t = by_key.get(key)
+        if t is None:
+            c, g = decl[0]
+        else:  # the candidate of the hypothesis charged for the trial
+            mine = [(c, g) for c, g in decl if c.hypothesis_id == t.hypothesis_id]
+            if not mine:
+                raise ValueError(f"trial {t.seq} was charged to hypothesis {t.hypothesis_id}, whose generations do "
+                                 f"not declare it")
+            c, g = mine[0]
+        r = results.get(key)
+        n = charged.get(c.hypothesis_id, 0)
+        stab = _stability(c, g, results)
+        sc = None if r is None else score_of(r.metrics.sharpe, r.metrics.fitness, n, r.max_corr_submitted)
+        rows.append(Ranked(c, r, grid_distance(c, g), stab, n, sc, _reasons(c, t, r, stab, sc)))
     eligible = sorted((x for x in rows if x.eligible),
-                      key=lambda x: (-x.score, x.candidate.variant, x.candidate.hypothesis_id, x.candidate.attempt,
-                                     x.candidate.trial_key))
+                      key=lambda x: (-x.score, x.distance, x.candidate.variant, x.candidate.hypothesis_id,
+                                     x.candidate.attempt, x.candidate.trial_key))
     return [replace(x, rank=i) for i, x in enumerate(eligible, 1)] + [x for x in rows if not x.eligible]
