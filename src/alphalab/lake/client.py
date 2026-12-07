@@ -2,7 +2,7 @@
 
 Reads are allowed everywhere; writes are restricted to the ``alphalab/`` prefix.
 Raw lake files are mirrored byte-for-byte to ``$LOCAL_STORAGE_PATH/lake/<key>``; ``<file>.etag`` next to a mirror
-file records the S3 ETag it matches (``mirror`` skips files whose sidecar and size match the listing, and drops
+file records the S3 ETag it matches (``mirror`` skips files whose readable sidecar and size match the listing, and drops
 the copies of objects S3 no longer holds, so a warm mirror shows what a fresh one would). Uploading
 the mirror file itself records the new object's ETag; a builder about to rewrite a mirror file drops its sidecar
 first (``clear_etag``), so an interrupted build is downloaded again rather than trusted.
@@ -34,6 +34,14 @@ DEFAULT_CACHE_GB = 20.0
 
 def _sidecar(path: Path) -> Path:
     return path.with_name(path.name + ".etag")
+
+
+def _recorded(sidecar: Path) -> str | None:
+    """The ETag ``sidecar`` records; None when it cannot be read as text (the copy is then unverified)."""
+    try:
+        return sidecar.read_text().strip()
+    except (OSError, UnicodeDecodeError):
+        return None
 
 
 def clear_etag(path: Path) -> None:
@@ -247,14 +255,16 @@ class LakeClient:
 
     def mirror(self, prefix: str, suffixes: tuple[str, ...] = (".parquet", ".json")) -> Path:
         """Bring the mirror of the ``suffixes`` objects under ``prefix`` (a folder, an object key or a partial key)
-        up to date with S3: download what is missing or whose ETag or size differs, and drop the copies (ETag
-        recorded) of objects S3 no longer holds. Local-only files (no ETag recorded) are kept. ``LakeKeyCollision``
-        (before any change) when a listed key would land on a path holding another key that differs from it only
-        in letter case, so the mirror never merges two S3 keys into one folder or file."""
-        self.mirrored.add(prefix)
+        up to date with S3: download what is missing or whose ETag or size differs (or whose ETag sidecar cannot be
+        read), and drop the copies (ETag recorded) of objects S3 no longer holds. Local-only files (no ETag recorded)
+        are kept. ``LakeKeyCollision`` (before any change) when a listed key would land on a path holding another key
+        that differs from it only in letter case, so the mirror never merges two S3 keys into one folder or file; a
+        refused ``prefix`` is not recorded in ``mirrored``, so ``evict_mirrored`` never deletes what it would have
+        reached (another prefix's copies)."""
         listed = self.list_keys(prefix)
         held = {info.key for info in listed}
         self._check_case([info.key for info in listed if info.key.endswith(suffixes)])  # before any change
+        self.mirrored.add(prefix)  # only once accepted; from here on copies under it may change
         for f in self._copies(prefix):
             key = f.relative_to(self.mirror_root).as_posix()
             if key.startswith(prefix) and key.endswith(suffixes) and key not in held:
@@ -268,7 +278,7 @@ class LakeClient:
             if (
                 dest.exists()
                 and sidecar.exists()
-                and sidecar.read_text().strip() == info.etag
+                and _recorded(sidecar) == info.etag
                 and dest.stat().st_size == info.size
             ):
                 continue

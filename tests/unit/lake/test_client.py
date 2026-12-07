@@ -236,7 +236,7 @@ _PREFIXES = ("alphalab/u/a/", "alphalab/u/a", "alphalab/u/a/year=2020.", "alphal
              "alphalab/u/A/", "alphalab/U/a/", "alphalab/u/A", "alphalab/u/AB", "alphalab/u/a/YEAR=2020.",
              "alphalab/u/a/Year=2020.parquet", "alphalab/U/a/year=2020.")
 _S3 = ("absent", "v1", "v2")
-_MIRROR = ("absent", "copy_v1", "copy_v2", "copy_gone", "local_only")
+_MIRROR = ("absent", "copy_v1", "copy_v2", "copy_gone", "local_only", "copy_unreadable")  # unreadable: its sidecar
 
 
 @settings(max_examples=300, deadline=None, suppress_health_check=[HealthCheck.too_slow])
@@ -244,11 +244,11 @@ _MIRROR = ("absent", "copy_v1", "copy_v2", "copy_gone", "local_only")
        held=st.tuples(*[st.sampled_from(_MIRROR)] * len(_KEYS)))
 def test_mirror_leaves_the_copies_s3_holds_whatever_the_mirror_held(prefix, s3, held):
     """Whatever S3 holds per key (nothing, one object or another) and whatever the mirror held (nothing, a copy of
-    either object, a copy of an object since deleted, a local-only file): after ``mirror(prefix)``, the copies
-    (ETag recorded) of the mirrored keys (under ``prefix`` as S3 matches it, case-sensitively, with a mirrored
-    suffix) are exactly S3's objects, as a fresh mirror's are; a copy of a deleted object is gone. Local-only files
-    of keys S3 does not hold and every file outside the mirrored keys stay as they were, also on a case-insensitive
-    file system when ``prefix`` differs from a key only in case (ENG-358)."""
+    either object, a copy of an object since deleted, a local-only file, a copy whose ETag sidecar cannot be read):
+    after ``mirror(prefix)``, the copies (ETag recorded) of the mirrored keys (under ``prefix`` as S3 matches it,
+    case-sensitively, with a mirrored suffix) are exactly S3's objects, as a fresh mirror's are; a copy of a deleted
+    object is gone. Local-only files of keys S3 does not hold and every file outside the mirrored keys stay as they
+    were, also on a case-insensitive file system when ``prefix`` differs from a key only in case (ENG-358, ENG-420)."""
 
     def body(key, version):
         return f"{key}:{version}".encode()
@@ -260,11 +260,15 @@ def test_mirror_leaves_the_copies_s3_holds_whatever_the_mirror_held(prefix, s3, 
         for k, state in zip(_KEYS, held):
             if state == "absent":
                 continue
+            version = "v1" if state == "copy_unreadable" else state.removeprefix("copy_")
             p = warm.local_path(k)
             p.parent.mkdir(parents=True, exist_ok=True)
-            p.write_bytes(body(k, state.removeprefix("copy_")))
-            if state != "local_only":
-                p.with_name(p.name + ".etag").write_text(f"e-{state.removeprefix('copy_')}")
+            p.write_bytes(body(k, version))
+            side = p.with_name(p.name + ".etag")
+            if state == "copy_unreadable":
+                side.write_bytes(b"\xff\xfe not text")
+            elif state != "local_only":
+                side.write_text(f"e-{version}")
         before = {k: (warm.local_path(k).read_bytes() if warm.local_path(k).exists() else None) for k in _KEYS}
         warm.mirror(prefix)
         fresh.mirror(prefix)
@@ -275,11 +279,11 @@ def test_mirror_leaves_the_copies_s3_holds_whatever_the_mirror_held(prefix, s3, 
                 p = lake.local_path(k)
                 side = p.with_name(p.name + ".etag")
                 if p.exists() and side.exists():
-                    out[k] = (p.read_bytes(), side.read_text())
+                    out[k] = (p.read_bytes(), side.read_bytes())
             return out
 
         mirrored = {k for k in _KEYS if k.startswith(prefix) and k.endswith((".parquet", ".json"))}
-        want = {k: (remote[k][0], remote[k][1]) for k in mirrored if k in remote}
+        want = {k: (remote[k][0], remote[k][1].encode()) for k in mirrored if k in remote}
         assert {k: v for k, v in copies(warm).items() if k in mirrored} == want == copies(fresh)
         for k, state in zip(_KEYS, held):
             p = warm.local_path(k)
@@ -361,3 +365,74 @@ def test_a_key_differing_only_in_case_is_refused_not_merged(lake, s3, tmp_path):
     lake.mirror("alphalab/u/abc/")
     assert (tmp_path / "alphalab/u/abc/keep.parquet").read_bytes() == b"d"
     assert sorted(p.name for p in (tmp_path / "alphalab/u/abc").iterdir()) == ["keep.parquet", "keep.parquet.etag"]
+
+
+# --- a refused mirror call leaves nothing to evict (ENG-420) ---
+_EVICT_KEYS = (*_CASE_KEYS, "alphalab/v/x.parquet")
+_EVICT_PREFIXES = (*_CASE_PREFIXES, "alphalab/u/", "alphalab/", "alphalab/v/")
+
+
+def _tree(root: Path) -> dict[str, bytes]:
+    """Every file under ``root``, by its path as named on disk -> its bytes."""
+    import os
+
+    return {Path(d, f).relative_to(root).as_posix(): Path(d, f).read_bytes() for d, _, fs in os.walk(root) for f in fs}
+
+
+def _mirror_then_evict(root: Path, remote: dict, theirs: list[str], mine: list[str]) -> tuple[list[str], list[str]]:
+    """Another client mirrors ``theirs``, then a client mirrors ``mine`` and evicts what it mirrored, both on the mirror
+    at ``root``; refused calls (``LakeKeyCollision``) are skipped. Returns the client's recorded and accepted
+    prefixes."""
+    from alphalab.lake.client import LakeKeyCollision
+
+    other, me = FakeLake(root, remote), FakeLake(root, remote)
+    root.mkdir()
+    accepted: list[str] = []
+    for lake, calls in ((other, theirs), (me, mine)):
+        for prefix in calls:
+            try:
+                lake.mirror(prefix)
+            except LakeKeyCollision:
+                continue
+            if lake is me:
+                accepted.append(prefix)
+    me.evict_mirrored("alphalab/")
+    return list(me.mirrored), accepted
+
+
+@settings(max_examples=300, deadline=None, suppress_health_check=[HealthCheck.too_slow])
+@given(keys=st.sets(st.sampled_from(_EVICT_KEYS), min_size=1),
+       theirs=st.lists(st.sampled_from(_EVICT_PREFIXES), max_size=3),
+       mine=st.lists(st.sampled_from(_EVICT_PREFIXES), min_size=1, max_size=4))
+def test_a_refused_mirror_call_is_never_evicted(keys, theirs, mine):
+    """S3 holds keys that differ only in folder case. Another client has mirrored some prefixes (a folder that
+    collides in case with a later key among them); a client then mirrors prefixes in any case, some refused with
+    ``LakeKeyCollision``, and evicts what it mirrored. It records exactly the accepted prefixes, and the mirror ends
+    exactly as when the client makes only its accepted calls: a refused call never lets eviction remove another
+    client's copies. The file system is taken as ignoring case, so the refusals happen on a case-sensitive one (CI)
+    too (ENG-420)."""
+    from unittest.mock import patch
+
+    remote = {k: (k.encode(), f"e{i}") for i, k in enumerate(sorted(keys))}
+    with tempfile.TemporaryDirectory() as tmp, patch.object(LakeClient, "_case_blind", return_value=True):
+        recorded, accepted = _mirror_then_evict(Path(tmp) / "a", remote, theirs, mine)
+        assert recorded == accepted
+        _mirror_then_evict(Path(tmp) / "b", remote, theirs, accepted)
+        assert _tree(Path(tmp) / "a") == _tree(Path(tmp) / "b")
+
+
+def test_a_refused_prefix_does_not_evict_the_copy_another_client_holds(tmp_path):
+    """The reported case: another client holds ``alphalab/u/abc/keep.parquet``; this client's mirror of
+    ``alphalab/u/`` (also holding ``alphalab/u/ABC/later.parquet``) is refused, and its eviction then removed the other
+    client's copy (ENG-420)."""
+    from unittest.mock import patch
+
+    from alphalab.lake.client import LakeKeyCollision
+
+    remote = {"alphalab/u/abc/keep.parquet": (b"k", "e1"), "alphalab/u/ABC/later.parquet": (b"l", "e2")}
+    other, me = FakeLake(tmp_path, remote), FakeLake(tmp_path, remote)
+    other.mirror("alphalab/u/abc/")
+    with patch.object(LakeClient, "_case_blind", return_value=True), pytest.raises(LakeKeyCollision):
+        me.mirror("alphalab/u/")
+    assert list(me.mirrored) == [] and me.evict_mirrored("alphalab/") == (0, 0)
+    assert (tmp_path / "alphalab/u/abc/keep.parquet").read_bytes() == b"k"

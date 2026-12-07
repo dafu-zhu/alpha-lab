@@ -24,7 +24,7 @@ import logging
 import os
 import re
 from collections import OrderedDict
-from collections.abc import Iterable
+from collections.abc import Collection, Iterable
 from datetime import date
 from pathlib import Path
 from typing import Literal
@@ -99,17 +99,35 @@ def _etag_file(path: Path) -> Path:
     return path.with_name(path.name + ".etag")
 
 
+class InputChanged(RuntimeError):
+    """A file this store fingerprinted (``calendar_fingerprint``, ``universe_files``, ``year_files``) is missing or
+    holds another object when it is read: its source changed after the fingerprint was taken."""
+
+
+class UnreadableInput(RuntimeError):
+    """A file a read or a fingerprint needs (a year file, the ETag sidecar of a mirror copy) is there but cannot be
+    read, e.g. truncated; the message names it."""
+
+
+def _read(name: str, read):
+    """``read()`` of the file ``name``; a failure (a truncated or corrupt file) raises ``UnreadableInput`` naming it."""
+    try:
+        return read()
+    except Exception as e:
+        raise UnreadableInput(f"{name} cannot be read ({type(e).__name__}: {e})") from e
+
+
+def _recorded_etag(side: Path) -> str:
+    """The ETag the sidecar ``side`` records (``UnreadableInput`` when it cannot be read as text)."""
+    return _read(side.as_posix(), lambda: side.read_text().strip())
+
+
 def _fingerprint(path: Path) -> str:
     """The S3 ETag a mirror copy was downloaded with, else ``sha1:<hex>`` of the bytes (a local-only file)."""
     etag = _etag_file(path)
     if etag.is_file():
-        return etag.read_text().strip()
+        return _recorded_etag(etag)
     return "sha1:" + hashlib.sha1(path.read_bytes()).hexdigest()
-
-
-class InputChanged(RuntimeError):
-    """A file this store fingerprinted (``calendar_fingerprint``, ``universe_files``, ``year_files``) is missing or
-    holds another object when it is read: its source changed after the fingerprint was taken."""
 
 
 def _local_years(d: Path) -> dict[int, Path]:
@@ -192,7 +210,7 @@ class FeatureStore:
     def _copy_of_other(path: Path, etag: str | None) -> bool:
         """``path`` is a mirror copy (ETag recorded) of an object other than ``etag``."""
         side = _etag_file(path)
-        return etag is not None and path.exists() and side.is_file() and side.read_text().strip() != etag
+        return etag is not None and path.exists() and side.is_file() and _recorded_etag(side) != etag
 
     def _pin(self, rel: str, fp: str) -> str:
         """Record ``fp`` as the fingerprint of ``rel``; a new or different one drops what this store cached, which may
@@ -263,7 +281,7 @@ class FeatureStore:
             path = self._file(field, f"year={year}.parquet")
             if not path.exists():
                 return None
-            df = pl.read_parquet(path)
+            df = _read(f"features/{field}/{path.name}", lambda: pl.read_parquet(path))
             sec = np.array(df.columns[1:], dtype=np.int64)
             dtype = df.schema[df.columns[1]] if len(sec) else pl.Float64
             vals = df.select(pl.exclude("date")).to_numpy(order="fortran").astype(np.float64, copy=False)
@@ -283,7 +301,7 @@ class FeatureStore:
                 self._check_pin(rel, p)
                 if not p.exists():
                     return None
-                df = pl.read_parquet(p, columns=["date", "sec_id"])
+                df = _read(rel, lambda: pl.read_parquet(p, columns=["date", "sec_id"]))
             return df["date"].to_numpy(), df["sec_id"].to_numpy().astype(np.int64)
 
         return self._uyears.lookup((name, year), make)
@@ -433,16 +451,18 @@ class FeatureStore:
         calendar by this store must find it unchanged (``InputChanged``)."""
         return self._pin("master/calendar.parquet", _fingerprint(self.root / "master" / "calendar.parquet"))
 
-    def universe_files(self, name: str, rule=None, years: range | None = None) -> dict[int, str]:
-        """Universe ``name``'s member files in the mirror (``sync`` updates them from S3): year -> fingerprint (S3
-        ETag, or a hash of a local-only file), ascending; later reads by this store must find them unchanged
-        (``InputChanged``). ``rule``: as for ``universe``, every year file of a ranked universe in ``years`` (default:
-        every year held) must record it, else ``ValueError``."""
+    def universe_files(self, name: str, rule=None, years: Collection[int] | None = None) -> dict[int, str]:
+        """Universe ``name``'s member files in the mirror (``sync`` updates them from S3) of the years in ``years``
+        (default: every year held): year -> fingerprint (S3 ETag, or a hash of a local-only file), ascending; later
+        reads by this store must find them unchanged (``InputChanged``). Only those years' files and ETag sidecars
+        are read (one that cannot be read: ``UnreadableInput``). ``rule``: as for ``universe``, every year file of a
+        ranked universe in ``years`` must record it, else ``ValueError``."""
         key = name.upper()
         if key not in UNIVERSES:
             raise KeyError(f"unknown universe {name!r}; valid: {', '.join(UNIVERSES)}")
         paths = _local_years(self.root / "universe" / key.lower())
-        out = {y: self._pin(f"universe/{key.lower()}/{paths[y].name}", _fingerprint(paths[y])) for y in sorted(paths)}
+        out = {y: self._pin(f"universe/{key.lower()}/{paths[y].name}", _fingerprint(paths[y]))
+               for y in sorted(paths) if years is None or y in years}
         span = years if years is not None else range(min(paths), max(paths) + 1) if paths else range(0)
         if len(span) and rule is not None and key in RANKED_UNIVERSES:
             self._check_rule(key, span, rule)
@@ -463,8 +483,10 @@ class FeatureStore:
                 cache.clear()
         return self._s3_years
 
-    def year_files(self, field: str) -> dict[int, str]:
-        """``field``'s year files, as ``load`` reads them: year -> fingerprint, ascending.
+    def year_files(self, field: str, years: Collection[int] | None = None) -> dict[int, str]:
+        """``field``'s year files of the years in ``years`` (default: every year held), as ``load`` reads them: year
+        -> fingerprint, ascending. Only those years' files and ETag sidecars are read (a sidecar that cannot be read:
+        ``UnreadableInput``).
 
         Without a lake client, the local files: a mirror copy is fingerprinted by the S3 ETag it was downloaded with,
         a local-only file (no ETag recorded) by a hash of its bytes. With a client (S3 listing taken on first use),
@@ -478,13 +500,32 @@ class FeatureStore:
         remote = self._s3_year_etags().get(field, {}) if self._client is not None else {}
         out: dict[int, str] = {}
         for year, path in _local_years(self.root / "features" / field).items():
+            if years is not None and year not in years:
+                continue
             if self._gone(field, path.name, path):
                 self._drop_copy(path, "its S3 object was deleted")
                 continue
             out[year] = remote[year] if self._copy_of_other(path, remote.get(year)) else _fingerprint(path)
         for year, etag in remote.items():
-            out.setdefault(year, etag)
+            if years is None or year in years:
+                out.setdefault(year, etag)
         return {y: self._pin(f"features/{field}/year={y}.parquet", out[y]) for y in sorted(out)}
+
+    def session_years(self, start: date, end: date) -> list[int]:
+        """The years holding a calendar session of [start, end], ascending: the only years a read of the window opens
+        (``load``, ``universe``, ``check_years``)."""
+        return self._session_years(start, end)
+
+    def check_years(self, field: str, start: date, end: date) -> None:
+        """Open every year file of ``field`` that a read of [start, end] opens (``session_years``) as that read does,
+        so a file that cannot be read raises ``UnreadableInput`` here rather than in a run (one that changed since its
+        fingerprint: ``InputChanged``). A missing year file is not an error here (``year_files`` shows it)."""
+        for year in self._session_years(start, end):
+            if self._year_kind(field, year) == "VECTOR":  # read per call by load_vector, not into the year cache
+                path = self._file(field, f"year={year}.parquet")
+                _read(f"features/{field}/{path.name}", lambda: pl.read_parquet(path))
+            else:
+                self._year(field, year)
 
     def last_valued(self, field: str, start: date, end: date) -> date | None:
         """The last calendar session in [start, end] on which ``field``'s year files hold a value for any security,
@@ -533,7 +574,9 @@ class FeatureStore:
         """VECTOR or MATRIX from the column types of ``field``'s ``year`` file; None without a file or a security."""
         if (field, year) not in self._ykinds:
             path = self._file(field, f"year={year}.parquet")
-            types = [t for c, t in pl.read_parquet_schema(path).items() if c != "date"] if path.exists() else []
+            schema = (_read(f"features/{field}/{path.name}", lambda: pl.read_parquet_schema(path)) if path.exists()
+                      else {})
+            types = [t for c, t in schema.items() if c != "date"]
             self._ykinds[(field, year)] = (None if not types else
                                            "VECTOR" if isinstance(types[0], pl.List) else "MATRIX")
         return self._ykinds[(field, year)]
