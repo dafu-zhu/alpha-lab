@@ -80,13 +80,41 @@ def tree_depth(expr: str) -> int:
 
 
 def referenced_fields(expr: str, known: set[str]) -> set[str]:
-    """Names in ``known`` that the expression reads as variables (function names are not counted)."""
+    """Names in ``known`` that the expression reads as variables (function names are not counted). Every such name,
+    also one an earlier statement rebinds: a superset of what evaluation loads, which is what loading data needs.
+    ``result_fields`` gives the fields the result depends on."""
     tree = _tree(expr)
     calls = {id(n.func) for n in ast.walk(tree) if isinstance(n, ast.Call)}
     return {
         n.id for n in ast.walk(tree)
         if isinstance(n, ast.Name) and isinstance(n.ctx, ast.Load) and id(n) not in calls and n.id in known
     }
+
+
+def result_fields(expr: str, known: Iterable[str]) -> set[str]:
+    """Names in ``known`` that the expression's result depends on, followed through assignments in statement order,
+    as the evaluator runs them. A name an earlier statement assigned stands for what that statement's value read;
+    any other name read is a field read. The result is the last statement's value, so a field read only into a name
+    the result never uses (``x = f; rank(g)``), or a field name read only after it was rebound
+    (``f = g; rank(f)``), does not count; a read on the right of its own rebinding (``f = f + g``) does."""
+    fields = set(known)
+    tree = _tree(expr)
+    calls = {id(n.func) for n in ast.walk(tree) if isinstance(n, ast.Call)}
+    reads_of: dict[str, frozenset[str]] = {}  # assigned name -> the fields its value depends on
+    result: frozenset[str] = frozenset()
+    for stmt in tree.body:
+        value = stmt.value if isinstance(stmt, (ast.Assign, ast.Expr)) else stmt
+        reads: set[str] = set()
+        for n in ast.walk(value):
+            if isinstance(n, ast.Name) and isinstance(n.ctx, ast.Load) and id(n) not in calls:
+                reads |= reads_of[n.id] if n.id in reads_of else {n.id} & fields
+        result = frozenset(reads)
+        if isinstance(stmt, ast.Assign):  # the value is evaluated before any target is bound
+            for target in stmt.targets:
+                for n in ast.walk(target):
+                    if isinstance(n, ast.Name) and isinstance(n.ctx, ast.Store):
+                        reads_of[n.id] = result
+    return set(result)
 
 
 def variable_names(expr: str) -> set[str]:

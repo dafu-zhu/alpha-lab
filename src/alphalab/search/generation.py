@@ -22,10 +22,11 @@ Per hypothesis:
    every call runs the operator it names, fields in statement order, VECTOR use, and every lookback and offset a
    fixed non-negative whole number, worked out exactly as the evaluator does and within
    ``sim.expr.MAX_TIME_CONSTANT``, so no look-ahead in any branch whatever the data), at least one of the card's
-   fields read, then a dry run through the DSL evaluator on a small synthetic panel. A check that cannot finish on
-   odd input refuses the expression. The dry run must return the panel's shape with some finite value and, as a
-   second look-ahead guard, give on the panel cut after an earlier session exactly the values it gives on those
-   sessions of the whole panel. Problems raise ``InvalidCandidate`` with every message, so ``generate`` raises only
+   fields read by the result (``sim.expr.result_fields``: followed through assignments in statement order), then
+   a dry run through the DSL evaluator on a small synthetic panel. A check that cannot finish on odd input refuses
+   the expression. The dry run must return the panel's shape with some finite value and, as a second look-ahead
+   guard, give on the panel cut after an earlier session exactly the values it gives on those sessions of the whole
+   panel. Problems raise ``InvalidCandidate`` with every message, so ``generate`` raises only
    ``GenerationError`` whatever the answer.
 4. ``expand``: the grid points nearest-first from the base point (the base window, the run settings' decay and
    neutralization, which must be in the grid): by total index distance, then fewest neutralization steps, then
@@ -65,7 +66,7 @@ from alphalab.search.run_state import (
     SnapshotRef,
     trial_key,
 )
-from alphalab.sim.expr import brain_operators, check_expression, prepare, referenced_fields
+from alphalab.sim.expr import brain_operators, check_expression, prepare, result_fields
 from alphalab.sim.settings import SimSettings
 
 WINDOW = "WINDOW"  # the name a template writes where its main lookback goes
@@ -332,34 +333,45 @@ class Response:
     expected_sign: int
 
 
+def _show(value: Any, limit: int = 80) -> str:
+    """A short ``repr`` for a message about a provider's value; never raises (a number past Python's
+    integer-to-text limit, nesting past the recursion limit)."""
+    try:
+        text = repr(value)
+    except (ValueError, RecursionError):
+        text = f"<{type(value).__name__} too large to show>"
+    return text if len(text) <= limit else text[: limit - 3] + "..."
+
+
 def parse_response(raw: Mapping[str, Any] | str, grid: VariantGrid) -> Response:
-    """The provider's answer, checked against ``response_schema(grid)``; raises ``InvalidResponse``. The window is
-    checked as given; a valid window for a template without ``WINDOW`` is then dropped."""
+    """The provider's answer, checked against ``response_schema(grid)``; raises ``InvalidResponse``, whatever the
+    answer holds. The window is checked as given; a valid window for a template without ``WINDOW`` is then
+    dropped."""
     if isinstance(raw, str):
         try:
             raw = json.loads(raw)
-        except json.JSONDecodeError as e:
-            raise InvalidResponse(f"answer is not JSON: {e}") from e
+        except (ValueError, RecursionError) as e:  # bad JSON, a number past the digit limit, nesting too deep
+            raise InvalidResponse(f"answer is not JSON we can read: {type(e).__name__}: {str(e)[:200]}") from e
     if not isinstance(raw, Mapping):
         raise InvalidResponse(f"answer must be a JSON object, got {type(raw).__name__}")
     missing = [k for k in RESPONSE_KEYS if k not in raw]
-    extra = sorted(str(k) for k in raw if k not in RESPONSE_KEYS)
+    extra = sorted((k if isinstance(k, str) else _show(k))[:80] for k in raw if k not in RESPONSE_KEYS)
     if missing or extra:
         raise InvalidResponse(f"answer keys: missing {missing}, unexpected {extra}")
     texts = {}
     for key, limit in (("expression", MAX_EXPRESSION_CHARS), ("rationale", MAX_RATIONALE_CHARS)):
         value = raw[key]
         if not isinstance(value, str) or not value.strip():
-            raise InvalidResponse(f"{key} must be a non-empty string, got {value!r}")
+            raise InvalidResponse(f"{key} must be a non-empty string, got {_show(value)}")
         if len(value) > limit:
             raise InvalidResponse(f"{key} is longer than {limit} characters")
         texts[key] = value.strip()
     sign = raw["expected_sign"]
     if type(sign) is not int or sign not in (1, -1):
-        raise InvalidResponse(f"expected_sign must be 1 or -1, got {sign!r}")
+        raise InvalidResponse(f"expected_sign must be 1 or -1, got {_show(sign)}")
     window = raw["window"]
     if window is not None and (type(window) is not int or window not in grid.windows):
-        raise InvalidResponse(f"window must be null or one of {list(grid.windows)}, got {window!r}")
+        raise InvalidResponse(f"window must be null or one of {list(grid.windows)}, got {_show(window)}")
     if not uses_window(texts["expression"]):
         window = None
     elif window is None:
@@ -432,8 +444,8 @@ def check_template(template: str, request: GenerationRequest) -> None:
             found = check_expression(expr, allowed, request.operators, vectors)
         except Exception as e:  # a check that cannot finish on odd input refuses the expression, never crashes a run
             found = [f"could not be checked: {type(e).__name__}: {e}"]
-        if not found and not referenced_fields(expr, set(h.fields)):
-            found = [f"reads none of hypothesis {h.hypothesis_id}'s fields {list(h.fields)}"]
+        if not found and not result_fields(expr, h.fields):
+            found = [f"result reads none of hypothesis {h.hypothesis_id}'s fields {list(h.fields)}"]
         if not found and (dry := _dry_run(expr, request.fields, rows)) is not None:
             found = [dry]
         problems += [at + p for p in found]

@@ -27,6 +27,7 @@ from alphalab.sim.expr import (
     non_brain_syntax,
     prepare,
     referenced_fields,
+    result_fields,
     unsupported_operators,
     variable_names,
 )
@@ -111,6 +112,27 @@ def test_referenced_fields_a058():
 def test_referenced_fields_ignores_locals_unknown_and_calls():
     assert referenced_fields(CALIB_EXPRESSIONS["A009"], KNOWN) == {"close"}
     assert referenced_fields("rank(foo) + ts_std_dev(cap, 5) * and(open, returns)", KNOWN) == {"cap", "open", "returns"}
+
+
+@pytest.mark.parametrize("expr, fields", [
+    ("rank(a + b)", {"a", "b"}),
+    ("a = b; rank(a)", {"b"}),  # a field name rebound: the later read is the local
+    ("a = a + b; rank(a)", {"a", "b"}),  # read on the right of its own rebinding
+    ("x = a; rank(b)", {"b"}),  # read only into a name the result never uses
+    ("x = a; y = x; rank(y)", {"a"}),  # followed through a chain
+    ("x = a; x = b; rank(x)", {"b"}),  # the latest assignment counts
+    ("x = rank(a)", {"a"}),  # an assignment's value is the result when it comes last
+    ("if_else(c > 0, a, 0)", {"a", "c"}),  # a condition is read
+    ("rank(foo) + ts_mean(a, 5)", {"a"}),  # only known names; function names are not reads
+])
+def test_result_fields(expr, fields):
+    assert result_fields(expr, {"a", "b", "c"}) == fields
+
+
+@pytest.mark.parametrize("aid", sorted(CALIB_EXPRESSIONS))
+def test_result_fields_of_the_calibration_set_are_some_of_its_referenced_fields(aid):
+    expr = CALIB_EXPRESSIONS[aid]
+    assert result_fields(expr, KNOWN) and result_fields(expr, KNOWN) <= referenced_fields(expr, KNOWN)
 
 
 def test_unsupported_operators():

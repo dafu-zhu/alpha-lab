@@ -23,6 +23,7 @@ from alphalab.search.generation import (
     APPROVED_WINDOWS,
     MAX_CANDIDATES,
     MAX_EXPRESSION_CHARS,
+    RESPONSE_KEYS,
     SEED_IDEAS,
     WINDOW,
     FieldInfo,
@@ -43,6 +44,7 @@ from alphalab.search.generation import (
     load_names,
     parse_response,
     response_schema,
+    same_values,
     seed_hypotheses,
     supported_operators,
 )
@@ -378,6 +380,92 @@ def test_property_a_forward_read_under_another_operators_name_yields_no_candidat
     req = _request(operators={alias, "if_else", "is_nan", "trade_when"})
     with pytest.raises(InvalidCandidate, match="operator name\\(s\\) assigned to or used as a value"):
         generate(req, FakeProvider({**GOOD, "expression": expr, "window": None}), BASE, SNAP)
+
+
+def test_the_fourth_review_reproductions_yield_no_candidate():
+    req = _request(extra_fields=("syn_px",))
+    for expr in ("syn_ret = syn_px; rank(syn_ret)", "x = syn_ret; rank(syn_px)"):  # rebound; read but unused
+        with pytest.raises(InvalidCandidate, match="result reads none of hypothesis H1's fields"):
+            generate(req, FakeProvider({**GOOD, "expression": expr, "window": None}), BASE, SNAP)
+    gen = generate(req, FakeProvider({**GOOD, "expression": "syn_ret = syn_ret + syn_px; rank(syn_ret)",
+                                      "window": None}), BASE, SNAP)
+    assert len(gen.candidates) == 9  # the control: read on the right of its own rebinding
+    sign_text = json.dumps({**GOOD, "expected_sign": 0}).replace(": 0", ": " + "9" * 4400)
+    deep_text = json.dumps({**GOOD, "rationale": 0}).replace(": 0", ": " + "[" * 10_000 + "]" * 10_000)
+    for text in (sign_text, deep_text):  # raised ValueError and RecursionError before
+        with pytest.raises(InvalidResponse, match="not JSON we can read"):
+            generate(_request(), FakeProvider(text), BASE, SNAP)
+
+
+@st.composite
+def _rebinding_programs(draw) -> str:
+    """Up to three assignments, to the card's field name or to locals, then the result. Each value reads the card's
+    field (the field until it is rebound, then the local), the extra field or a local bound so far."""
+    bound: list[str] = []
+
+    def term() -> str:
+        leaf = st.sampled_from(list(dict.fromkeys(["syn_ret", "syn_px", *bound])))
+        return draw(st.one_of(leaf, st.builds("rank({})".format, leaf), st.builds("({} + {})".format, leaf, leaf),
+                              st.builds("ts_mean({}, 3)".format, leaf)))
+
+    statements = []
+    for _ in range(draw(st.integers(0, 3))):
+        target = draw(st.sampled_from(["syn_ret", "x", "y"]))
+        statements.append(f"{target} = {term()}")  # the value is drawn before the target is bound
+        bound.append(target)
+    return "; ".join([*statements, f"rank({term()})"])
+
+
+def _evaluated(expr: str, panel: dict[str, pl.DataFrame]) -> np.ndarray:
+    return compute(prepare(expr), **panel).drop("date").to_numpy().astype(float)
+
+
+@hyp_settings(max_examples=120, deadline=None, suppress_health_check=[HealthCheck.too_slow])
+@given(program=_rebinding_programs())
+def test_property_the_field_gate_counts_a_card_field_exactly_when_the_result_depends_on_it(program):
+    """Whatever the first read, the rebinding order and reads on the right of an assignment: the gate refuses
+    exactly when the result does not change with the card's field, checked by evaluating with another field."""
+    try:
+        check_template(program, _request(extra_fields=("syn_px",)))
+        refused = False
+    except InvalidCandidate as e:
+        assert all("result reads none of hypothesis" in p for p in e.problems), (program, e.problems)
+        refused = True
+    panel = _independent_panel(60, seed=3)
+    moved = {**panel, "syn_ret": _independent_panel(60, seed=4)["syn_ret"]}
+    depends = not same_values(_evaluated(program, panel), _evaluated(program, moved))
+    assert refused == (not depends), program
+
+
+def _nested_list(n: int) -> list:
+    v: list = []
+    for _ in range(n):
+        v = [v]
+    return v
+
+
+_ODD_JSON = st.one_of(  # JSON text for one value: numbers past Python's 4300-digit limit, nesting past the decoder's
+    st.integers(1, 12_000).map(lambda n: "9" * n),
+    st.integers(1, 12_000).map(lambda n: "-" + "9" * n),
+    st.integers(1, 20_000).map(lambda n: "[" * n + "]" * n),
+    st.integers(1, 20_000).map(lambda n: '{"a": ' * n + "1" + "}" * n),
+    st.sampled_from(["1e400", "-1e400", "NaN", "Infinity", "1.0", "true", "null", '""', "[1, -1]"]),
+)
+_ODD_VALUES = st.one_of(  # the same as values of a mapping answer
+    st.integers(4000, 6000).map(lambda n: 10**n), st.integers(1, 5000).map(_nested_list),
+    st.floats(allow_nan=True), st.booleans(), st.none(),
+)
+
+
+@PROPERTY
+@given(key=st.sampled_from(RESPONSE_KEYS), token=_ODD_JSON, value=_ODD_VALUES)
+def test_property_an_odd_value_in_any_key_of_an_answer_is_refused_never_a_crash(key, token, value):
+    """A text answer whose value for any key is an oversized number or nesting at any depth, and a mapping answer
+    holding the same, or such a key: ``InvalidResponse``, nothing else."""
+    text = json.dumps({**GOOD, key: 0}).replace(f'"{key}": 0', f'"{key}": {token}')
+    for answer in (text, {**GOOD, key: value}, {**GOOD, 10**5000: 1}):
+        with pytest.raises(InvalidResponse):
+            generate(_request(), FakeProvider(answer), BASE, SNAP)
 
 
 _ODD_NUMBERS = st.one_of(st.integers(-(10**400), 10**400), st.integers(2**53 - 5, 2**53 + 5),
