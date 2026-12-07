@@ -260,6 +260,10 @@ def test_check_template_passes_good_expressions():
     ("ts_delta(syn_ret, -WINDOW)", "reads later sessions"),
     ("kth_element(syn_ret, WINDOW, -1)", "reads later sessions"),
     ("rank(syn_ret + ts_delay(syn_ret, WINDOW - 300))", "reads later sessions"),  # negative after arithmetic
+    ("if_else(syn_ret > 10, ts_delay(syn_ret, -1), syn_ret)", "reads later sessions"),  # branch the data never takes
+    ("if_else(is_nan(ts_delay(syn_ret, -300)), syn_ret, ts_delay(syn_ret, -300))", "reads later sessions"),
+    ("syn_ret + ts_delay(syn_ret, 5, syn_ret)", "argument 'lookback' is not BRAIN's"),
+    ("syn_ret + ts_delay(syn_ret, syn_ret)", "is not a constant"),
 ])
 def test_check_template_refuses_with_a_reason(template, match):
     req = _request(extra_fields=("syn_grp", "syn_vec"))
@@ -277,36 +281,70 @@ def test_a_parenthesized_callee_is_checked_against_the_operator_list():
         generate(req, FakeProvider({**GOOD, "expression": "(ts_mean)(syn_ret, WINDOW)"}), BASE, SNAP)
 
 
-def _offset_spelling(offset: int, b: int, arithmetic: bool) -> str:
-    return f"({offset + b} - {b})" if arithmetic else str(offset)
-
-
-@PROPERTY
-@given(op=st.sampled_from(["ts_delay", "ts_delta"]), offset=st.integers(-300, 250), b=st.integers(0, 40),
-       arithmetic=st.booleans())
-def test_property_a_forward_offset_is_refused_and_a_lookback_is_kept(op, offset, b, arithmetic):
-    """Any offset, written or computed: a read of later sessions never passes, a read of past ones does."""
-    template = f"syn_ret + {op}(syn_ret, {_offset_spelling(offset, b, arithmetic)})"
-    if offset < 0:
-        with pytest.raises(InvalidCandidate, match="reads later sessions|no finite value"):
-            check_template(template, _request())
-    else:
-        check_template(template, _request())
-
-
-@PROPERTY
-@given(k=st.integers(-30, 30), d=st.integers(1, 30))
-def test_property_kth_element_ahead_is_refused(k, d):
-    template = f"syn_ret + kth_element(syn_ret, {d}, {k})"
-    if k < 0:
+def test_the_review_reproductions_of_hidden_forward_reads_yield_no_candidate():
+    for expr in ("if_else(syn_ret > 10, ts_delay(syn_ret, -1), syn_ret)",
+                 "if_else(is_nan(ts_delay(syn_ret, -300)), syn_ret, ts_delay(syn_ret, -300))"):
         with pytest.raises(InvalidCandidate, match="reads later sessions"):
-            check_template(template, _request())
+            generate(_request(), FakeProvider({**GOOD, "expression": expr, "window": None}), BASE, SNAP)
+
+
+_OFFSET_CALLS = {  # an offset parameter of each operator that has one, in a call that reads syn_ret
+    "ts_delay": "ts_delay(syn_ret, {o})",
+    "ts_delta": "ts_delta(syn_ret, {o})",
+    "kth_element": "kth_element(syn_ret, 5, {o})",
+    "ts_regression": "ts_regression(syn_ret, syn_px, 20, lag={o})",
+}
+_PLACEMENTS = (  # where the read sits: plain, in a branch the dry data never takes, in a missing-value fallback
+    "syn_ret + {e}",
+    "if_else(syn_ret > 1000, {e}, syn_ret)",
+    "if_else(syn_ret < 1000, syn_ret, {e})",
+    "if_else(is_nan({e}), syn_ret, {e})",
+    "x = {e}; if_else(is_nan(x), syn_ret, x)",
+    "trade_when(syn_ret > 1000, {e}, -1) + syn_ret",
+)
+
+
+def _spell(offset: int, how: str, b: int) -> tuple[str, str]:
+    """(prefix statement, offset text): the offset written, computed, or assigned to a name first."""
+    if how == "computed":
+        return "", f"({offset + b} - {b})"
+    if how == "named":
+        return f"lag_n = {offset}; ", "lag_n"
+    return "", str(offset)
+
+
+@PROPERTY
+@given(op=st.sampled_from(sorted(_OFFSET_CALLS)), offset=st.integers(-1000, 1000), b=st.integers(0, 40),
+       how=st.sampled_from(["written", "computed", "named"]), placement=st.sampled_from(_PLACEMENTS))
+def test_property_a_forward_read_is_refused_in_any_branch_or_fallback(op, offset, b, how, placement):
+    """A negative offset reads later sessions however it is written and wherever it sits, also beyond the dry-run
+    panel (1000 > 260 sessions); a non-negative one (the control) is never refused for look-ahead."""
+    prefix, o = _spell(offset, how, b)
+    template = prefix + placement.format(e=_OFFSET_CALLS[op].format(o=o))
+    req = _request(extra_fields=("syn_px",))
+    try:
+        check_template(template, req)
+        problems = []
+    except InvalidCandidate as e:
+        problems = e.problems
+    ahead = [p for p in problems if "later sessions" in p or "time argument" in p]
+    if offset < 0:
+        assert ahead, (template, problems)
     else:
-        check_template(template, _request())
+        assert not ahead, (template, problems)
+
+
+@PROPERTY
+@given(op=st.sampled_from(["ts_mean", "ts_sum", "ts_rank", "ts_std_dev", "ts_delay"]),
+       source=st.sampled_from(["syn_px", "rank(syn_px)", "if_else(syn_ret > 1, 5, 20)", "ts_count_nans(syn_ret, 5)"]))
+def test_property_a_lookback_that_depends_on_data_is_refused(op, source):
+    with pytest.raises(InvalidCandidate, match="is not a constant"):
+        check_template(f"syn_ret + {op}(syn_ret, {source})", _request(extra_fields=("syn_px",)))
 
 
 def _expressions() -> st.SearchStrategy[str]:
-    look, off = st.integers(2, 9), st.integers(-6, 6)
+    look = st.integers(2, 9)
+    off = st.one_of(st.integers(-6, 6), st.integers(-400, 400))  # also beyond both panels
 
     def extend(inner):
         return st.one_of(
@@ -319,6 +357,8 @@ def _expressions() -> st.SearchStrategy[str]:
             st.builds("ts_rank({}, {})".format, inner, look),
             st.builds("({} + {})".format, inner, inner),
             st.builds("ts_corr({}, {}, {})".format, inner, inner, look),
+            st.builds("if_else({} > 1000, {}, {})".format, inner, inner, inner),  # a branch the data never takes
+            st.builds("if_else(is_nan({0}), {1}, {0})".format, inner, inner),  # a missing-value fallback
         )
 
     return st.recursive(st.sampled_from(["syn_ret", "syn_px"]), extend, max_leaves=4)

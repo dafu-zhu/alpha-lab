@@ -18,11 +18,11 @@ Per hypothesis:
    values of the expression should earn higher returns, else -1. Nothing a provider writes is trusted:
    ``parse_response`` checks the shape (raising ``InvalidResponse``), ``check_template`` the expressions.
 3. ``check_template``: at every grid window (once without ``WINDOW``), ``sim.expr.check_expression`` (syntax,
-   BRAIN syntax, operators from the parsed calls, fields, VECTOR use), at least one of the card's fields read, then
-   a dry run through the DSL evaluator on a small synthetic panel. The dry run must return the panel's shape with
-   some finite value, and no look-ahead: evaluated on the panel cut after an earlier session, the expression must
-   give exactly the values it gives on those sessions of the whole panel (a negative lookback or offset reads later
-   sessions and fails). Problems raise ``InvalidCandidate`` with every message.
+   BRAIN syntax, operators from the parsed calls, fields, VECTOR use, and every lookback and offset a fixed
+   non-negative number, so no look-ahead in any branch whatever the data), at least one of the card's fields read,
+   then a dry run through the DSL evaluator on a small synthetic panel. The dry run must return the panel's shape
+   with some finite value and, as a second look-ahead guard, give on the panel cut after an earlier session exactly
+   the values it gives on those sessions of the whole panel. Problems raise ``InvalidCandidate`` with every message.
 4. ``expand``: the grid points nearest-first from the base point (the base window, the run settings' decay and
    neutralization, which must be in the grid): by total index distance, then fewest neutralization steps, then
    fewest decay steps (so at equal distance a window move comes first), then smaller values. Each point is the

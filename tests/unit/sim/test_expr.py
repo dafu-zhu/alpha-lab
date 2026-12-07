@@ -13,7 +13,10 @@ from alphalab.dsl import AlphaParseError, compute, operators
 from alphalab.sim.expr import (
     BRAIN_TO_LOCAL,
     brain_operators,
+    SIGNATURES,
+    TIME_PARAMS,
     called_operators,
+    time_argument_problems,
     check_expression,
     non_brain_syntax,
     prepare,
@@ -187,3 +190,77 @@ def test_called_operators_reads_keyword_operators_and_non_name_callees():
     assert called_operators("ops.rank(a) + (rank)(b)") == ["ops.rank", "rank"]
     with pytest.raises(AlphaParseError):
         called_operators("rank(a")
+
+
+_NON_TIME_INT_PARAMS = {("rank", "rate"), ("ts_regression", "rettype")}  # reviewed: whole numbers that are not time
+
+
+def test_every_whole_number_parameter_of_an_operator_is_a_time_parameter_or_reviewed():
+    """Guards the class: a new operator with a lookback under another name fails here instead of slipping by."""
+    for op, sig in SIGNATURES.items():
+        for name, param in sig.parameters.items():
+            ann = str(param.annotation)
+            if "int" in ann and "DataFrame" not in ann:
+                assert name in TIME_PARAMS.get(op, {}) or (op, name) in _NON_TIME_INT_PARAMS, (op, name, ann)
+    assert TIME_PARAMS["ts_delay"] == {"d": 0} and TIME_PARAMS["ts_regression"] == {"d": 1, "lag": 0}
+    assert TIME_PARAMS["kth_element"] == {"d": 1, "k": 0} and TIME_PARAMS["ts_mean"] == {"d": 1}
+
+
+@pytest.mark.parametrize("expr, problems", [
+    ("if_else(a > 10, ts_delay(a, -1), a)", ["ts_delay: d=-1 is negative and reads later sessions"]),
+    ("if_else(is_nan(ts_delay(a, -300)), a, ts_delay(a, -300))",
+     ["ts_delay: d=-300 is negative and reads later sessions"]),
+    ("d = -3; ts_delay(a, d)", ["ts_delay: d=d (= -3) is negative and reads later sessions"]),
+    ("ts_delta(a, 2 - 5)", ["ts_delta: d=2 - 5 (= -3) is negative and reads later sessions"]),
+    ("kth_element(a, 5, -1)", ["kth_element: k=-1 is negative and reads later sessions"]),
+    ("ts_regression(a, b, 20, lag=-2)", ["ts_regression: lag=-2 is negative and reads later sessions"]),
+    ("ts_std_dev(a, -5)", ["ts_std_dev: d=-5 is negative and reads later sessions"]),  # BRAIN spelling shown
+    ("ts_delay(a, 5, a)", ["ts_delay: argument 'lookback' is not BRAIN's and can read later sessions"]),
+    ("ts_delay(a, b)", ["ts_delay: d=b is not a constant (lookbacks and offsets must be fixed numbers)"]),
+    ("d = b; ts_mean(a, d)", ["ts_mean: d=d is not a constant (lookbacks and offsets must be fixed numbers)"]),
+    ("ts_mean(a, 0)", ["ts_mean: d=0 must be a whole number >= 1"]),
+    ("ts_mean(a, 2.5)", ["ts_mean: d=2.5 must be a whole number >= 1"]),
+    ("d = 3; ts_delay(a, d * 2) + ts_mean(a, 10 / 2) + ts_delta(a) + ts_delay(a, 0)", []),
+    ("d = -3; d = 4; ts_delay(a, d)", []),  # the latest assignment counts
+])
+def test_time_argument_problems(expr, problems):
+    assert time_argument_problems(expr) == problems
+
+
+@pytest.mark.parametrize("aid", sorted(CALIB_EXPRESSIONS))
+def test_time_argument_problems_passes_the_calibration_set(aid):
+    assert time_argument_problems(CALIB_EXPRESSIONS[aid]) == []
+
+
+_TIME_CALLS = {  # (operator, parameter): (positional call, keyword call)
+    ("ts_delay", "d"): ("ts_delay(a, {o})", "ts_delay(a, d={o})"),
+    ("ts_delta", "d"): ("ts_delta(a, {o})", "ts_delta(a, d={o})"),
+    ("kth_element", "k"): ("kth_element(a, 5, {o})", "kth_element(a, 5, k={o})"),
+    ("kth_element", "d"): ("kth_element(a, {o}, 1)", "kth_element(a, d={o}, k=1)"),
+    ("ts_regression", "lag"): ("ts_regression(a, b, 20, {o}, 0)", "ts_regression(a, b, 20, lag={o})"),
+    ("ts_regression", "d"): ("ts_regression(a, b, {o})", "ts_regression(a, b, d={o})"),
+    ("ts_mean", "d"): ("ts_mean(a, {o})", "ts_mean(a, d={o})"),
+    ("ts_corr", "d"): ("ts_corr(a, b, {o})", "ts_corr(a, b, d={o})"),
+    ("group_backfill", "d"): ("group_backfill(a, g, {o})", "group_backfill(a, g, d={o})"),
+}
+
+
+@hyp_settings(max_examples=300, deadline=None)
+@given(call=st.sampled_from(sorted(_TIME_CALLS)), value=st.integers(-100_000, 100_000), b=st.integers(-50, 50),
+       how=st.sampled_from(["written", "computed", "named", "keyword"]),
+       placement=st.sampled_from(["{e}", "if_else(a > 1000, {e}, a)", "if_else(is_nan({e}), a, {e})",
+                                  "x = {e}; rank(x)", "rank(a) + 0 * {e}"]))
+def test_property_a_time_argument_is_refused_exactly_below_its_least_value(call, value, b, how, placement):
+    op, param = call
+    if how == "computed":
+        o = f"({value + b} - {b})"
+    elif how == "named":
+        o = "n_off"
+    else:
+        o = str(value)
+    text = _TIME_CALLS[call][how == "keyword"].format(o=o)
+    expr = ("n_off = %d; " % value if how == "named" else "") + placement.format(e=text)
+    low = TIME_PARAMS[op][param]
+    problems = time_argument_problems(expr)
+    assert bool(problems) == (value < low), (expr, problems)
+    assert all("reads later sessions" in m for m in problems) == (value < 0 or not problems)

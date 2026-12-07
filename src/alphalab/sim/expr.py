@@ -8,14 +8,39 @@ Anything else that is not Python syntax (e.g. ``?:``) fails loudly in the DSL pa
 from __future__ import annotations
 
 import ast
+import inspect
+import math
 import re
 import textwrap
 from collections.abc import Iterable
 
-from alphalab.dsl import AlphaParseError
+from alphalab.dsl import AlphaParseError, operators
 
 BRAIN_TO_LOCAL = {"ts_std_dev": "ts_std", "and": "and_", "or": "or_", "not": "not_"}
 LOCAL_TO_BRAIN = {local: brain for brain, local in BRAIN_TO_LOCAL.items()}
+
+# Time parameters of the DSL operators, by name: a lookback window (at least 1 session) or an offset (at least 0;
+# negative reads later sessions). ``lookback`` is a local-only hook that prepends rows (BRAIN has no such argument).
+TIME_PARAM_NAMES = frozenset({"d", "k", "lag"})
+OFFSET_PARAMS = frozenset({("ts_delay", "d"), ("ts_delta", "d"), ("kth_element", "k"), ("ts_regression", "lag")})
+LOCAL_ONLY_PARAMS = frozenset({"lookback"})
+
+
+def _signatures() -> dict[str, inspect.Signature]:
+    out = {}
+    for name in operators.__all__:
+        try:
+            out[name] = inspect.signature(getattr(operators, name))
+        except (TypeError, ValueError):
+            continue
+    return out
+
+
+SIGNATURES = _signatures()
+TIME_PARAMS: dict[str, dict[str, int]] = {  # operator -> {time parameter: least value}
+    op: {p: 0 if (op, p) in OFFSET_PARAMS else 1 for p in sig.parameters if p in TIME_PARAM_NAMES}
+    for op, sig in SIGNATURES.items() if TIME_PARAM_NAMES & set(sig.parameters)
+}
 
 _CALL = re.compile(r"\b([A-Za-z_]\w*)(?=\s*\()")
 
@@ -155,6 +180,81 @@ def non_brain_syntax(expr: str) -> list[str]:
     return out
 
 
+def _constant(node: ast.AST, env: dict[str, float]) -> float | None:
+    """The node's value when it is a constant: numbers, unary +/-, ``+ - * /`` of constants, or a name assigned a
+    constant by an earlier statement (``env``); else None."""
+    if isinstance(node, ast.Constant):
+        return float(node.value) if type(node.value) in (int, float) else None
+    if isinstance(node, ast.Name):
+        return env.get(node.id)
+    if isinstance(node, ast.UnaryOp) and isinstance(node.op, (ast.USub, ast.UAdd)):
+        v = _constant(node.operand, env)
+        return None if v is None else (-v if isinstance(node.op, ast.USub) else v)
+    if isinstance(node, ast.BinOp) and isinstance(node.op, (ast.Add, ast.Sub, ast.Mult, ast.Div)):
+        a, b = _constant(node.left, env), _constant(node.right, env)
+        if a is None or b is None or (isinstance(node.op, ast.Div) and b == 0):
+            return None
+        if isinstance(node.op, ast.Add):
+            return a + b
+        if isinstance(node.op, ast.Sub):
+            return a - b
+        return a * b if isinstance(node.op, ast.Mult) else a / b
+    return None
+
+
+def _call_time_problems(call: ast.Call, env: dict[str, float]) -> list[str]:
+    op = call.func.id  # type: ignore[attr-defined]
+    sig = SIGNATURES.get(op)
+    if sig is None:
+        return []  # not a DSL operator: the operator check reports it
+    try:
+        bound = sig.bind(*call.args, **{k.arg: k.value for k in call.keywords if k.arg})
+    except TypeError:
+        return []  # wrong arguments: evaluating the expression reports them
+    out = []
+    shown = LOCAL_TO_BRAIN.get(op, op)
+    for param, node in bound.arguments.items():
+        if param in LOCAL_ONLY_PARAMS:
+            out.append(f"{shown}: argument {param!r} is not BRAIN's and can read later sessions")
+        low = TIME_PARAMS.get(op, {}).get(param)
+        if low is None:
+            continue
+        written = ast.unparse(node)  # type: ignore[arg-type]
+        v = _constant(node, env)  # type: ignore[arg-type]
+        if v is not None and f"{v:g}" != written:
+            written += f" (= {v:g})"
+        if v is None:
+            out.append(f"{shown}: {param}={written} is not a constant (lookbacks and offsets must be fixed numbers)")
+        elif v < 0:
+            out.append(f"{shown}: {param}={written} is negative and reads later sessions")
+        elif not math.isfinite(v) or v != int(v) or v < low:
+            out.append(f"{shown}: {param}={written} must be a whole number >= {low}")
+    return out
+
+
+def time_argument_problems(expr: str) -> list[str]:
+    """Lookback and offset arguments that could read later sessions, found statically, so in every branch and
+    whatever the data. Each time parameter of a DSL operator (``TIME_PARAMS``: ``d``, ``k``, ``lag``) must resolve to
+    a constant (``_constant``) that is a whole number, at least 0 for an offset and 1 for a window; a local-only
+    argument (``lookback``) is refused. Messages in source order; raises ``AlphaParseError`` on a syntax error."""
+    env: dict[str, float] = {}
+    out: list[str] = []
+    for stmt in _tree(expr).body:
+        value = stmt.value if isinstance(stmt, (ast.Assign, ast.Expr)) else None
+        if value is not None:
+            calls = sorted((n for n in ast.walk(value) if isinstance(n, ast.Call) and isinstance(n.func, ast.Name)),
+                           key=lambda n: (n.lineno, n.col_offset))
+            for c in calls:
+                out += [m for m in _call_time_problems(c, env) if m not in out]
+        if isinstance(stmt, ast.Assign) and len(stmt.targets) == 1 and isinstance(stmt.targets[0], ast.Name):
+            v = _constant(stmt.value, env)
+            if v is None:
+                env.pop(stmt.targets[0].id, None)
+            else:
+                env[stmt.targets[0].id] = v
+    return out
+
+
 def brain_operators(local_names: Iterable[str]) -> frozenset[str]:
     """The BRAIN spelling of each local DSL operator name (``ts_std`` -> ``ts_std_dev``, ``and_`` -> ``and``)."""
     return frozenset(LOCAL_TO_BRAIN.get(n, n) for n in local_names)
@@ -171,6 +271,8 @@ def check_expression(
        aliases, e.g. ``ts_std``).
     4. Free names outside ``fields``.
     5. A VECTOR field (``vector_fields``) read anywhere but as the whole first argument of ``vec_avg`` / ``vec_sum``.
+    6. Lookbacks and offsets that are not fixed numbers in range, or local-only arguments (``time_argument_problems``):
+       look-ahead in any branch.
 
     Static only: wrong argument counts or types show only when the expression is evaluated.
     """
@@ -188,4 +290,6 @@ def check_expression(
         problems.append(f"unknown field(s): {', '.join(unknown)}")
     if (vec := vector_misuse(expr, set(vector_fields) & known)) is not None:
         problems.append(f"VECTOR field {vec} must be the whole first argument of vec_avg or vec_sum")
+    if timing := time_argument_problems(expr):
+        problems.append(f"time argument(s): {'; '.join(timing)}")
     return problems
