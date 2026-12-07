@@ -5,7 +5,9 @@ a failed check (``test_a_failed_check_*``, and every candidate of the four-secur
 an unstable variant (``test_an_unstable_variant_*``) and an absent comparison (no pool, a pool too short to overlap,
 no submitted alphas, a neighbour declared but not screened, no neighbour declared). The property tests at the end of
 each part cover the review's findings on PR #87: holdout data reaching a screen or the ranking, a shared trial's sign,
-trial ownership and charges, pool changes across a resumed run, and ties between variants at different distances."""
+trial ownership and charges, pool changes across a resumed run, and ties between variants at different distances.
+Review 2 added: a selection window widened by the caller, pool members' IS PnL past the window, another pool's data
+under the same ids on resume, and the configured correlation cutoff and Sharpe margin."""
 from __future__ import annotations
 
 import json
@@ -19,7 +21,7 @@ from pathlib import Path
 import numpy as np
 import polars as pl
 import pytest
-from hypothesis import HealthCheck, example, given
+from hypothesis import HealthCheck, assume, example, given
 from hypothesis import settings as hyp_settings
 from hypothesis import strategies as st
 
@@ -52,6 +54,7 @@ from alphalab.search.screening import (
     PLATEAU_SCALE,
     STAGES,
     Gate,
+    PoolMismatch,
     PoolView,
     ScreenResult,
     config_key,
@@ -65,7 +68,7 @@ from alphalab.search.screening import (
     stage_of,
     years_gate,
 )
-from alphalab.search.snapshot import SearchSnapshot, Window
+from alphalab.search.snapshot import SearchSnapshot
 from alphalab.sim.engine import SimResult
 from alphalab.sim.metrics import Metrics
 from alphalab.sim.settings import Conventions, SimSettings
@@ -74,8 +77,6 @@ from tests.unit.search.test_snapshot import build, load
 CFG = load_config()
 BOOK = Conventions().booksize
 DAYS = [d for d in (date(2014, 1, 1) + timedelta(days=i) for i in range(3652)) if d.weekday() < 5]
-SEL = Window("selection", date(2014, 1, 1), date(2023, 12, 31), DAYS[0], DAYS[-1], len(DAYS), len(DAYS),
-             date(2013, 1, 2))
 DAILY_SD = BOOK / 2 * 0.01
 STATUS_OF = {None: {""}, "weight": {MSG_WEIGHT}, "correlation": {MSG_CORR},
              "ladder": {MSG_SHARPE, MSG_SHARPE_TURNOVER, MSG_SHARPE_TURNOVER_CORR}, "fitness": {MSG_FITNESS},
@@ -147,7 +148,7 @@ def add_member(pool: Pool, pnl: pl.DataFrame, sharpe: float = 3.0, status: str =
 
 
 def test_stages_cover_every_check_line_in_brains_status_order():
-    lines = [ln.name for ln in evaluate(sim(), subs(3.0), SEL, cfg=CFG).lines]
+    lines = [ln.name for ln in evaluate(sim(), subs(3.0), cfg=CFG).lines]
     assert lines == ["max_weight", "weight_count", "correlation", "sharpe", "ladder", "fitness", "turnover",
                      "sub_TOP1000", "sub_TOP500"]
     assert [stage_of(n) for n in lines] == ["weight", "weight", "correlation", "ladder", "ladder", "fitness",
@@ -158,7 +159,7 @@ def test_stages_cover_every_check_line_in_brains_status_order():
 
 
 def test_a_clean_candidate_passes_every_check_and_gate():
-    r = evaluate(sim(3.0), subs(3.0), SEL, cfg=CFG)
+    r = evaluate(sim(3.0), subs(3.0), cfg=CFG)
     assert r.checks_passed and r.first_failure is None and r.status == ""
     assert all(r.stages.values()) and r.sign(1).passed and r.years.passed and r.plateau.passed
     assert r.metrics.sharpe == pytest.approx(3.0, abs=0.01)
@@ -169,7 +170,7 @@ def test_a_clean_candidate_passes_every_check_and_gate():
 
 
 def test_a_failed_check_is_recorded_with_every_line_and_the_first_failure():
-    r = evaluate(sim(3.0, turnover=0.8), subs(0.0), SEL, cfg=CFG)  # turnover 80% and weak sub-universes
+    r = evaluate(sim(3.0, turnover=0.8), subs(0.0), cfg=CFG)  # turnover 80% and weak sub-universes
     assert r.first_failure == "turnover" and r.status == MSG_TURNOVER and not r.checks_passed
     assert r.stages == {"weight": True, "correlation": True, "ladder": True, "fitness": True, "turnover": False,
                         "sub_universe": False}
@@ -178,15 +179,15 @@ def test_a_failed_check_is_recorded_with_every_line_and_the_first_failure():
     turnover = next(ln for ln in r.lines if ln.name == "turnover")
     assert turnover.value == pytest.approx(0.8) and "Turnover 80.00%" in turnover.message
 
-    concentrated = evaluate(sim(3.0, names=6), subs(3.0), SEL, cfg=CFG)  # 6 names: ~17% each
+    concentrated = evaluate(sim(3.0, names=6), subs(3.0), cfg=CFG)  # 6 names: ~17% each
     assert concentrated.first_failure == "weight" and concentrated.status == MSG_WEIGHT
     assert concentrated.stages["ladder"] and concentrated.stages["fitness"]
 
 
 def test_the_sign_gate_follows_the_expected_sign():
-    up = evaluate(sim(3.0), subs(3.0), SEL, cfg=CFG)
+    up = evaluate(sim(3.0), subs(3.0), cfg=CFG)
     assert up.sign(1).passed and not up.sign(-1).passed and "expected negative" in up.sign(-1).message
-    down = evaluate(sim(-3.0), subs(-3.0), SEL, cfg=CFG)  # as a -1 candidate expects: the ladder fails
+    down = evaluate(sim(-3.0), subs(-3.0), cfg=CFG)  # as a -1 candidate expects: the ladder fails
     assert down.sign(-1).passed and not down.sign(1).passed
     assert down.first_failure == "ladder" and down.status == MSG_SHARPE
     with pytest.raises(ValueError, match="expected_sign"):
@@ -194,9 +195,9 @@ def test_the_sign_gate_follows_the_expected_sign():
 
 
 def test_the_years_gate_allows_one_weak_year_among_the_last_five():
-    assert evaluate(sim({2021: -1.0}), subs(3.0), SEL, cfg=CFG).years.passed
-    assert evaluate(sim({2014: -1.0, 2015: -1.0, 2016: -1.0}), subs(3.0), SEL, cfg=CFG).years.passed  # older years
-    two = evaluate(sim({2019: -1.0, 2021: 0.0}), subs(3.0), SEL, cfg=CFG).years
+    assert evaluate(sim({2021: -1.0}), subs(3.0), cfg=CFG).years.passed
+    assert evaluate(sim({2014: -1.0, 2015: -1.0, 2016: -1.0}), subs(3.0), cfg=CFG).years.passed  # older years
+    two = evaluate(sim({2019: -1.0, 2021: 0.0}), subs(3.0), cfg=CFG).years
     assert not two.passed and "2 of 2019-2023" in two.message and "2019 -1.000" in two.message
     gap = years_gate([(2019, 1.0), (2020, 1.0), (2021, 1.0), (2023, -0.5)], 2023)  # 2022 has no sessions
     assert not gap.passed and "2022 no sessions" in gap.message
@@ -204,46 +205,88 @@ def test_the_years_gate_allows_one_weak_year_among_the_last_five():
 
 
 def test_the_plateau_bar_is_the_ladder_at_its_scale():
-    near = evaluate(sim(2.1, turnover=0.35), subs(2.1), SEL, cfg=CFG)  # 2.1 < 2.38 but > 0.85 x 2.38
+    near = evaluate(sim(2.1, turnover=0.35), subs(2.1), cfg=CFG)  # 2.1 < 2.38 but > 0.85 x 2.38
     ladder = next(ln for ln in near.lines if ln.name == "ladder")
     assert ladder.passed and "pass at N=7" in ladder.message  # the full ladder passes later, at 2.06
     assert near.plateau.passed and "pass at N=2" in near.plateau.message
     assert near.plateau.cutoff == pytest.approx(PLATEAU_SCALE * 2.38)
-    assert not evaluate(sim(1.5), subs(1.5), SEL, cfg=CFG).plateau.passed  # below the unscaled FAIL bar 1.59
+    assert not evaluate(sim(1.5), subs(1.5), cfg=CFG).plateau.passed  # below the unscaled FAIL bar 1.59
 
 
 def test_pool_correlation_applies_only_with_an_overlapping_pool(tmp_path):
     p = _pnl(3.0)
-    alone = evaluate(sim(pnl=p), subs(3.0), SEL, cfg=CFG)  # absent comparison: no pool
+    alone = evaluate(sim(pnl=p), subs(3.0), cfg=CFG)  # absent comparison: no pool
     corr_line = next(ln for ln in alone.lines if ln.name == "correlation")
     assert alone.correlation is None and not alone.correlation_applies and alone.max_corr_submitted is None
     assert corr_line.passed and corr_line.value is None and "No pool yet" in corr_line.message
 
-    empty = evaluate(sim(pnl=p), subs(3.0), SEL, pool=Pool(tmp_path / "empty"), cfg=CFG)  # an empty pool
+    empty = evaluate(sim(pnl=p), subs(3.0), pool=Pool(tmp_path / "empty"), cfg=CFG)  # an empty pool
     assert empty.correlation.max_corr is None and empty.max_corr_submitted is None and empty.checks_passed
-    assert empty.pool_view == PoolView(tuple(sorted({"pooled", "handed_off", "brain_checked", "submitted"})), (), ())
+    assert empty.pool_view.statuses == tuple(sorted({"pooled", "handed_off", "brain_checked", "submitted"}))
+    assert empty.pool_view.against == empty.pool_view.submitted == ()
 
     short_pool = Pool(tmp_path / "short")
     add_member(short_pool, _series(p, 200))  # 200 < 250 overlapping days
-    short = evaluate(sim(pnl=p), subs(3.0), SEL, pool=short_pool, cfg=CFG)
+    short = evaluate(sim(pnl=p), subs(3.0), pool=short_pool, cfg=CFG)
     assert short.correlation is not None and short.correlation.max_corr is None
     assert not short.correlation_applies and short.checks_passed
 
     pool = Pool(tmp_path / "copy")
     pid = add_member(pool, _series(p), status="submitted")
-    copy = evaluate(sim(pnl=p), subs(3.0), SEL, pool=pool, cfg=CFG)
+    copy = evaluate(sim(pnl=p), subs(3.0), pool=pool, cfg=CFG)
     assert copy.correlation_applies and copy.correlation.blocking == [pid]
     assert copy.first_failure == "correlation" and copy.status == MSG_CORR
     assert copy.max_corr_submitted == pytest.approx(1.0) and copy.pool_view.submitted == (pid,)
     with pytest.raises(ValueError, match="needs its pool"):
-        evaluate(sim(pnl=p), subs(3.0), SEL, view=copy.pool_view, cfg=CFG)
+        evaluate(sim(pnl=p), subs(3.0), view=copy.pool_view, cfg=CFG)
+
+
+LAST4 = [d for d in DAYS if d > DAYS[-1].replace(year=DAYS[-1].year - 4)]  # correlation_check's window
+
+
+def _correlated(c: float, seed: int) -> tuple[np.ndarray, pl.DataFrame]:
+    """A candidate PnL over ``DAYS`` and a member's IS PnL over ``LAST4`` whose sample correlation there is ``c``."""
+    rng = np.random.default_rng(seed)
+    n = len(LAST4)
+    x, z = rng.normal(size=n), rng.normal(size=n)
+    x = (x - x.mean()) / x.std()
+    z -= z.mean()
+    z -= (z @ x) / (x @ x) * x
+    z /= z.std()
+    p = _pnl(3.0, seed)
+    p[-n:] = 3.0 * DAILY_SD / math.sqrt(250) + DAILY_SD * (c * x + math.sqrt(1 - c * c) * z)
+    return p, pl.DataFrame({"date": pl.Series("date", LAST4, dtype=pl.Date), "pnl": DAILY_SD * x})
+
+
+@PROPERTY
+@given(c=st.floats(0.0, 0.99), cut=st.floats(0.3, 0.95), margin=st.floats(1.0, 1.5), other=st.floats(-2.0, 8.0),
+       seed=st.integers(0, 2**16))
+@example(c=0.801, cut=0.90, margin=1.10, other=100.0, seed=0)  # review 2: 0.801 failed under a 0.90 cutoff
+@example(c=0.801, cut=0.70, margin=1.10, other=100.0, seed=0)
+@example(c=0.95, cut=0.70, margin=1.30, other=2.5, seed=0)  # above the cutoff, saved by Sharpe only at margin 1.10
+def test_the_correlation_decision_uses_the_configured_cutoff_and_sharpe_margin(c, cut, margin, other, seed):
+    """Under any configured cutoff and Sharpe margin, the correlation line passes exactly when the correlation is
+    below the cutoff or the candidate's Sharpe clears the margin over the member's, and it shows that cutoff."""
+    assume(abs(c - cut) > 1e-6)
+    p, member = _correlated(c, seed)
+    cfg = {**CFG, "correlation": {**CFG["correlation"], "max_corr": cut, "sharpe_margin": margin}}
+    with tempfile.TemporaryDirectory() as tmp:
+        pool = Pool(Path(tmp))
+        add_member(pool, member, sharpe=other)
+        r = evaluate(sim(pnl=p), subs(3.0), pool=pool, cfg=cfg)
+    bar = other + (margin - 1.0) * abs(other)
+    assume(abs(r.metrics.sharpe - bar) > 1e-6)
+    line = next(ln for ln in r.lines if ln.name == "correlation")
+    assert r.correlation.max_corr == pytest.approx(c, abs=1e-9)
+    assert line.passed == r.correlation.passed == (c < cut or r.metrics.sharpe > bar)
+    assert line.cutoff == cut
 
 
 def test_a_screen_round_trips_through_json(tmp_path):
     p = _pnl(3.0)
     pool = Pool(tmp_path)
     add_member(pool, _series(p), status="submitted")
-    for r in (evaluate(sim(pnl=p), subs(3.0), SEL, cfg=CFG), evaluate(sim(pnl=p), subs(0.0), SEL, pool=pool, cfg=CFG)):
+    for r in (evaluate(sim(pnl=p), subs(3.0), cfg=CFG), evaluate(sim(pnl=p), subs(0.0), pool=pool, cfg=CFG)):
         d = json.loads(json.dumps(r.to_dict()))
         assert ScreenResult.from_dict(d) == r
         assert d["first_failure"] == r.first_failure and d["stages"] == r.stages
@@ -267,7 +310,7 @@ def test_the_first_failure_names_the_check_brains_status_message_is_about(names,
         pool = None if pooled == "none" else Pool(Path(tmp))
         if pool is not None:
             add_member(pool, _series(p if pooled == "copy" else _pnl(2.0, seed + 1)), sharpe=sharpe)
-        r = evaluate(sim(pnl=p, names=names, turnover=turnover), subs(sub_factor * sharpe), SEL, pool=pool, cfg=CFG)
+        r = evaluate(sim(pnl=p, names=names, turnover=turnover), subs(sub_factor * sharpe), pool=pool, cfg=CFG)
     assert r.status in STATUS_OF[r.first_failure]
     assert (r.first_failure is None) == r.checks_passed == (r.status == "")
     for stage in STAGES:
@@ -282,12 +325,14 @@ def _shifted(days_out: int, side: str) -> list[date]:
 
 
 @PROPERTY
-@given(part=st.sampled_from(("none", "main_settings", "main_data", "sub_settings", "sub_data", "window")),
+@given(part=st.sampled_from(("none", "main_settings", "main_data", "sub_settings", "sub_data", "pooled_member",
+                             "submitted_member")),
        days_out=st.integers(1, 800), side=st.sampled_from(("before", "after")))
 @example(part="main_data", days_out=365, side="after")  # the review's case: a simulation spanning 2015-2024
-def test_a_simulation_leaving_the_selection_window_is_refused(part, days_out, side):
-    """Settings or data of the main or a sub-universe simulation outside the selection window, or a window that
-    is not the selection's, raise; a simulation inside it is screened."""
+@example(part="submitted_member", days_out=30, side="after")  # review 2: a member's IS PnL with 2024 days appended
+def test_a_simulation_or_pool_member_leaving_the_selection_window_is_refused(part, days_out, side):
+    """Settings or data of the main or a sub-universe simulation, or the IS PnL of a pool member it is compared
+    with, outside the selection window raise; inside it, the candidate is screened."""
     shift = timedelta(days=days_out if side == "after" else -days_out)
     out = SimSettings(startDate=str(date(2014, 1, 1) + shift), endDate=str(date(2023, 12, 31) + shift))
     main = sim(days=_shifted(days_out, side) if part == "main_data" else DAYS,
@@ -297,13 +342,21 @@ def test_a_simulation_leaving_the_selection_window_is_refused(part, days_out, si
         sub["TOP500"] = sim(settings=out)
     if part == "sub_data":
         sub["TOP1000"] = sim(days=_shifted(days_out, side))
-    window = replace(SEL, name="holdout") if part == "window" else SEL
-    if part == "none":
-        r = evaluate(main, sub, window, cfg=CFG)
-        assert SEL.start <= r.first_day <= r.last_day <= SEL.bound
-    else:
-        with pytest.raises(ValueError, match="outside the selection window|other settings|selection window only"):
-            evaluate(main, sub, window, cfg=CFG)
+    with tempfile.TemporaryDirectory() as tmp:
+        pool = Pool(Path(tmp))
+        add_member(pool, _series(_pnl(2.0, 3)), status="submitted")  # always inside the window
+        member = _series(_pnl(2.0, 4))
+        if part.endswith("_member"):
+            days = _shifted(days_out, side)
+            member = pl.DataFrame({"date": pl.Series("date", days, dtype=pl.Date), "pnl": _pnl(2.0, 4, days)})
+        add_member(pool, member, status=part.split("_")[0] if part.endswith("_member") else "pooled")
+        if part == "none":
+            r = evaluate(main, sub, pool=pool, cfg=CFG)
+            assert date(2014, 1, 1) <= r.first_day <= r.last_day <= date(2023, 12, 31)
+            assert len(r.pool_view.against) == 2
+        else:
+            with pytest.raises(ValueError, match="outside the selection window|other settings"):
+                evaluate(main, sub, pool=pool, cfg=CFG)
 
 
 # -- ranking ---------------------------------------------------------------------------------------------------------
@@ -367,7 +420,7 @@ def trials(gens, results: dict[str, ScreenResult]) -> list[Trial]:
 
 
 def ranked(gens, results: dict[str, ScreenResult], extra: list[Trial] = ()):
-    return rank(gens, [*trials(gens, results), *extra], SEL)
+    return rank(gens, [*trials(gens, results), *extra])
 
 
 def _by_variant(rows, hid="H1"):
@@ -435,7 +488,7 @@ def test_failed_gates_checks_and_trials_are_all_listed():
     by = _by_variant(ranked([g], results))
     assert by[0].reasons == ("sign: in-sample Sharpe -3.000, expected positive", "years: years")
     rows = rank([g], [*trials([g], {k: v for k, v in results.items() if k != g.candidates[1].trial_key}),
-                      trial(g.candidates[1], status="failed", seq=9)], SEL)
+                      trial(g.candidates[1], status="failed", seq=9)])
     assert _by_variant(rows)[1].reasons == ("screen failed: synthetic failure",)
     assert _by_variant(rows)[1].trial_count == 6  # a failed trial is charged
 
@@ -459,27 +512,29 @@ def test_a_trial_declared_again_is_ranked_once():
     rows = ranked([g1, g0], {c.trial_key: res() for c in g0.candidates})
     assert len(rows) == 6 and all(x.candidate.attempt == 0 for x in rows)
     with pytest.raises(ValueError, match="repeated generation"):
-        rank([g0, g0], [], SEL)
+        rank([g0, g0], [])
 
 
 @PROPERTY
-@given(where=st.sampled_from(("none", "trial_settings", "result_span", "window")), days_out=st.integers(1, 800))
+@given(where=st.sampled_from(("none", "trial_settings", "result_span", "both")), days_out=st.integers(1, 800))
 @example(where="result_span", days_out=366)  # the review's case: a screen reaching into 2024 ranked first
+@example(where="both", days_out=366)  # review 2: 2024-inclusive trials and screens, under a widened window
 def test_the_ranking_refuses_anything_outside_the_selection_window(where, days_out):
+    """The ranking has no window to widen: a trial or a recorded screen reaching past the snapshot's selection
+    window, by any number of days, is refused."""
     g = gen()
     results = {c.trial_key: res() for c in g.candidates}
     rows = trials([g], results)
-    if where == "trial_settings":
-        s = rows[0].settings
-        rows[0] = replace(rows[0], settings=replace(s, endDate=str(date(2023, 12, 31) + timedelta(days=days_out))))
-    if where == "result_span":
-        rows[1] = replace(rows[1], result=res(9.0, last_day=date(2023, 12, 31) + timedelta(days=days_out)).to_dict())
-    window = replace(SEL, name="holdout") if where == "window" else SEL
+    late = date(2023, 12, 31) + timedelta(days=days_out)
+    if where in ("trial_settings", "both"):
+        rows[0] = replace(rows[0], settings=replace(rows[0].settings, endDate=str(late)))
+    if where in ("result_span", "both"):
+        rows[1] = replace(rows[1], result=res(9.0, last_day=late).to_dict())
     if where == "none":
-        assert rank([g], rows, window)[0].rank == 1
+        assert rank([g], rows)[0].rank == 1
     else:
-        with pytest.raises(ValueError, match="outside the selection window|selection window only"):
-            rank([g], rows, window)
+        with pytest.raises(ValueError, match="outside the selection window"):
+            rank([g], rows)
 
 
 @PROPERTY
@@ -506,7 +561,7 @@ def test_a_shared_trial_is_ranked_for_its_owner_with_its_own_sign_and_charges(da
         recs.append(replace(trial(gens[0].candidates[0], hid=h, status="failed", seq=100 + i), key=f"{i:040d}"))
     rng = random.Random(data.draw(st.integers(0, 2**16)))
     rng.shuffle(recs)
-    rows = rank(gens, recs, SEL)
+    rows = rank(gens, recs)
     charged = {h: sum(t.hypothesis_id == h for t in recs) for h in hids}
     assert len({x.candidate.trial_key for x in rows}) == len(rows)
     for x in rows:
@@ -546,7 +601,7 @@ def test_ties_go_to_the_variant_nearer_its_base():
                settings=replace(BASE, decay=4, neutralization="INDUSTRY"))
     gens = [narrow, wide]  # variant 3: window 120, two steps, in H1's; decay 0, one step, in H2's
     recs = _pad_charges(gens, trials(gens, {c.trial_key: res() for g in gens for c in g.candidates}))
-    rows = [x for x in rank(gens, recs, SEL) if x.eligible]
+    rows = [x for x in rank(gens, recs) if x.eligible]
     three = [(x.candidate.hypothesis_id, x.distance) for x in rows if x.candidate.variant == 3]
     assert three == [("H2", 1), ("H1", 2)]
     assert [x.distance for x in rows] == sorted(x.distance for x in rows)
@@ -579,12 +634,12 @@ def test_ranking_ignores_input_order_and_breaks_ties_by_distance(data, seed, cou
     recs = trials(gens, results)
     if counts == "same":  # equal charges for both hypotheses: ties across hypotheses
         recs = _pad_charges(gens, recs)
-    want = [x.to_dict() for x in rank(gens, recs, SEL)]
+    want = [x.to_dict() for x in rank(gens, recs)]
     rng = random.Random(seed)
     shuffled, shuffled_recs = gens[:], recs[:]
     rng.shuffle(shuffled)
     rng.shuffle(shuffled_recs)
-    assert [x.to_dict() for x in rank(shuffled, shuffled_recs, SEL)] == want
+    assert [x.to_dict() for x in rank(shuffled, shuffled_recs)] == want
     eligible = [x for x in want if x["rank"] is not None]
     assert [x["rank"] for x in eligible] == list(range(1, len(eligible) + 1))
     assert all(not x["reasons"] for x in eligible) and all(x["reasons"] for x in want[len(eligible):])
@@ -639,7 +694,7 @@ def test_screen_generation_records_each_trial_and_reads_no_holdout(lake, snap, t
         assert r.correlation is not None and not r.correlation_applies  # 238 sessions < 250: absent comparison
         assert set(r.sub_metrics) == {"TOP1000", "TOP500"} and r.last_day <= date(2023, 12, 31)
     assert state.spent == 2 and [t.status for t in state.trials()] == ["done", "done"]
-    rows = rank([g], state.trials(), snap.selection)
+    rows = rank([g], state.trials())
     first_failed = [next(ln for ln in out.results[x.candidate.trial_key].lines if not ln.passed) for x in rows]
     assert [x.reasons[0] for x in rows] == [f"{ln.name}: {ln.message}" for ln in first_failed]
     assert all(ln.name == "weight_count" for ln in first_failed)  # truncation keeps each weight at 8%
@@ -656,7 +711,7 @@ def test_screen_generation_stops_at_the_budget(snap, tmp_path):
     state, g = _run(snap, tmp_path, budget=1), _snap_gen(snap)
     out = screen_generation(state, g, snap)
     assert list(out.results) == [g.candidates[0].trial_key] and "budget of 1" in out.stopped
-    rows = rank([g], state.trials(), snap.selection)
+    rows = rank([g], state.trials())
     assert [x.reasons for x in rows if x.candidate.variant == 1] == [("not screened",)]
     assert all(x.trial_count == 1 for x in rows)
 
@@ -678,6 +733,22 @@ def test_a_holdout_candidate_is_refused_before_anything_is_read(snap, monkeypatc
     for start, end in (("2024-01-01", "2024-02-16"), ("2014-01-01", "2024-02-16"), ("2013-06-01", "2014-06-30")):
         with pytest.raises(ValueError, match="screening reads only the selection window"):
             screen(replace(c, settings=replace(c.settings, startDate=start, endDate=end)), snap)
+
+
+@hyp_settings(max_examples=20, deadline=None, suppress_health_check=[HealthCheck.too_slow])
+@given(edit=st.sampled_from(("end", "start", "name")), days=st.integers(1, 800))
+@example(edit="end", days=366)  # review 2: the selection window widened through December 2024
+def test_screen_refuses_a_snapshot_whose_selection_window_is_not_the_fixed_one(snap, edit, days):
+    """A snapshot whose selection window was widened, moved or renamed is refused before anything is simulated."""
+    c = _snap_gen(snap, limit=1).candidates[0]
+    sel = snap.selection
+    other = {"end": replace(sel, end=sel.end + timedelta(days=days)),
+             "start": replace(sel, start=sel.start - timedelta(days=days)),
+             "name": replace(sel, name="holdout")}[edit]
+    with pytest.MonkeyPatch.context() as mp:
+        mp.setattr(SearchSnapshot, "simulate", lambda *a, **k: pytest.fail("simulated"))
+        with pytest.raises(ValueError, match="selection window only"):
+            screen(c, replace(snap, selection=other))
 
 
 P = _pnl(3.0, 11)  # every candidate's PnL in the pool tests below: identical screens must agree
@@ -735,8 +806,50 @@ def test_a_resumed_run_compares_every_screen_with_the_pool_it_started_with(snap,
         if fail_at > 3:  # the first screen was recorded before the pool changed: its view holds
             assert results[0].pool_view == view
             assert results[0].correlation.passed  # the members added later are not in the run's view
-        ranked_rows = rank([g], state.trials(), snap.selection)
+        ranked_rows = rank([g], state.trials())
         assert len(ranked_rows) == 3
+
+
+@hyp_settings(max_examples=20, deadline=None, suppress_health_check=[HealthCheck.too_slow])
+@given(change=st.sampled_from(("identical", "correlated", "one_value", "sharpe", "one_day_less")),
+       status=st.sampled_from(("pooled", "submitted")), day=st.integers(0, len(DAYS) - 1))
+@example(change="correlated", status="submitted", day=0)  # review 2: another pool's P000001, correlated with P
+@example(change="sharpe", status="pooled", day=0)  # the same PnL, a Sharpe 1e-9 higher
+def test_a_resumed_run_refuses_another_pools_data_under_the_same_ids(snap, change, status, day):
+    """A run screened against one pool, resumed against another whose member has the same id: refused before
+    anything is charged unless the member holds the same IS PnL and Sharpe, however small the difference; a screen
+    given that pool with the run's view is refused too."""
+    with tempfile.TemporaryDirectory() as tmp, pytest.MonkeyPatch.context() as mp:
+        root = Path(tmp)
+        mp.setattr(SearchSnapshot, "simulate", _fake_simulate())
+        base = _series(_pnl(2.0, 5))  # unrelated to P
+        first = Pool(root / "first")
+        pid = add_member(first, base, status=status)
+        screen_generation(_run(snap, root), _snap_gen(snap, limit=1), snap, first)
+        member, sharpe = base, 3.0
+        if change == "correlated":
+            member = _series(P)
+        elif change == "one_value":
+            values = base["pnl"].to_numpy().copy()
+            values[day] += 1.0
+            member = base.with_columns(pl.Series("pnl", values))
+        elif change == "sharpe":
+            sharpe = 3.0 + (day + 1) * 1e-9
+        elif change == "one_day_less":
+            member = base.filter(pl.col("date") != DAYS[day])
+        second = Pool(root / "second")
+        assert add_member(second, member, sharpe=sharpe, status=status) == pid
+        state = _run(snap, root)
+        if change == "identical":
+            out = screen_generation(state, _snap_gen(snap, limit=2), snap, second)
+            assert len(out.results) == 2 and len({r.pool_view for r in out.results.values()}) == 1
+            assert state.spent == 2
+        else:
+            with pytest.raises(IncompatibleCheckpoint, match="other pool data"):
+                screen_generation(state, _snap_gen(snap, limit=2), snap, second)
+            assert state.spent == 1  # nothing more was charged
+            with pytest.raises(PoolMismatch):
+                evaluate(sim(pnl=P), subs(3.0), pool=second, view=PoolView.of(first), cfg=CFG)
 
 
 def test_a_resumed_run_refuses_another_config_or_pool_setup(snap, tmp_path, monkeypatch):
