@@ -18,15 +18,19 @@ Per hypothesis:
    values of the expression should earn higher returns, else -1. Nothing a provider writes is trusted:
    ``parse_response`` checks the shape (raising ``InvalidResponse``), ``check_template`` the expressions.
 3. ``check_template``: at every grid window (once without ``WINDOW``), ``sim.expr.check_expression`` (syntax,
-   operators, fields, VECTOR use), at least one of the card's fields read, then a dry run through the DSL evaluator
-   on a small synthetic panel that must return the panel's shape with some finite value. Problems raise
-   ``InvalidCandidate`` with every message.
+   BRAIN syntax, operators from the parsed calls, fields, VECTOR use), at least one of the card's fields read, then
+   a dry run through the DSL evaluator on a small synthetic panel. The dry run must return the panel's shape with
+   some finite value, and no look-ahead: evaluated on the panel cut after an earlier session, the expression must
+   give exactly the values it gives on those sessions of the whole panel (a negative lookback or offset reads later
+   sessions and fails). Problems raise ``InvalidCandidate`` with every message.
 4. ``expand``: the grid points nearest-first from the base point (the base window, the run settings' decay and
    neutralization, which must be in the grid): by total index distance, then fewest neutralization steps, then
    fewest decay steps (so at equal distance a window move comes first), then smaller values. Each point is the
    template at that window under the run settings with that decay and neutralization. Duplicates (same trial key,
    e.g. every window of a template without ``WINDOW``) count once; the list stops at ``limit``, by default the
-   card's ``trial_cap`` and never above ``grid.cap`` (24). Truncation stays the run's.
+   card's ``trial_cap``, and never goes above ``MAX_CANDIDATES`` (24) or the grid's cap. A grid may only narrow the
+   approved values (``APPROVED_WINDOWS``, ``APPROVED_DECAYS``, ``APPROVED_NEUTRALIZATIONS``). Truncation stays the
+   run's.
 5. Each ``Candidate`` carries the provider's rationale and expected sign, the card's sign, the card's source as its
    attribution and the provider's name. ``generate_for_run`` saves the ``Generation`` with the run's records
    (``RunState.save_generation``) and, on a resumed run, returns the saved one without calling the provider.
@@ -57,11 +61,15 @@ from alphalab.search.run_state import (
     SnapshotRef,
     trial_key,
 )
-from alphalab.sim.engine import NEUTRALIZATIONS
 from alphalab.sim.expr import brain_operators, check_expression, prepare, referenced_fields
 from alphalab.sim.settings import SimSettings
 
 WINDOW = "WINDOW"  # the name a template writes where its main lookback goes
+# the approved variant grid (design spec 6.4 step 4) and its ceiling; a VariantGrid may only narrow these
+APPROVED_WINDOWS = (5, 20, 60, 120, 252)
+APPROVED_DECAYS = (0, 4, 8)
+APPROVED_NEUTRALIZATIONS = ("MARKET", "INDUSTRY", "SUBINDUSTRY")
+MAX_CANDIDATES = DEFAULT_TRIAL_CAP  # candidates per hypothesis, whatever the card's or the grid's cap (24)
 MAX_EXPRESSION_CHARS = 2000
 MAX_RATIONALE_CHARS = 2000
 FIELD_KINDS = ("MATRIX", "VECTOR", "GROUP")
@@ -69,6 +77,12 @@ RESPONSE_KEYS = ("expression", "window", "rationale", "expected_sign")
 _WINDOW = re.compile(rf"\b{WINDOW}\b")
 _DRY_COLUMNS = 6  # securities in the dry-run panel; GROUP codes 1, 2, 3 twice
 _DRY_PAD = 8  # sessions beyond the longest grid window
+
+
+def _dry_cuts(rows: int) -> tuple[int, ...]:
+    """Where the look-ahead check cuts the dry-run panel: after all but the last session, and halfway. A read k
+    sessions ahead (1 <= k < rows) changes session rows - 1 - k of the first cut from missing to a value."""
+    return (rows - 1, rows // 2)
 
 
 class GenerationError(Exception):
@@ -106,27 +120,28 @@ def uses_window(template: str) -> bool:
 
 @dataclass(frozen=True)
 class VariantGrid:
-    """The approved variant grid (design spec 6.4 step 4) and the cap on candidates per hypothesis. Windows and
-    decays strictly increase; neutralizations run coarse to fine, so neighbours in each tuple are adjacent."""
+    """The variant grid and the cap on candidates per hypothesis: by default the approved grid (design spec 6.4
+    step 4) and 24. A grid may narrow it, never widen it: each axis is a non-empty subsequence of the approved
+    values (so neighbours in each tuple are adjacent: windows and decays increase, neutralizations run coarse to
+    fine) and the cap is at most ``MAX_CANDIDATES``."""
 
-    windows: tuple[int, ...] = (5, 20, 60, 120, 252)
-    decays: tuple[int, ...] = (0, 4, 8)
-    neutralizations: tuple[str, ...] = ("MARKET", "INDUSTRY", "SUBINDUSTRY")
-    cap: int = DEFAULT_TRIAL_CAP
+    windows: tuple[int, ...] = APPROVED_WINDOWS
+    decays: tuple[int, ...] = APPROVED_DECAYS
+    neutralizations: tuple[str, ...] = APPROVED_NEUTRALIZATIONS
+    cap: int = MAX_CANDIDATES
 
     def __post_init__(self) -> None:
-        for name, low in (("windows", 1), ("decays", 0)):
+        for name, approved in (("windows", APPROVED_WINDOWS), ("decays", APPROVED_DECAYS),
+                               ("neutralizations", APPROVED_NEUTRALIZATIONS)):
             values = tuple(getattr(self, name))
             object.__setattr__(self, name, values)
-            if not values or any(isinstance(v, bool) or not isinstance(v, int) or v < low for v in values):
-                raise ValueError(f"grid {name} must be integers >= {low}, got {values!r}")
-            if any(a >= b for a, b in zip(values, values[1:])):
-                raise ValueError(f"grid {name} must strictly increase, got {values!r}")
-        neut = tuple(self.neutralizations)
-        object.__setattr__(self, "neutralizations", neut)
-        if not neut or len(set(neut)) != len(neut) or any(n not in NEUTRALIZATIONS for n in neut):
-            raise ValueError(f"grid neutralizations must be distinct values of {NEUTRALIZATIONS}, got {neut!r}")
+            ok = bool(values) and all(type(v) is type(approved[0]) and v in approved for v in values)
+            if not ok or any(approved.index(a) >= approved.index(b) for a, b in zip(values, values[1:])):
+                raise ValueError(f"grid {name} must be a non-empty subsequence of the approved {approved}, "
+                                 f"got {values!r}")
         _positive_int("grid cap", self.cap)
+        if self.cap > MAX_CANDIDATES:
+            raise ValueError(f"grid cap must be at most {MAX_CANDIDATES}, got {self.cap}")
 
     @property
     def size(self) -> int:
@@ -314,8 +329,8 @@ class Response:
 
 
 def parse_response(raw: Mapping[str, Any] | str, grid: VariantGrid) -> Response:
-    """The provider's answer, checked against ``response_schema(grid)``; raises ``InvalidResponse``. A window given
-    for a template without ``WINDOW`` is dropped."""
+    """The provider's answer, checked against ``response_schema(grid)``; raises ``InvalidResponse``. The window is
+    checked as given; a valid window for a template without ``WINDOW`` is then dropped."""
     if isinstance(raw, str):
         try:
             raw = json.loads(raw)
@@ -336,15 +351,15 @@ def parse_response(raw: Mapping[str, Any] | str, grid: VariantGrid) -> Response:
             raise InvalidResponse(f"{key} is longer than {limit} characters")
         texts[key] = value.strip()
     sign = raw["expected_sign"]
-    if isinstance(sign, bool) or sign not in (1, -1):
+    if type(sign) is not int or sign not in (1, -1):
         raise InvalidResponse(f"expected_sign must be 1 or -1, got {sign!r}")
     window = raw["window"]
+    if window is not None and (type(window) is not int or window not in grid.windows):
+        raise InvalidResponse(f"window must be null or one of {list(grid.windows)}, got {window!r}")
     if not uses_window(texts["expression"]):
         window = None
     elif window is None:
         raise InvalidResponse(f"the expression uses {WINDOW} but window is null")
-    elif isinstance(window, bool) or window not in grid.windows:
-        raise InvalidResponse(f"window must be one of {list(grid.windows)}, got {window!r}")
     return Response(texts["expression"], window, texts["rationale"], int(sign))
 
 
@@ -365,18 +380,36 @@ def _dry_panel(fields: Sequence[FieldInfo], rows: int) -> dict[str, pl.DataFrame
     return out
 
 
+def _values(out: pl.DataFrame) -> np.ndarray:
+    return out.drop("date").cast(pl.Float64, strict=False).to_numpy()
+
+
+def same_values(a: np.ndarray, b: np.ndarray) -> bool:
+    """Same shape, same missing cells, and the other cells equal up to float rounding."""
+    if a.shape != b.shape:
+        return False
+    na, nb = np.isnan(a), np.isnan(b)
+    return bool((na == nb).all() and np.allclose(a[~na], b[~nb], rtol=1e-9, atol=1e-12))
+
+
 def _dry_run(expr: str, fields: Sequence[FieldInfo], rows: int) -> str | None:
-    """Evaluate through the DSL on a synthetic panel; the problem, or None."""
+    """Evaluate through the DSL on a synthetic panel, whole and cut after earlier sessions; the problem, or None."""
     panel = _dry_panel(fields, rows)
+    src = prepare(expr)
     try:
-        out = _evaluate(prepare(expr), dict(panel), ops=dsl_operators).data
+        out = _evaluate(src, dict(panel), ops=dsl_operators).data
+        if out.height != rows or out.columns != ["date", *(str(j) for j in range(_DRY_COLUMNS))]:
+            return f"dry run returned shape {out.shape}, not the panel's ({rows}, {_DRY_COLUMNS + 1})"
+        whole = _values(out)
+        if not np.isfinite(whole).any():
+            return "dry run returned no finite value"
+        for cut in _dry_cuts(rows):
+            part = _values(_evaluate(src, {k: v.head(cut) for k, v in panel.items()}, ops=dsl_operators).data)
+            if not same_values(part, whole[:cut]):
+                return (f"reads later sessions (look-ahead): its values on the first {cut} sessions change when "
+                        f"later sessions are added; a negative lookback or offset does this")
     except Exception as e:  # the evaluator and operators raise many types; any of them means "not runnable"
         return f"dry run failed: {type(e).__name__}: {e}"
-    if out.height != rows or out.columns != ["date", *(str(j) for j in range(_DRY_COLUMNS))]:
-        return f"dry run returned shape {out.shape}, not the panel's ({rows}, {_DRY_COLUMNS + 1})"
-    values = out.drop("date").cast(pl.Float64, strict=False).to_numpy()
-    if not np.isfinite(values).any():
-        return "dry run returned no finite value"
     return None
 
 
@@ -442,8 +475,8 @@ def expand(
     limit: int | None = None,
 ) -> list[tuple[str, int | None, SimSettings, str]]:
     """(expression, window, settings, trial key) for the base and its variants, nearest-first, distinct trial keys,
-    at most ``limit`` (default ``min(grid.cap, hypothesis.trial_cap)``, which also bounds it)."""
-    cap = min(grid.cap, hypothesis.trial_cap)
+    at most ``limit`` (default ``min(MAX_CANDIDATES, grid.cap, hypothesis.trial_cap)``, which also bounds it)."""
+    cap = min(MAX_CANDIDATES, grid.cap, hypothesis.trial_cap)
     if limit is None:
         limit = cap
     _positive_int("limit", limit)

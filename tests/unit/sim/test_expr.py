@@ -5,11 +5,15 @@ from datetime import date, timedelta
 import numpy as np
 import polars as pl
 import pytest
+from hypothesis import given
+from hypothesis import settings as hyp_settings
+from hypothesis import strategies as st
 
-from alphalab.dsl import compute, operators
+from alphalab.dsl import AlphaParseError, compute, operators
 from alphalab.sim.expr import (
     BRAIN_TO_LOCAL,
     brain_operators,
+    called_operators,
     check_expression,
     non_brain_syntax,
     prepare,
@@ -153,3 +157,33 @@ def test_check_expression_reports_each_failed_check_in_order():
     assert check_expression("ts_std_dev(close, 5)", KNOWN, BRAIN_OPS) == []
     assert check_expression("ts_std(close, 5)", KNOWN, DSL_OPS) == []  # local names allow both spellings
     assert check_expression("vec_avg(vv)", {"vv"}, BRAIN_OPS, {"vv"}) == []
+
+
+_SPELLINGS = ("{op}(syn_a, 5)", "({op})(syn_a, 5)", "(({op}))(syn_a, 5)", "{op} (syn_a, 5)", "({op}\n(syn_a, 5))",
+              "{op}(\n  syn_a, 5)", "rank({op}(syn_a, 5))", "x = ({op})(syn_a, 5); rank(x)",
+              "rank(syn_a) + 2 * ({op})(syn_a, 5)")
+_NAMES = ("rank", "ts_mean", "ts_sum", "ts_std_dev", "ts_std", "zscore", "scale", "made_up_op")
+
+
+@hyp_settings(max_examples=200, deadline=None)
+@given(op=st.sampled_from(_NAMES), spelling=st.sampled_from(_SPELLINGS),
+       allowed=st.sets(st.sampled_from(("ts_mean", "ts_sum", "ts_std_dev", "zscore", "scale"))))
+def test_property_every_spelling_of_a_call_is_checked_against_the_allowlist(op, spelling, allowed):
+    allowed = allowed | {"rank"}
+    expr = spelling.format(op=op)
+    assert op in called_operators(expr)
+    assert (op in unsupported_operators(expr, allowed)) == (op not in allowed and BRAIN_TO_LOCAL.get(op) not in allowed)
+    assert (op in unsupported_operators(expr, set(DSL_OPS))) == (op == "made_up_op")
+
+
+def test_called_operators_reads_keyword_operators_and_non_name_callees():
+    assert called_operators("rank\n(syn_a, 5)") == []  # two statements (a name, a tuple), not a call
+    assert check_expression("rank\n(syn_a, 5)", {"syn_a"}, BRAIN_OPS) == [
+        "not BRAIN syntax: Tuple", "unknown field(s): rank"]
+    assert called_operators("and(a, not(b)) + or (c, d)") == ["and", "not", "or"]
+    assert unsupported_operators("and(a, b)", {"rank"}) == ["and"]
+    assert unsupported_operators("and_(a, b)", BRAIN_OPS) == ["and_"]  # the local alias is not a BRAIN name
+    assert unsupported_operators("and(a, not(b))", BRAIN_OPS) == []
+    assert called_operators("ops.rank(a) + (rank)(b)") == ["ops.rank", "rank"]
+    with pytest.raises(AlphaParseError):
+        called_operators("rank(a")

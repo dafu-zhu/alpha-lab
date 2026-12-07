@@ -39,6 +39,7 @@ dev = [
     "jupyter>=1.1.1",
     "nbconvert>=7.17.0",
     "ipykernel>=7.2.0",
+    "hypothesis>=6.170.32",
 ]
 
 [tool.coverage.run]

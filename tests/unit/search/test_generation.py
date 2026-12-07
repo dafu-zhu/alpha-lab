@@ -5,11 +5,22 @@ from __future__ import annotations
 
 import json
 from dataclasses import replace
+from datetime import date, timedelta
 from itertools import product
 
+import numpy as np
+import polars as pl
 import pytest
+from hypothesis import HealthCheck, given
+from hypothesis import settings as hyp_settings
+from hypothesis import strategies as st
 
+from alphalab.dsl import compute
 from alphalab.search.generation import (
+    APPROVED_DECAYS,
+    APPROVED_NEUTRALIZATIONS,
+    APPROVED_WINDOWS,
+    MAX_CANDIDATES,
     MAX_EXPRESSION_CHARS,
     SEED_IDEAS,
     WINDOW,
@@ -43,7 +54,7 @@ from alphalab.search.run_state import (
     SnapshotRef,
     trial_key,
 )
-from alphalab.sim.expr import check_expression
+from alphalab.sim.expr import check_expression, prepare
 from alphalab.sim.settings import SimSettings
 
 BASE = SimSettings(decay=0, neutralization="MARKET", truncation=0.05, startDate="2014-01-01", endDate="2023-12-31")
@@ -58,6 +69,7 @@ CATALOG = {
 TEMPLATE = "-rank(ts_sum(syn_ret, WINDOW))"
 GOOD = {"expression": TEMPLATE, "window": 5, "rationale": "Sells recent winners, buys recent losers.",
         "expected_sign": 1}
+PROPERTY = hyp_settings(max_examples=60, deadline=None, suppress_health_check=[HealthCheck.too_slow])
 
 
 def _hyp(hid: str = "H1", **kw) -> Hypothesis:
@@ -190,12 +202,38 @@ def test_parse_response_accepts_a_mapping_or_its_json_text():
     ({**GOOD, "expected_sign": True}, "expected_sign"),
     ({**GOOD, "expected_sign": 0}, "expected_sign"),
     ({**GOOD, "window": None}, "window is null"),
-    ({**GOOD, "window": 10}, "window must be one of"),
-    ({**GOOD, "window": True}, "window must be one of"),
+    ({**GOOD, "window": 10}, "window must be null or one of"),
+    ({**GOOD, "window": True}, "window must be null or one of"),
+    ({**GOOD, "window": 5.0}, "window must be null or one of"),
+    ({**GOOD, "expression": "rank(syn_ret)", "window": "out-of-schema"}, "window must be null or one of"),
 ])
 def test_parse_response_refuses_anything_off_schema(raw, match):
     with pytest.raises(InvalidResponse, match=match):
         parse_response(raw, GRID)
+
+
+_BAD_WINDOWS = st.one_of(
+    st.integers().filter(lambda w: w not in APPROVED_WINDOWS), st.floats(allow_nan=True), st.text(max_size=8),
+    st.booleans(), st.lists(st.integers(), max_size=3), st.dictionaries(st.text(max_size=3), st.integers(), max_size=2),
+    st.sampled_from([5.0, 20.0, "5", "20", [5]]))
+
+
+@PROPERTY
+@given(window=_BAD_WINDOWS, template=st.sampled_from([TEMPLATE, "rank(syn_ret)", "x = ts_delta(syn_ret, 3); rank(x)"]))
+def test_property_an_off_schema_window_is_refused_with_or_without_the_placeholder(window, template):
+    with pytest.raises(InvalidResponse, match="window must be null or one of"):
+        parse_response({**GOOD, "expression": template, "window": window}, GRID)
+
+
+@PROPERTY
+@given(window=st.sampled_from([*APPROVED_WINDOWS, None]), with_placeholder=st.booleans())
+def test_property_a_valid_window_is_kept_only_with_the_placeholder(window, with_placeholder):
+    raw = {**GOOD, "expression": TEMPLATE if with_placeholder else "rank(syn_ret)", "window": window}
+    if with_placeholder and window is None:
+        with pytest.raises(InvalidResponse, match="window is null"):
+            parse_response(raw, GRID)
+    else:
+        assert parse_response(raw, GRID).window == (window if with_placeholder else None)
 
 
 # -- checking the expression -----------------------------------------------------------------------------------------
@@ -218,13 +256,97 @@ def test_check_template_passes_good_expressions():
     ("rank(syn_grp)", "reads none of hypothesis H1's fields"),
     ("ts_mean(syn_ret, WINDOW, 3)", "dry run failed: TypeError"),
     ("rank(log(-syn_ret))", "no finite value"),
+    ("ts_delay(syn_ret, -WINDOW)", "reads later sessions"),
+    ("ts_delta(syn_ret, -WINDOW)", "reads later sessions"),
+    ("kth_element(syn_ret, WINDOW, -1)", "reads later sessions"),
+    ("rank(syn_ret + ts_delay(syn_ret, WINDOW - 300))", "reads later sessions"),  # negative after arithmetic
 ])
 def test_check_template_refuses_with_a_reason(template, match):
     req = _request(extra_fields=("syn_grp", "syn_vec"))
     with pytest.raises(InvalidCandidate, match=match) as e:
         check_template(template, req)
-    if WINDOW in template and "WINDOW_2" not in template and "syntax" not in match:
+    if WINDOW in template and "WINDOW_2" not in template and "syntax" not in match and "300" not in template:
         assert [p.split(":")[0] for p in e.value.problems] == [f"{WINDOW}={w}" for w in GRID.windows]
+
+
+def test_a_parenthesized_callee_is_checked_against_the_operator_list():
+    req = _request(operators={"rank"})
+    with pytest.raises(InvalidCandidate, match="unsupported operator\\(s\\): ts_mean"):
+        check_template("(ts_mean)(syn_ret, WINDOW)", req)
+    with pytest.raises(InvalidCandidate, match="unsupported operator\\(s\\): ts_mean"):
+        generate(req, FakeProvider({**GOOD, "expression": "(ts_mean)(syn_ret, WINDOW)"}), BASE, SNAP)
+
+
+def _offset_spelling(offset: int, b: int, arithmetic: bool) -> str:
+    return f"({offset + b} - {b})" if arithmetic else str(offset)
+
+
+@PROPERTY
+@given(op=st.sampled_from(["ts_delay", "ts_delta"]), offset=st.integers(-300, 250), b=st.integers(0, 40),
+       arithmetic=st.booleans())
+def test_property_a_forward_offset_is_refused_and_a_lookback_is_kept(op, offset, b, arithmetic):
+    """Any offset, written or computed: a read of later sessions never passes, a read of past ones does."""
+    template = f"syn_ret + {op}(syn_ret, {_offset_spelling(offset, b, arithmetic)})"
+    if offset < 0:
+        with pytest.raises(InvalidCandidate, match="reads later sessions|no finite value"):
+            check_template(template, _request())
+    else:
+        check_template(template, _request())
+
+
+@PROPERTY
+@given(k=st.integers(-30, 30), d=st.integers(1, 30))
+def test_property_kth_element_ahead_is_refused(k, d):
+    template = f"syn_ret + kth_element(syn_ret, {d}, {k})"
+    if k < 0:
+        with pytest.raises(InvalidCandidate, match="reads later sessions"):
+            check_template(template, _request())
+    else:
+        check_template(template, _request())
+
+
+def _expressions() -> st.SearchStrategy[str]:
+    look, off = st.integers(2, 9), st.integers(-6, 6)
+
+    def extend(inner):
+        return st.one_of(
+            st.builds("rank({})".format, inner),
+            st.builds("(-{})".format, inner),
+            st.builds("ts_delay({}, {})".format, inner, off),
+            st.builds("ts_delta({}, {})".format, inner, off),
+            st.builds("kth_element({}, {}, {})".format, inner, look, off),
+            st.builds("ts_mean({}, {})".format, inner, look),
+            st.builds("ts_rank({}, {})".format, inner, look),
+            st.builds("({} + {})".format, inner, inner),
+            st.builds("ts_corr({}, {}, {})".format, inner, inner, look),
+        )
+
+    return st.recursive(st.sampled_from(["syn_ret", "syn_px"]), extend, max_leaves=4)
+
+
+def _independent_panel(rows: int, seed: int) -> dict[str, pl.DataFrame]:
+    rng = np.random.default_rng(seed)
+    dates = [date(2010, 1, 4) + timedelta(days=i) for i in range(rows)]
+    return {f: pl.DataFrame({"date": dates, **{c: rng.normal(1.0, 0.3, rows) for c in ("a", "b", "c", "d")}})
+            for f in ("syn_ret", "syn_px")}
+
+
+@hyp_settings(max_examples=80, deadline=None, suppress_health_check=[HealthCheck.too_slow])
+@given(expr=_expressions())
+def test_property_an_accepted_expression_never_reads_later_sessions(expr):
+    """Whatever passes the checks gives, on another panel (other length, values and cut points), the same values on
+    earlier sessions whether or not later sessions exist."""
+    try:
+        check_template(expr, _request(extra_fields=("syn_px",)))
+    except InvalidCandidate:
+        return
+    rows = 97
+    panel = _independent_panel(rows, seed=11)
+    whole = compute(prepare(expr), **panel).drop("date").to_numpy().astype(float)
+    for cut in (rows - 1, rows - 5, 40):
+        part = compute(prepare(expr), **{k: v.head(cut) for k, v in panel.items()})
+        np.testing.assert_allclose(part.drop("date").to_numpy().astype(float), whole[:cut], rtol=1e-9, atol=1e-12,
+                                   equal_nan=True, err_msg=expr)
 
 
 # -- variants ----------------------------------------------------------------------------------------------------
@@ -244,13 +366,57 @@ def test_grid_points_start_at_the_base_and_move_one_step_at_a_time():
 
 
 @pytest.mark.parametrize("kw, match", [
-    (dict(windows=(20, 5)), "strictly increase"), (dict(windows=()), "integers"), (dict(decays=(-1, 0)), ">= 0"),
-    (dict(neutralizations=("MARKET", "MARKET")), "distinct"), (dict(neutralizations=("COUNTRY",)), "distinct"),
-    (dict(cap=0), "cap"),
+    (dict(windows=(20, 5)), "subsequence"), (dict(windows=()), "subsequence"), (dict(windows=(5, 6)), "subsequence"),
+    (dict(decays=(-1, 0)), "subsequence"), (dict(decays=(0.0,)), "subsequence"),
+    (dict(neutralizations=("MARKET", "MARKET")), "subsequence"), (dict(neutralizations=("SECTOR",)), "subsequence"),
+    (dict(neutralizations=("INDUSTRY", "MARKET")), "subsequence"), (dict(cap=0), "positive"),
+    (dict(cap=25), "at most 24"),
 ])
-def test_grid_refuses_bad_axes(kw, match):
+def test_grid_refuses_anything_beyond_the_approved_grid(kw, match):
     with pytest.raises(ValueError, match=match):
         VariantGrid(**kw)
+
+
+@PROPERTY
+@given(axis=st.sampled_from(["windows", "decays", "neutralizations"]), data=st.data())
+def test_property_a_grid_value_outside_the_approved_grid_is_refused(axis, data):
+    approved = {"windows": APPROVED_WINDOWS, "decays": APPROVED_DECAYS,
+                "neutralizations": APPROVED_NEUTRALIZATIONS}[axis]
+    other = st.text(max_size=12) if axis == "neutralizations" else st.integers(-10, 400)
+    bad = data.draw(other.filter(lambda v: v not in approved))
+    values = data.draw(st.permutations([*approved[:2], bad]))
+    with pytest.raises(ValueError, match="subsequence"):
+        VariantGrid(**{axis: tuple(values)})
+
+
+@PROPERTY
+@given(cap=st.integers(MAX_CANDIDATES + 1, 10_000))
+def test_property_a_grid_cap_above_24_is_refused(cap):
+    with pytest.raises(ValueError, match="at most 24"):
+        VariantGrid(cap=cap)
+
+
+def _subsequence(values: tuple) -> st.SearchStrategy[tuple]:
+    return st.lists(st.sampled_from(values), min_size=1, unique=True).map(lambda v: tuple(sorted(v, key=values.index)))
+
+
+@hyp_settings(max_examples=150, deadline=None)
+@given(windows=_subsequence(APPROVED_WINDOWS), decays=_subsequence(APPROVED_DECAYS),
+       neuts=_subsequence(APPROVED_NEUTRALIZATIONS), cap=st.integers(1, MAX_CANDIDATES), card_cap=st.integers(1, 100),
+       with_placeholder=st.booleans(), data=st.data())
+def test_property_every_candidate_is_in_the_approved_grid_and_under_both_caps(windows, decays, neuts, cap, card_cap,
+                                                                             with_placeholder, data):
+    grid = VariantGrid(windows, decays, neuts, cap)
+    base_w, d, n = (data.draw(st.sampled_from(v)) for v in (windows, decays, neuts))
+    template = TEMPLATE if with_placeholder else "rank(syn_ret)"
+    out = expand(template, base_w, _hyp(trial_cap=card_cap), replace(BASE, decay=d, neutralization=n), SNAP, grid)
+    distinct = (len(windows) if with_placeholder else 1) * len(decays) * len(neuts)
+    assert len(out) == min(cap, card_cap, MAX_CANDIDATES, distinct)
+    assert len({k for *_, k in out}) == len(out)
+    for _, w, s, _ in out:
+        assert (w in windows and w in APPROVED_WINDOWS) if with_placeholder else w is None
+        assert s.decay in decays and s.decay in APPROVED_DECAYS
+        assert s.neutralization in neuts and s.neutralization in APPROVED_NEUTRALIZATIONS
 
 
 @pytest.mark.parametrize("template", [TEMPLATE, "rank(syn_ret)"])
@@ -281,11 +447,11 @@ def test_expand_is_bounded_distinct_nearest_first_and_deterministic_from_every_b
             assert expand(template, w, h, settings, SNAP, GRID, limit) == full[:limit]
 
 
-def test_expand_covers_the_whole_grid_once_when_the_cap_allows():
-    big = VariantGrid(cap=45)
-    out = expand(TEMPLATE, 60, _hyp(trial_cap=45), BASE, SNAP, big)
-    assert {(w, s.decay, s.neutralization) for _, w, s, _ in out} == set(product(big.windows, big.decays,
-                                                                               big.neutralizations))
+def test_a_card_cap_above_24_still_yields_at_most_24():
+    gen = generate(_request(_hyp(trial_cap=45)), FakeProvider(GOOD), BASE, SNAP)
+    assert len(gen.candidates) == MAX_CANDIDATES == 24
+    with pytest.raises(ValueError, match="above"):
+        expand(TEMPLATE, 20, _hyp(trial_cap=45), BASE, SNAP, GRID, limit=25)
 
 
 def test_expand_keeps_every_adjacent_neighbour_of_the_base_within_the_cap():

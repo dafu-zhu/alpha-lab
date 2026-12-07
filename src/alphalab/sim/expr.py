@@ -52,16 +52,36 @@ def variable_names(expr: str) -> set[str]:
     return {n.id for n in names if isinstance(n.ctx, ast.Load) and id(n) not in calls and n.id not in assigned}
 
 
-def unsupported_operators(expr: str, allowed: set[str]) -> list[str]:
-    """Called names, as written, that are neither in ``allowed`` nor map into it via ``BRAIN_TO_LOCAL``.
+_KEYWORD_OPERATORS = frozenset({"and", "or", "not"})  # Python keywords BRAIN calls as operators
+_KEYWORD_MARK = "__brain_keyword_"
 
-    Order of first appearance, without duplicates.
-    """
+
+def called_operators(expr: str) -> list[str]:
+    """Every callee in the parsed expression, as written (BRAIN or local spelling), in source order, without
+    duplicates. Parsed, not pattern-matched, so every spelling of a call counts (``(rank)(x)``, ``rank\\n(x)``); a
+    callee that is not a plain name is given as its source text. Raises ``AlphaParseError`` on a syntax error."""
+    src = textwrap.dedent(expr).strip()
+    src = _CALL.sub(lambda m: _KEYWORD_MARK + m.group(1) if m.group(1) in _KEYWORD_OPERATORS else m.group(1), src)
+    try:
+        tree = ast.parse(src, mode="exec")
+    except SyntaxError as e:
+        raise AlphaParseError(f"Invalid expression syntax: {e}") from e
+    calls = sorted((n.func for n in ast.walk(tree) if isinstance(n, ast.Call)),
+                   key=lambda f: (f.lineno, f.col_offset))
     out: list[str] = []
-    for name in _CALL.findall(expr):
-        if name not in allowed and BRAIN_TO_LOCAL.get(name) not in allowed and name not in out:
+    for f in calls:
+        name = f.id.removeprefix(_KEYWORD_MARK) if isinstance(f, ast.Name) else ast.unparse(f)
+        if name not in out:
             out.append(name)
     return out
+
+
+def unsupported_operators(expr: str, allowed: set[str]) -> list[str]:
+    """Callees (``called_operators``) that are neither in ``allowed`` nor map into it via ``BRAIN_TO_LOCAL``.
+
+    Order of first appearance, without duplicates. Raises ``AlphaParseError`` on a syntax error.
+    """
+    return [n for n in called_operators(expr) if n not in allowed and BRAIN_TO_LOCAL.get(n) not in allowed]
 
 
 VECTOR_OPERATORS = frozenset({"vec_avg", "vec_sum"})
