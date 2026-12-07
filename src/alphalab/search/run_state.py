@@ -30,7 +30,8 @@ never stopped.
 
 Generations: the candidates a provider proposed for a hypothesis (``alphalab.search.generation``) are saved once per
 (hypothesis, attempt) with ``save_generation``, so a resumed run reuses them instead of asking the provider again.
-A generation charges nothing; its candidates are charged when claimed as trials.
+A generation charges nothing; its candidates are charged when claimed as trials. Each call to a provider, answered or
+not, is appended to the provider log (``record_provider_call``); it charges nothing either.
 
 Layout: ``<root>/<run_id>/run.db`` (SQLite).
 
@@ -42,6 +43,10 @@ Layout: ``<root>/<run_id>/run.db`` (SQLite).
 - Table ``generations``: (``hypothesis_id``, ``attempt``) PRIMARY KEY (attempt 0 is the base generation, then the
   revisions), ``provider``, ``record`` (JSON, the generator's), ``created_at``. Added after format 1 shipped; it
   is created on open, so a format-1 folder written before it reads as having no generations.
+- Table ``provider_calls``: ``seq`` INTEGER PRIMARY KEY, ``hypothesis_id``, ``attempt``, ``provider``, ``outcome``,
+  ``detail`` (JSON), ``created_at``. The log of every call to a generation provider and of a stop when no provider
+  could answer (``alphalab.search.providers``): who was asked, what came of it, the usage windows the provider
+  reported and the gate after the call. Added like ``generations``.
 
 Timestamps are ISO-8601 UTC text.
 """
@@ -101,6 +106,15 @@ CREATE TABLE IF NOT EXISTS generations (
     record TEXT NOT NULL,
     created_at TEXT NOT NULL,
     PRIMARY KEY (hypothesis_id, attempt)
+);
+CREATE TABLE IF NOT EXISTS provider_calls (
+    seq INTEGER PRIMARY KEY,
+    hypothesis_id TEXT NOT NULL,
+    attempt INTEGER NOT NULL,
+    provider TEXT NOT NULL,
+    outcome TEXT NOT NULL,
+    detail TEXT NOT NULL,
+    created_at TEXT NOT NULL
 );
 """
 
@@ -578,6 +592,40 @@ class RunState:
         return sorted(out, key=lambda g: (order.get(g["hypothesis_id"], len(order)), g["hypothesis_id"],
                                           g["attempt"]))
 
+    # -- provider log ------------------------------------------------------------------------------------------------
+
+    def record_provider_call(self, hypothesis_id: str, attempt: int, provider: str, outcome: str,
+                             detail: Mapping[str, Any] | None = None) -> int:
+        """Append a call to a generation provider for generation ``attempt`` of ``hypothesis_id`` to the run's
+        provider log: the provider's name, the ``outcome`` (a short word such as ``accepted`` or ``limit``) and a
+        JSON-serializable ``detail``. Returns its ``seq``. Kept on a finished run too: a call that was made is
+        logged."""
+        self.config.hypothesis(hypothesis_id)
+        if isinstance(attempt, bool) or not isinstance(attempt, int) or attempt < 0:
+            raise ValueError(f"attempt must be a non-negative integer, got {attempt!r}")
+        for kind, value in (("provider", provider), ("outcome", outcome)):
+            if not isinstance(value, str) or not value.strip():
+                raise ValueError(f"{kind} is empty")
+        body = _canon(dict(detail or {}))
+        with self._tx() as c:
+            now = _now()
+            seq = c.execute("INSERT INTO provider_calls (hypothesis_id, attempt, provider, outcome, detail, created_at)"
+                            " VALUES (?,?,?,?,?,?)", (hypothesis_id, attempt, provider, outcome, body, now)).lastrowid
+            c.execute("UPDATE run SET updated_at=?", (now,))
+        return seq
+
+    def provider_calls(self, provider: str | None = None) -> list[dict]:
+        """The provider log in order: ``seq``, ``hypothesis_id``, ``attempt``, ``provider``, ``outcome``, ``detail``,
+        ``created_at``; only ``provider``'s entries when given."""
+        with closing(self._connect()) as c:
+            if provider is None:
+                rows = c.execute("SELECT * FROM provider_calls ORDER BY seq").fetchall()
+            else:
+                rows = c.execute("SELECT * FROM provider_calls WHERE provider=? ORDER BY seq", (provider,)).fetchall()
+        return [{"seq": r["seq"], "hypothesis_id": r["hypothesis_id"], "attempt": r["attempt"],
+                 "provider": r["provider"], "outcome": r["outcome"], "detail": json.loads(r["detail"]),
+                 "created_at": r["created_at"]} for r in rows]
+
     # -- run -----------------------------------------------------------------------------------------------------
 
     def _run_row(self) -> sqlite3.Row:
@@ -616,7 +664,8 @@ class RunState:
             c.execute("UPDATE run SET status='finished', updated_at=?", (_now(),))
 
     def summary(self) -> dict:
-        """Counts for a progress line or report: status, budget use, trials by status, charges per hypothesis."""
+        """Counts for a progress line or report: status, budget use, trials by status, charges per hypothesis,
+        provider log entries by provider and outcome."""
         run = self._run_row()
         trials = self.trials()
         by_status: dict[str, int] = {}
@@ -624,11 +673,16 @@ class RunState:
         for t in trials:
             by_status[t.status] = by_status.get(t.status, 0) + 1
             charged[t.hypothesis_id] += 1
+        providers: dict[str, dict[str, int]] = {}
+        for call in self.provider_calls():
+            outcomes = providers.setdefault(call["provider"], {})
+            outcomes[call["outcome"]] = outcomes.get(call["outcome"], 0) + 1
         return {"run_id": self.config.run_id, "status": run["status"], "resumes": run["resumes"],
                 "snapshot_id": self.config.snapshot.snapshot_id, "budget": self.config.budget,
                 "spent": len(trials), "remaining": self.config.budget - len(trials), "trials": by_status,
                 "hypotheses": {h.hypothesis_id: {"charged": charged[h.hypothesis_id], "cap": h.trial_cap}
-                               for h in self.config.hypotheses}}
+                               for h in self.config.hypotheses},
+                "providers": providers}
 
     def backup(self, client: Any) -> str:
         """Upload a consistent copy of ``run.db`` to ``alphalab/search/runs/<run_id>/run.db`` in the private bucket
