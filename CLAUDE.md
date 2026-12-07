@@ -50,8 +50,12 @@ It applies to every agent (Claude Code, Codex, Antigravity, Cursor), interactive
    count, so one compute job may run beside it when `ssh server free -m` shows 3.5 GB available);
    on the PC, work on small samples only. If one of our own rules makes a task wait more than an
    hour while others wait on it, ask the user with a card (what it waits for, how long, whether
-   to relax the rule) instead of stopping with "no action needed". If `gh` ever says "not logged
-   in", wait a minute and retry; never ask the user to log in or merge on GitHub.
+   to relax the rule) instead of stopping with "no action needed". GitHub goes through
+   Paperclip's own `gh` and `git` (the Paperclip GitHub connection): in bash just run them; in
+   PowerShell (Codex) call `node "$env:PAPERCLIP_GITHUB_LAUNCHER_DIR/gh" ...` and
+   `node "$env:PAPERCLIP_GITHUB_LAUNCHER_DIR/git" push ...` for anything that talks to GitHub.
+   Never borrow another login; if GitHub still refuses, say so and stop. Never ask the user to
+   log in or merge on GitHub.
 9. **When a task can't be done as written, ask; don't dig.** If a rule, a check or a missing input
    makes the task impossible or much bigger than its success criteria, stop after one short
    write-up and ask the user with a card: what blocks it in plain words, why, two or three options
