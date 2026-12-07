@@ -15,18 +15,21 @@ and the simulator for one search run, and refuses (``SnapshotError``) a snapshot
   ``holdout_problems`` (no holdout run at all) and ``holdout_gaps`` (search fields a holdout run cannot read).
 - **Fields.** The search fields are the public ``pv1`` price, volume and group fields plus the fields of the other
   ``DATASETS`` (fundamental6, fundamental2) that the field map marks replicated or approximated, less ``EXCLUDED``
-  (found by hand, ENG-251) and less any field missing a year file in a year from the selection warm-up through the
-  selection window (a discontinued source item). ``excluded`` gives every other known field with the reason; a
-  search field missing a holdout year is in ``holdout_gaps``. Every ``pv1`` field, the simulator's internal inputs
-  included, must have every year file of the selection years, else the snapshot is refused; one missing a holdout
-  year is a holdout problem.
+  (found by hand, ENG-251; a ``pv1`` field may be one) and less any field missing a year file in a year from the
+  selection warm-up through the selection window (a discontinued source item). ``excluded`` gives every other known
+  field with the reason; a search field missing a holdout year is in ``holdout_gaps``. Every ``pv1`` field, the
+  simulator's internal inputs and the excluded ones included, must have every year file of the selection years, else
+  the snapshot is refused; one missing a holdout year is a holdout problem.
 - **Prices.** ``conventions.price_adjustment`` must be ``raw``. Back-adjusted levels are anchored at the store's
   last session, so a split or dividend in the holdout would rescale every earlier price and change selection
   results: the selection window would see holdout data.
 - **Universes.** ``UNIVERSES`` (TOP3000, and the TOP1000 and TOP500 sub-universes of the consultant tests) must
   have a member file for every selection year, built under ``conventions.universe_rule``, and members on the first
   and the last session of the selection window, else the snapshot is refused; the same for the holdout is a holdout
-  problem.
+  problem. The rule is checked only on the years a run reads (selection: its warm-up's year through its last
+  session's; holdout: the same for it), so a year file before the warm-up or after the holdout never refuses it. A
+  universe list must start with TOP3000 (case aside): every window takes its securities from TOP3000, so another
+  list is refused before anything is read.
 - **Identity.** ``snapshot_id`` is a name (1-128 letters, digits, ``.``, ``_``, ``-``). ``inputs`` maps every
   field and internal input, each universe (``universe:<NAME>``), the calendar and the conventions to a fingerprint
   of what a selection run reads: the year files of the selection years (S3 ETags; a hash of local-only files) and
@@ -71,7 +74,8 @@ from alphalab.sim.store import FeatureStore
 SELECTION_START, SELECTION_END = date(2014, 1, 1), date(2023, 12, 31)
 HOLDOUT_START = date(2024, 1, 1)
 DATASETS = ("pv1", "fundamental6", "fundamental2")
-UNIVERSES = ("TOP3000", "TOP1000", "TOP500")  # the search universe first, then the sub-universe checks
+SEARCH_UNIVERSE = "TOP3000"  # FeatureStore takes every window's securities (its columns) from it
+UNIVERSES = (SEARCH_UNIVERSE, "TOP1000", "TOP500")  # the search universe first, then the sub-universe checks
 VERIFIED = frozenset({"replicated", "approximated"})
 PV1_INTERNAL = frozenset(f for f in PV1_FIELDS if f.startswith("_"))  # simulator inputs, not search fields
 EXCLUDED = {  # verified in the field map, but not usable as stored (ENG-251)
@@ -346,13 +350,21 @@ def load_snapshot(
     """Check the historical snapshot and return it (see the module docstring).
 
     ``store`` defaults to ``FeatureStore.from_env()`` (the capped lake mirror; field year files download on first
-    use), ``conventions`` to ``Conventions.load()``, ``field_map`` to ``load_field_map()``. ``universes``: the
-    search universe first. ``exclude``: field -> reason, kept out whatever the field map says. ``expect``: the
-    ``inputs`` a run recorded; any difference raises ``SnapshotMismatch``.
+    use), ``conventions`` to ``Conventions.load()``, ``field_map`` to ``load_field_map()``. ``universes``: TOP3000
+    (the search universe) first, then sub-universes. ``exclude``: field -> reason, kept out of the search fields
+    whatever the field map says; an excluded ``pv1`` field stays a simulator input (coverage-checked and
+    fingerprinted). ``expect``: the ``inputs`` a run recorded; any difference raises ``SnapshotMismatch``.
     """
     if not isinstance(snapshot_id, str) or not _ID.fullmatch(snapshot_id):
         raise SnapshotError(f"snapshot_id must be 1-128 letters, digits, '.', '_' or '-' (not starting with '.', "
                             f"'_' or '-'), got {snapshot_id!r}")
+    names = tuple(dict.fromkeys(u.upper() for u in universes))
+    if not names:
+        raise SnapshotError("no universe given")
+    if names[0] != SEARCH_UNIVERSE:  # before anything is synced or read
+        where = (f"start with {names[0]}" if SEARCH_UNIVERSE in names else f"do not include {SEARCH_UNIVERSE}")
+        raise SnapshotError(f"universes {', '.join(names)} {where}: {SEARCH_UNIVERSE} must come first, as every "
+                            f"window takes its securities from it")
     store = FeatureStore.from_env() if store is None else store
     conv = Conventions.load() if conventions is None else conventions
     if conv.price_adjustment != "raw":
@@ -360,9 +372,6 @@ def load_snapshot(
                             f"anchored at the store's last session, so holdout splits and dividends would change "
                             f"selection prices")
     specs = load_field_map() if field_map is None else field_map
-    names = tuple(dict.fromkeys(u.upper() for u in universes))
-    if not names:
-        raise SnapshotError("no universe given")
     store.sync(names)  # forgets earlier fingerprints and cached reads
 
     # fingerprint, then read: the store reads only the fingerprinted objects from here on (else InputChanged)
@@ -395,11 +404,15 @@ def load_snapshot(
         if holdout:
             hold_inputs[f] = _digest(files, hold_years)
 
+    # a public pv1 field kept out of the search stays a simulator input: checked and fingerprinted above
     excluded: dict[str, str] = {f: "a simulator input, not a search field" for f in PV1_INTERNAL}
     holdout_gaps: dict[str, str] = {}
-    fields = [f for f in pv1 if f not in PV1_INTERNAL] if "pv1" in datasets else []
+    public = [f for f in pv1 if f not in PV1_INTERNAL]
     if "pv1" not in datasets:
-        excluded.update({f: "dataset pv1 is not in this snapshot" for f in pv1 if f not in PV1_INTERNAL})
+        excluded.update({f: "dataset pv1 is not in this snapshot" for f in public})
+    else:
+        excluded.update({f: exclude[f] for f in public if f in exclude})
+    fields = [f for f in public if f not in excluded]
     for fid, spec in sorted(specs.items()):
         if spec.dataset not in datasets:
             excluded[fid] = f"dataset {spec.dataset} is not in this snapshot"
