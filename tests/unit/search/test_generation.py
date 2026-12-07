@@ -18,6 +18,7 @@ from hypothesis import strategies as st
 from alphalab.dsl import compute
 from alphalab.search.generation import (
     APPROVED_DECAYS,
+    GenerationError,
     APPROVED_NEUTRALIZATIONS,
     APPROVED_WINDOWS,
     MAX_CANDIDATES,
@@ -288,6 +289,19 @@ def test_the_review_reproductions_of_hidden_forward_reads_yield_no_candidate():
             generate(_request(), FakeProvider({**GOOD, "expression": expr, "window": None}), BASE, SNAP)
 
 
+@pytest.mark.parametrize("expr, operators, match", [
+    # floats cannot tell these apart, but the evaluator subtracts the exact whole numbers and shifts by -1
+    ("if_else(syn_ret > 10, ts_delay(syn_ret, 9007199254740992 - 9007199254740993), syn_ret)", None, "goes beyond"),
+    ("syn_ret + ts_delay(syn_ret, " + "9" * 310 + ")", None, "goes beyond"),  # raised OverflowError before
+    ("rank = ts_delay; ts_delay = 0; if_else(syn_ret > 10, rank(syn_ret, -1), syn_ret)", {"rank", "if_else"},
+     "operator name\\(s\\) assigned to or used as a value: rank, ts_delay"),
+])
+def test_the_third_review_reproductions_yield_no_candidate(expr, operators, match):
+    req = _request(operators=operators) if operators else _request()
+    with pytest.raises(InvalidCandidate, match=match):
+        generate(req, FakeProvider({**GOOD, "expression": expr, "window": None}), BASE, SNAP)
+
+
 _OFFSET_CALLS = {  # an offset parameter of each operator that has one, in a call that reads syn_ret
     "ts_delay": "ts_delay(syn_ret, {o})",
     "ts_delta": "ts_delta(syn_ret, {o})",
@@ -342,6 +356,48 @@ def test_property_a_lookback_that_depends_on_data_is_refused(op, source):
         check_template(f"syn_ret + {op}(syn_ret, {source})", _request(extra_fields=("syn_px",)))
 
 
+_REBINDINGS = (  # how an allowed name comes to hold the offset operator, hiding or not the operator's own name
+    "{alias} = {op}; ",
+    "{alias} = {op}; {op} = 0; ",
+    "{alias} = {op}; {op} = syn_ret; ",
+    "mid = {op}; {alias} = mid; {op} = 1; ",
+)
+
+
+@PROPERTY
+@given(alias=st.sampled_from(["rank", "zscore", "ts_mean", "abs", "sign", "ts_std_dev"]),
+       op=st.sampled_from(["ts_delay", "ts_delta", "kth_element"]), rebind=st.sampled_from(_REBINDINGS),
+       offset=st.integers(-1000, -1), placement=st.sampled_from(_PLACEMENTS))
+def test_property_a_forward_read_under_another_operators_name_yields_no_candidate(alias, op, rebind, offset,
+                                                                                    placement):
+    """An offset operator reached through an allowed operator's name, its own name reused or not, in a plain spot,
+    a branch the dry data never takes or a missing-value fallback: refused, with only the alias and the branch
+    operators on the account's list."""
+    call = (f"{alias}(syn_ret, 5, {offset})" if op == "kth_element" else f"{alias}(syn_ret, {offset})")
+    expr = rebind.format(alias=alias, op=op) + placement.format(e=call)
+    req = _request(operators={alias, "if_else", "is_nan", "trade_when"})
+    with pytest.raises(InvalidCandidate, match="operator name\\(s\\) assigned to or used as a value"):
+        generate(req, FakeProvider({**GOOD, "expression": expr, "window": None}), BASE, SNAP)
+
+
+_ODD_NUMBERS = st.one_of(st.integers(-(10**400), 10**400), st.integers(2**53 - 5, 2**53 + 5),
+                         st.floats(allow_nan=False, allow_infinity=False), st.integers(-3, 300))
+
+
+@PROPERTY
+@given(a=_ODD_NUMBERS, b=_ODD_NUMBERS, where=st.sampled_from([
+    "syn_ret + ts_delay(syn_ret, {a} - {b})", "if_else(syn_ret > 10, ts_mean(syn_ret, {a} * {b}), syn_ret)",
+    "n = {a} / {b}; syn_ret + ts_delta(syn_ret, n)", "rank(syn_ret * {a} + {b})", "syn_ret / ({a} - {b})"]))
+def test_property_any_numbers_give_a_refusal_or_candidates_never_a_crash(a, b, where):
+    """Numbers of any size (beyond floats, near 2**53, tiny or huge floats) in a lookback, an offset or a value:
+    ``generate`` refuses with a reason or yields candidates, and raises nothing else."""
+    expr = where.format(a=f"({a!r})" if a < 0 else repr(a), b=f"({b!r})" if b < 0 else repr(b))
+    try:
+        generate(_request(), FakeProvider({**GOOD, "expression": expr, "window": None}), BASE, SNAP)
+    except GenerationError:
+        pass
+
+
 def _expressions() -> st.SearchStrategy[str]:
     look = st.integers(2, 9)
     off = st.one_of(st.integers(-6, 6), st.integers(-400, 400))  # also beyond both panels
@@ -364,29 +420,31 @@ def _expressions() -> st.SearchStrategy[str]:
     return st.recursive(st.sampled_from(["syn_ret", "syn_px"]), extend, max_leaves=4)
 
 
-def _independent_panel(rows: int, seed: int) -> dict[str, pl.DataFrame]:
+def _independent_panel(rows: int, seed: int, level: float = 1.0) -> dict[str, pl.DataFrame]:
     rng = np.random.default_rng(seed)
     dates = [date(2010, 1, 4) + timedelta(days=i) for i in range(rows)]
-    return {f: pl.DataFrame({"date": dates, **{c: rng.normal(1.0, 0.3, rows) for c in ("a", "b", "c", "d")}})
+    return {f: pl.DataFrame({"date": dates, **{c: rng.normal(level, 0.3 * level, rows) for c in ("a", "b", "c", "d")}})
             for f in ("syn_ret", "syn_px")}
 
 
 @hyp_settings(max_examples=80, deadline=None, suppress_health_check=[HealthCheck.too_slow])
 @given(expr=_expressions())
 def test_property_an_accepted_expression_never_reads_later_sessions(expr):
-    """Whatever passes the checks gives, on another panel (other length, values and cut points), the same values on
-    earlier sessions whether or not later sessions exist."""
+    """Whatever passes the checks gives, on other panels (other length, values and cut points), the same values on
+    earlier sessions whether or not later sessions exist; one panel's values lie above 1000, so the branches the
+    dry-run data never takes are taken there."""
     try:
         check_template(expr, _request(extra_fields=("syn_px",)))
     except InvalidCandidate:
         return
     rows = 97
-    panel = _independent_panel(rows, seed=11)
-    whole = compute(prepare(expr), **panel).drop("date").to_numpy().astype(float)
-    for cut in (rows - 1, rows - 5, 40):
-        part = compute(prepare(expr), **{k: v.head(cut) for k, v in panel.items()})
-        np.testing.assert_allclose(part.drop("date").to_numpy().astype(float), whole[:cut], rtol=1e-9, atol=1e-12,
-                                   equal_nan=True, err_msg=expr)
+    for level in (1.0, 2000.0):
+        panel = _independent_panel(rows, seed=11, level=level)
+        whole = compute(prepare(expr), **panel).drop("date").to_numpy().astype(float)
+        for cut in (rows - 1, rows - 5, 40):
+            part = compute(prepare(expr), **{k: v.head(cut) for k, v in panel.items()})
+            np.testing.assert_allclose(part.drop("date").to_numpy().astype(float), whole[:cut], rtol=1e-9,
+                                       atol=1e-12, equal_nan=True, err_msg=f"{expr} (level {level})")
 
 
 # -- variants ----------------------------------------------------------------------------------------------------

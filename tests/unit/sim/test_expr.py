@@ -5,17 +5,23 @@ from datetime import date, timedelta
 import numpy as np
 import polars as pl
 import pytest
-from hypothesis import given
+from hypothesis import HealthCheck, given
 from hypothesis import settings as hyp_settings
 from hypothesis import strategies as st
 
 from alphalab.dsl import AlphaParseError, compute, operators
+from alphalab.dsl.parser import SafeEvaluator
 from alphalab.sim.expr import (
     BRAIN_TO_LOCAL,
+    MAX_DEPTH,
+    MAX_TIME_CONSTANT,
     brain_operators,
     SIGNATURES,
     TIME_PARAMS,
     called_operators,
+    is_operator_name,
+    renamed_operators,
+    tree_depth,
     time_argument_problems,
     check_expression,
     non_brain_syntax,
@@ -93,6 +99,9 @@ def test_variable_names_reads_every_free_name():
     assert variable_names("d = ts_delta(close, 1); if_else(d > 0, d, -d)") == {"close"}  # assigned names are not free
     assert variable_names("1") == set() and variable_names("2 * (3 - 1)") == set()
     assert variable_names("group_rank(x, sector)") == {"x", "sector"}  # function names are not variables
+    # statement order, as the evaluator runs it: a name read before its assignment is free
+    assert variable_names("a = cap; cap = x; rank(a)") == {"cap", "x"}
+    assert variable_names("n = n + 1; n") == {"n"}  # the value is read before the target is bound
 
 
 def test_referenced_fields_a058():
@@ -182,7 +191,7 @@ def test_property_every_spelling_of_a_call_is_checked_against_the_allowlist(op, 
 def test_called_operators_reads_keyword_operators_and_non_name_callees():
     assert called_operators("rank\n(syn_a, 5)") == []  # two statements (a name, a tuple), not a call
     assert check_expression("rank\n(syn_a, 5)", {"syn_a"}, BRAIN_OPS) == [
-        "not BRAIN syntax: Tuple", "unknown field(s): rank"]
+        "not BRAIN syntax: Tuple", "operator name(s) assigned to or used as a value: rank", "unknown field(s): rank"]
     assert called_operators("and(a, not(b)) + or (c, d)") == ["and", "not", "or"]
     assert unsupported_operators("and(a, b)", {"rank"}) == ["and"]
     assert unsupported_operators("and_(a, b)", BRAIN_OPS) == ["and_"]  # the local alias is not a BRAIN name
@@ -222,6 +231,16 @@ def test_every_whole_number_parameter_of_an_operator_is_a_time_parameter_or_revi
     ("ts_mean(a, 2.5)", ["ts_mean: d=2.5 must be a whole number >= 1"]),
     ("d = 3; ts_delay(a, d * 2) + ts_mean(a, 10 / 2) + ts_delta(a) + ts_delay(a, 0)", []),
     ("d = -3; d = 4; ts_delay(a, d)", []),  # the latest assignment counts
+    # whole numbers stay exact (as floats both sides of this are 2**53, and the difference would be 0)
+    ("ts_delay(a, 999999 - 1000000)", ["ts_delay: d=999999 - 1000000 (= -1) is negative and reads later sessions"]),
+    ("ts_delay(a, 9007199254740992 - 9007199254740993)",
+     ["ts_delay: d=9007199254740992 - 9007199254740993 goes beyond ±1000000 or is not finite"]),
+    ("big = 10000000; ts_delay(a, big - big)", ["ts_delay: d=big - big goes beyond ±1000000 or is not finite"]),
+    ("ts_mean(a, " + "9" * 310 + ")", ["ts_mean: d=" + "9" * 57 + "... goes beyond ±1000000 or is not finite"]),
+    ("ts_delay(a, 1e400 - 1e400)", ["ts_delay: d=1e309 - 1e309 goes beyond ±1000000 or is not finite"]),  # inf, nan
+    ("ts_delay(a, 0.1 + 0.2 - 0.3)",  # float arithmetic, as the evaluator does it: not quite 0
+     ["ts_delay: d=0.1 + 0.2 - 0.3 (= 5.55112e-17) must be a whole number >= 0"]),
+    ("ts_delay(a, 1000000) + ts_mean(a, 2000 * 500)", []),  # the bound itself is in range
 ])
 def test_time_argument_problems(expr, problems):
     assert time_argument_problems(expr) == problems
@@ -264,3 +283,166 @@ def test_property_a_time_argument_is_refused_exactly_below_its_least_value(call,
     problems = time_argument_problems(expr)
     assert bool(problems) == (value < low), (expr, problems)
     assert all("reads later sessions" in m for m in problems) == (value < 0 or not problems)
+
+
+# -- numbers in time arguments: the evaluator's arithmetic, bounded ---------------------------------------------------
+
+_INF = float("inf")
+
+
+def _leaf(v: int | float) -> tuple[str, int | float, float]:
+    """(source text, value, largest magnitude met): a number as an expression writes it."""
+    return (f"({v!r})" if v < 0 else repr(v)), v, abs(v)
+
+
+def _combine(op: str, a: tuple, b: tuple) -> tuple[str, int | float | None, float]:
+    """``a op b`` with Python's arithmetic on the same values as the DSL evaluator; the value is None on a division
+    by zero and the magnitude infinite when Python cannot represent the result."""
+    text = f"({a[0]} {op} {b[0]})"
+    if a[1] is None or b[1] is None:
+        return text, None, max(a[2], b[2])
+    try:
+        v = {"+": a[1].__add__, "-": a[1].__sub__, "*": a[1].__mul__, "/": a[1].__truediv__}[op](b[1])
+        if v is NotImplemented:  # int op float: Python's float fallback
+            v = {"+": float.__radd__, "-": float.__rsub__, "*": float.__rmul__, "/": float.__rtruediv__}[op](
+                float(b[1]), a[1])
+    except ZeroDivisionError:
+        return text, None, max(a[2], b[2])
+    except OverflowError:
+        return text, 0, _INF
+    m = abs(v)
+    return text, v, max(a[2], b[2], m if m == m else _INF)  # NaN counts as beyond the bound
+
+
+_NUMBERS = st.one_of(
+    st.integers(-20, 20),
+    st.integers(MAX_TIME_CONSTANT - 30, MAX_TIME_CONSTANT + 30),
+    st.integers(2**53 - 30, 2**53 + 30),  # where a float can no longer tell neighbouring whole numbers apart
+    st.integers(-(10**320), 10**320),  # beyond any float
+    st.floats(-1e7, 1e7, allow_nan=False),
+    st.floats(allow_nan=False, allow_infinity=False),
+)
+_ARITH = st.recursive(
+    _NUMBERS.map(_leaf),
+    lambda inner: st.one_of(
+        st.builds(_combine, st.sampled_from("+-*/"), inner, inner),
+        inner.map(lambda t: (f"(-{t[0]})", None if t[1] is None else -t[1], t[2])),
+    ),
+    max_leaves=5,
+)
+
+
+@hyp_settings(max_examples=400, deadline=None, suppress_health_check=[HealthCheck.too_slow])
+@given(call=st.sampled_from(sorted(_TIME_CALLS)), arith=_ARITH, keyword=st.booleans(), named=st.booleans(),
+       placement=st.sampled_from(["{e}", "if_else(a > 1000, {e}, a)", "if_else(is_nan({e}), a, {e})"]))
+def test_property_a_computed_time_argument_is_accepted_exactly_when_in_range(call, arith, keyword, named, placement):
+    """A lookback or offset worked out from numbers (huge ones, ones near 2**53 where floats lose whole numbers,
+    floats, any mix) is accepted exactly when every number on the way is within the bound, nothing divides by zero,
+    and the result is a whole number at its least value or above; and then the DSL evaluator gets that same value.
+    The checks never raise."""
+    text, value, largest = arith
+    op, param = call
+    expr = (f"n_off = {text}; " if named else "") + placement.format(
+        e=_TIME_CALLS[call][keyword].format(o="n_off" if named else text))
+    problems = time_argument_problems(expr)
+    low = TIME_PARAMS[op][param]
+    in_range = value is not None and largest <= MAX_TIME_CONSTANT and value == int(value) and value >= low
+    assert (problems == []) == in_range, (expr, problems)
+    if not problems:
+        assert SafeEvaluator({}, None).visit(ast.parse(text, mode="eval")) == value
+
+
+@hyp_settings(max_examples=200, deadline=None)
+@given(a=st.integers(2**53 - 1000, 2**53 + 1000), b=st.integers(2**53 - 1000, 2**53 + 1000),
+       shift=st.integers(0, MAX_TIME_CONSTANT - 2000), how=st.sampled_from(["plain", "named", "scaled"]))
+def test_property_cancellation_near_float_precision_is_never_misread(a, b, shift, how):
+    """Two numbers near 2**53 that floats cannot tell apart: their difference is refused (beyond the bound), never
+    read as 0. The same difference shifted inside the bound is worked out exactly: refused exactly when negative."""
+    prefix, offset = {"plain": ("", f"{a} - {b}"), "named": (f"x = {a}; y = {b}; ", "x - y"),
+                      "scaled": ("", f"({a} - {b}) * 1")}[how]
+    problems = time_argument_problems(f"{prefix}if_else(c > 10, ts_delay(c, {offset}), c)")
+    assert problems and all("goes beyond" in m for m in problems), problems
+    lo, hi = shift + a - 2**53 + 1000, shift + b - 2**53 + 1000  # both in [shift, shift + 2000], inside the bound
+    small = time_argument_problems(f"if_else(c > 10, ts_delay(c, {lo} - {hi}), c)")
+    assert bool(small) == (lo < hi) and all("negative" in m for m in small)
+
+
+# -- every call runs the operator it names -----------------------------------------------------------------------
+
+@pytest.mark.parametrize("expr, fields, allowed, renamed", [
+    ("rank = ts_delay; ts_delay = 0; if_else(a > 10, rank(a, -1), a)", {"a"}, {"rank", "if_else"},
+     ["rank", "ts_delay"]),
+    ("f = ts_delay; f(a, -1)", {"a"}, set(), ["ts_delay"]),
+    ("abs = 3; rank(a)", {"a"}, set(), ["abs"]),  # an evaluator builtin
+    ("ops = a; rank(ops)", {"a"}, set(), ["ops"]),  # the evaluator's namespace
+    ("ts_std_dev = 3; rank(a)", {"a"}, set(), ["ts_std_dev"]),  # a BRAIN spelling
+    ("my_op = 1; rank(a)", {"a"}, {"my_op"}, ["my_op"]),  # in the account's list, unknown to the DSL
+    ("x = ts_mean(a, 5); rank(x)", {"a"}, set(), []),
+    ("rank(a) + sign", {"a", "sign"}, set(), []),  # a field that shares an operator's name is read, not run
+])
+def test_renamed_operators(expr, fields, allowed, renamed):
+    assert renamed_operators(expr, allowed, fields) == renamed
+
+
+def test_is_operator_name():
+    assert all(is_operator_name(n) for n in ("rank", "ts_delay", "abs", "log", "ops", "ts_std_dev", "ts_std"))
+    assert not any(is_operator_name(n) for n in ("close", "x", "time_series", "group"))  # modules are not callable
+
+
+_OFFSET_OPS = {"ts_delay": "{f}(a, {o})", "ts_delta": "{f}(a, {o})", "kth_element": "{f}(a, 5, {o})",
+               "ts_regression": "{f}(a, b, 20, lag={o})"}
+_ALIASES = ("rank", "zscore", "ts_mean", "if_else", "abs", "sign", "ts_std_dev", "ops", "fresh_name")
+_REBINDINGS = (  # how the alias comes to hold the offset operator, hiding or not the operator's own name
+    "{alias} = {op}; ",
+    "{alias} = {op}; {op} = 0; ",
+    "{alias} = {op}; {op} = a; ",
+    "mid = {op}; {alias} = mid; {op} = 1; ",
+    "{alias} = {op}; {op} = {alias}; ",
+)
+
+
+@hyp_settings(max_examples=300, deadline=None)
+@given(alias=st.sampled_from(_ALIASES), op=st.sampled_from(sorted(_OFFSET_OPS)), rebind=st.sampled_from(_REBINDINGS),
+       offset=st.integers(-500, 500), placement=st.sampled_from(["{e}", "if_else(a > 1000, {e}, a)",
+                                                                 "if_else(is_nan({e}), a, {e})", "x = {e}; rank(x)"]))
+def test_property_a_call_never_runs_another_operator_than_it_names(alias, op, rebind, offset, placement):
+    """Whatever name an offset operator is reached through, how its own name is then reused and where the call sits,
+    the expression is refused (even with the alias on the account's list), so the time-argument check, which reads
+    the called name, always sees the operator that runs. The control, the direct call, is never refused for it."""
+    call = _OFFSET_OPS[op].format(f=alias, o=offset)
+    expr = rebind.format(alias=alias, op=op) + placement.format(e=call)
+    allowed = BRAIN_OPS | {"fresh_name"}
+    got = check_expression(expr, {"a", "b"}, allowed)
+    assert any(m.startswith("operator name(s) assigned to or used as a value") for m in got), (expr, got)
+    direct = check_expression(placement.format(e=_OFFSET_OPS[op].format(f=op, o=abs(offset))), {"a", "b"}, allowed)
+    assert direct == [], direct
+
+
+# -- size limits: refused, never a crash ---------------------------------------------------------------------------
+
+def test_depth_is_measured_without_recursion_and_deep_expressions_are_refused():
+    deep = "ts_delay(a, " + "+".join(["1"] * 980) + ")"
+    assert tree_depth(deep) > MAX_DEPTH
+    assert check_expression(deep, {"a"}, BRAIN_OPS) == [f"nested {tree_depth(deep)} levels deep (at most {MAX_DEPTH})"]
+    assert tree_depth("rank(ts_mean(x, 5))") == 6  # module, statement, two calls, the name and its load context
+
+
+_LONG = {  # an expression of size n, valid syntax at every size (nested calls hit Python's limit past 200)
+    "sum in an offset": lambda n: "ts_delay(a, " + "+".join(["1"] * n) + ")",
+    "negations in an offset": lambda n: "ts_delay(a, " + "-" * n + "1)",
+    "product": lambda n: "a" + "*1" * n,
+    "nested calls": lambda n: "rank(" * n + "a" + ")" * n,
+    "nested parentheses in a lookback": lambda n: "ts_mean(a, " + "(" * n + "5" + ")" * n + ")",
+}
+
+
+@hyp_settings(max_examples=150, deadline=None)
+@given(shape=st.sampled_from(sorted(_LONG)), n=st.integers(1, 990))
+def test_property_check_expression_never_raises_on_long_or_deep_input(shape, n):
+    """Long or deeply nested expressions of any size within the provider's 2000 characters give a list of
+    problems, never an exception; one nested too deep gets that message alone, before any check that recurses."""
+    expr = _LONG[shape](n)
+    got = check_expression(expr, {"a"}, BRAIN_OPS)
+    assert isinstance(got, list)
+    if got and got[0].startswith("nested"):
+        assert len(got) == 1

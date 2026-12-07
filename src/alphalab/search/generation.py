@@ -17,12 +17,16 @@ Per hypothesis:
    windows (null when the template has no ``WINDOW``); ``rationale``; ``expected_sign``, +1 when stocks with higher
    values of the expression should earn higher returns, else -1. Nothing a provider writes is trusted:
    ``parse_response`` checks the shape (raising ``InvalidResponse``), ``check_template`` the expressions.
-3. ``check_template``: at every grid window (once without ``WINDOW``), ``sim.expr.check_expression`` (syntax,
-   BRAIN syntax, operators from the parsed calls, fields, VECTOR use, and every lookback and offset a fixed
-   non-negative number, so no look-ahead in any branch whatever the data), at least one of the card's fields read,
-   then a dry run through the DSL evaluator on a small synthetic panel. The dry run must return the panel's shape
-   with some finite value and, as a second look-ahead guard, give on the panel cut after an earlier session exactly
-   the values it gives on those sessions of the whole panel. Problems raise ``InvalidCandidate`` with every message.
+3. ``check_template``: at every grid window (once without ``WINDOW``), ``sim.expr.check_expression`` (syntax and
+   nesting depth, BRAIN syntax, operators from the parsed calls, no operator name assigned to or used as a value so
+   every call runs the operator it names, fields in statement order, VECTOR use, and every lookback and offset a
+   fixed non-negative whole number, worked out exactly as the evaluator does and within
+   ``sim.expr.MAX_TIME_CONSTANT``, so no look-ahead in any branch whatever the data), at least one of the card's
+   fields read, then a dry run through the DSL evaluator on a small synthetic panel. A check that cannot finish on
+   odd input refuses the expression. The dry run must return the panel's shape with some finite value and, as a
+   second look-ahead guard, give on the panel cut after an earlier session exactly the values it gives on those
+   sessions of the whole panel. Problems raise ``InvalidCandidate`` with every message, so ``generate`` raises only
+   ``GenerationError`` whatever the answer.
 4. ``expand``: the grid points nearest-first from the base point (the base window, the run settings' decay and
    neutralization, which must be in the grid): by total index distance, then fewest neutralization steps, then
    fewest decay steps (so at equal distance a window move comes first), then smaller values. Each point is the
@@ -424,7 +428,10 @@ def check_template(template: str, request: GenerationRequest) -> None:
     for w in windows:
         expr = fill_window(template, w)
         at = "" if w is None else f"{WINDOW}={w}: "
-        found = check_expression(expr, allowed, request.operators, vectors)
+        try:
+            found = check_expression(expr, allowed, request.operators, vectors)
+        except Exception as e:  # a check that cannot finish on odd input refuses the expression, never crashes a run
+            found = [f"could not be checked: {type(e).__name__}: {e}"]
         if not found and not referenced_fields(expr, set(h.fields)):
             found = [f"reads none of hypothesis {h.hypothesis_id}'s fields {list(h.fields)}"]
         if not found and (dry := _dry_run(expr, request.fields, rows)) is not None:
