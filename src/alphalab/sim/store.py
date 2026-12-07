@@ -18,10 +18,13 @@ within the security: forward-filled across the window, then leading nulls take t
 
 from __future__ import annotations
 
+import hashlib
 import json
 import logging
 import os
+import re
 from collections import OrderedDict
+from collections.abc import Iterable
 from datetime import date
 from pathlib import Path
 from typing import Literal
@@ -88,6 +91,28 @@ def _touch(path: Path) -> None:
         pass
 
 
+_YEAR_FILE = re.compile(r"year=(\d{4})\.parquet")
+
+
+def _etag_file(path: Path) -> Path:
+    """The ETag sidecar ``LakeClient.mirror`` writes next to a downloaded file."""
+    return path.with_name(path.name + ".etag")
+
+
+def _fingerprint(path: Path) -> str:
+    """The S3 ETag a mirror copy was downloaded with, else ``sha1:<hex>`` of the bytes (a local-only file)."""
+    etag = _etag_file(path)
+    if etag.is_file():
+        return etag.read_text().strip()
+    return "sha1:" + hashlib.sha1(path.read_bytes()).hexdigest()
+
+
+def _local_years(d: Path) -> dict[int, Path]:
+    if not d.is_dir():
+        return {}
+    return {int(m.group(1)): p for p in d.iterdir() if (m := _YEAR_FILE.fullmatch(p.name))}
+
+
 class FeatureStore:
     def __init__(self, root: Path, client=None):
         """``root``: the ``alphalab`` directory of the local mirror. ``client`` (a ``LakeClient``, optional): a
@@ -95,6 +120,7 @@ class FeatureStore:
         self.root = Path(root)
         self._client = client
         self._s3_fields: set[str] | None = None
+        self._s3_years: dict[str, dict[int, str]] | None = None  # field -> {year: S3 ETag} (year_files)
         self._years = _LRU(_YEAR_CACHE)  # (field, year) -> (dates, sec_ids, values, dtype) | None
         self._uyears = _LRU(32)  # (name, year) -> (dates, sec_ids) | None
         self._arrays = _LRU(_WINDOW_CACHE)  # (field, start, end) -> (ndarray, dtype)
@@ -126,7 +152,7 @@ class FeatureStore:
                 raise KeyError(f"unknown universe {name!r}; valid: {', '.join(UNIVERSES)}")
             memory[key] = df.select(pl.col("date").cast(pl.Date), pl.col("sec_id").cast(pl.Int64))
         view = FeatureStore(self.root, self._client)
-        view._s3_fields = self._s3_fields
+        view._s3_fields, view._s3_years = self._s3_fields, self._s3_years
         view._years, view._calendar, view._memory = self._years, self._calendar, memory
         view._kinds = self._kinds
         return view
@@ -307,6 +333,78 @@ class FeatureStore:
 
     def columns(self, start: date, end: date) -> list[str]:
         return [str(c) for c in self._window(start, end)[1]]
+
+    # --- what a read uses: the files behind the calendar, a universe and a field, with fingerprints ---
+    def sync(self, universes: Iterable[str] = ("TOP3000",)) -> None:
+        """With a lake client: bring the mirror's calendar and the member files of ``universes`` up to date with S3
+        (``LakeClient.mirror`` downloads what is missing or whose ETag changed) and forget the calendar, universe
+        and window state this store cached. Nothing to do without a client."""
+        keys = [name.upper() for name in universes]
+        if bad := [k for k in keys if k not in UNIVERSES]:
+            raise KeyError(f"unknown universe(s) {', '.join(bad)}; valid: {', '.join(UNIVERSES)}")
+        if self._client is None:
+            return
+        self._client.mirror("alphalab/master/calendar.parquet")
+        for key in keys:
+            self._client.mirror(f"alphalab/universe/{key.lower()}/")
+        self._calendar = None
+        for cache in (self._uyears, self._urules, self._meta, self._arrays, self._frames):
+            cache.clear()
+
+    def calendar_fingerprint(self) -> str:
+        """Fingerprint of the master calendar file (its S3 ETag, or a hash of a local-only file)."""
+        return _fingerprint(self.root / "master" / "calendar.parquet")
+
+    def universe_files(self, name: str, rule=None) -> dict[int, str]:
+        """Universe ``name``'s member files in the mirror (``sync`` updates them from S3): year -> fingerprint (S3
+        ETag, or a hash of a local-only file), ascending. ``rule``: as for ``universe``, every year file of a ranked
+        universe must record it, else ``ValueError``."""
+        key = name.upper()
+        if key not in UNIVERSES:
+            raise KeyError(f"unknown universe {name!r}; valid: {', '.join(UNIVERSES)}")
+        paths = _local_years(self.root / "universe" / key.lower())
+        if paths and rule is not None and key in RANKED_UNIVERSES:
+            self._check_rule(key, date(min(paths), 1, 1), date(max(paths), 12, 31), rule)
+        return {y: _fingerprint(paths[y]) for y in sorted(paths)}
+
+    def _s3_year_etags(self) -> dict[str, dict[int, str]]:
+        """field -> {year: ETag} of the feature year files in S3: one listing of ``features/`` per store."""
+        if self._s3_years is None:
+            out: dict[str, dict[int, str]] = {}
+            for info in self._client.list_keys("alphalab/features/"):
+                parts = info.key.split("/")
+                if len(parts) == 4 and (m := _YEAR_FILE.fullmatch(parts[3])):
+                    out.setdefault(parts[2], {})[int(m.group(1))] = info.etag
+            self._s3_years = out
+        return self._s3_years
+
+    def year_files(self, field: str) -> dict[int, str]:
+        """``field``'s year files, as ``load`` reads them: year -> fingerprint, ascending.
+
+        A local file is read first: a mirror copy is fingerprinted by the S3 ETag it was downloaded with, a
+        local-only file (no ETag recorded) by a hash of its bytes. With a lake client, a year only in S3 counts too,
+        with its listed ETag (``load`` downloads it on first use); a mirror copy whose ETag differs from the listed one
+        is stale and is deleted here, so the next read downloads the current object and the fingerprint is S3's.
+        """
+        remote = self._s3_year_etags().get(field, {}) if self._client is not None else {}
+        out: dict[int, str] = {}
+        stale = False
+        for year, path in _local_years(self.root / "features" / field).items():
+            fp = _fingerprint(path)
+            if year in remote and fp != remote[year] and _etag_file(path).is_file():
+                path.unlink()
+                _etag_file(path).unlink(missing_ok=True)
+                self._years.pop((field, year), None)
+                stale = True
+                log.info("dropped stale mirror copy %s (S3 has a newer object)", path)
+                continue
+            out[year] = fp
+        if stale:
+            self._arrays.clear()
+            self._frames.clear()
+        for year, etag in remote.items():
+            out.setdefault(year, etag)
+        return dict(sorted(out.items()))
 
     def kind(self, field: str) -> Literal["MATRIX", "VECTOR"]:
         """``kind`` recorded in the field's year meta JSON (first year file found); MATRIX when absent."""
