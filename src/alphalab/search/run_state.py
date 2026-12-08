@@ -1,8 +1,9 @@
 """Run and hypothesis records for the alpha search, with a checkpoint per trial so a stopped run resumes.
 
 PRIVATE: a real run lives under the lake mirror (``alphalab/search/runs/<run_id>/``, the default root), is backed
-up to the private bucket with ``RunState.backup`` and never goes into git; ``RunState.open`` refuses a folder inside
-a git checkout.
+up to the private bucket with ``RunState.backup`` and never goes into git. Before ``run.db`` is first opened (to
+create, resume or read the status of a run), the run's folder, ``run.db`` and its SQLite side files (``run_paths``)
+are checked with their links followed, and any of them inside a git checkout is refused.
 
 A run is fixed by its ``RunConfig``:
 
@@ -79,7 +80,7 @@ import json
 import re
 import sqlite3
 import tempfile
-from collections.abc import Callable, Iterable, Iterator, Mapping
+from collections.abc import Callable, Iterator, Mapping
 from contextlib import closing, contextmanager
 from dataclasses import asdict, dataclass, is_dataclass, replace
 from dataclasses import fields as dc_fields
@@ -88,6 +89,7 @@ from pathlib import Path
 from typing import Any
 
 from alphalab.sim.settings import Conventions, SimSettings
+from alphalab.utils.private import refuse_inside_git
 
 SCHEMA_VERSION = 1
 RUNS_PREFIX = "alphalab/search/runs"  # lake key prefix (and mirror folder) of the run records
@@ -396,22 +398,17 @@ class Trial:
         return self.status in ("done", "failed")
 
 
-def _inside_git_checkout(path: Path) -> Path | None:
-    p = path.resolve()
-    for parent in (p, *p.parents):
-        if (parent / ".git").exists():
-            return parent
-    return None
+def run_paths(run_dir: Path | str) -> list[Path]:
+    """Where a run's records are written: its folder, ``run.db`` and SQLite's side files beside it."""
+    run_dir = Path(run_dir)
+    return [run_dir, *(run_dir / f"run.db{s}" for s in ("", "-journal", "-wal", "-shm"))]
 
 
-def refuse_inside_git(paths: Iterable[Path | str], what: str, hint: str = "") -> None:
-    """``ValueError`` when any of ``paths``, resolved with its links followed (a path need not exist yet), lies inside
-    a git checkout: ``what`` is private. Writes nothing."""
-    for p in map(Path, paths):
-        repo = _inside_git_checkout(p)
-        if repo is not None:
-            via = "" if p.resolve() == p.absolute() else f" (it leads to {p.resolve()})"
-            raise ValueError(f"{what} is private; {p} is inside the git checkout {repo}{via}{hint}")
+def _refuse_public(run_dir: Path) -> None:
+    """``ValueError`` when a place the run's records are written (``run_paths``, links followed) is inside a git
+    checkout; checked before ``run.db`` is first opened, even to read it. Writes nothing."""
+    refuse_inside_git(run_paths(run_dir), "the run record",
+                      f". Use the lake mirror ({RUNS_PREFIX}) or another private folder.")
 
 
 class RunState:
@@ -431,7 +428,8 @@ class RunState:
         ``records`` (name -> record, as ``save_record`` takes them) are written with the run's creation in one
         transaction, so a run never exists without them; a run that exists must hold the same ones (one it lacks is
         added). Raises ``IncompatibleCheckpoint`` when the folder holds a run recorded under another config or with
-        other ``records``, and ``ValueError`` when the folder is inside a git checkout (run records are private)."""
+        other ``records``, and ``ValueError`` when the folder, ``run.db`` or a side file of it, links followed, is
+        inside a git checkout (run records are private)."""
         bodies = {}
         for name, record in (records or {}).items():
             _check_id("record name", name)
@@ -442,26 +440,31 @@ class RunState:
                 client = LakeClient.from_env()
             root = client.local_path(RUNS_PREFIX)
         run_dir = Path(root) / config.run_id
-        repo = _inside_git_checkout(run_dir)
-        if repo is not None:
-            raise ValueError(f"run records are private; {run_dir} is inside the git checkout {repo}. "
-                             f"Use the lake mirror ({RUNS_PREFIX}) or another private folder.")
+        _refuse_public(run_dir)
         run_dir.mkdir(parents=True, exist_ok=True)
         state = cls(run_dir / "run.db", config)
         state._init(bodies)
         return state
 
     @staticmethod
-    def _recorded(run_id: str, root: Path | str | None, client: Any) -> tuple[Path, sqlite3.Row]:
-        """The runs root and the ``run`` row of run ``run_id``, read without writing anything (default root as in
-        ``open``). Raises ``FileNotFoundError`` when the folder holds no run records."""
+    def folder(run_id: str, root: Path | str | None = None, *, client: Any = None) -> Path:
+        """The folder of run ``run_id`` under ``root`` (default as in ``open``); resolves the path only."""
         _check_id("run_id", run_id)
         if root is None:
             if client is None:
                 from alphalab.lake.client import LakeClient
                 client = LakeClient.from_env()
             root = client.local_path(RUNS_PREFIX)
-        db = Path(root) / run_id / "run.db"
+        return Path(root) / run_id
+
+    @classmethod
+    def _recorded(cls, run_id: str, root: Path | str | None, client: Any) -> tuple[Path, sqlite3.Row]:
+        """The runs root and the ``run`` row of run ``run_id``, read without writing anything (default root as in
+        ``open``). Raises ``FileNotFoundError`` when the folder holds no run records, and ``ValueError`` when a place
+        its records are written is inside a git checkout (before anything is opened)."""
+        run_dir = cls.folder(run_id, root, client=client)
+        _refuse_public(run_dir)
+        root, db = run_dir.parent, run_dir / "run.db"
         if not db.is_file():
             raise FileNotFoundError(f"no run {run_id} under {root}")
         with closing(sqlite3.connect(f"{db.resolve().as_uri()}?mode=ro", uri=True)) as c:

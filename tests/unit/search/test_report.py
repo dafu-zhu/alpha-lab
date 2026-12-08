@@ -548,26 +548,31 @@ def tree(root: Path) -> dict:
     return out
 
 
+RUN_FILES = ("run.db", "run.db-journal", "run.db-wal", "run.db-shm")
 WRITE_PLACES = ("pool.db", "pool.db-journal", "pool.db-wal", "pool.db-shm", "pnl", "pnl/P000001_IS.parquet",
-                "pnl/P000002_OS.parquet", "report.md", "report.json")
+                "pnl/P000002_OS.parquet", "report.md", "report.json", *RUN_FILES)
 
 
 @pytest.mark.parametrize("mode", ["measure", "report only"])
 @pytest.mark.parametrize("place", WRITE_PLACES)
 def test_every_place_the_command_writes_is_refused_when_it_leads_into_a_git_checkout(env, tmp_path, capsys,
                                                                                     monkeypatch, place, mode):
-    """Review 2, every case: each place the pool or the report writes (the database, each SQLite side file, the PnL
-    folder and files, both report files), made a link into a git checkout (to what was there, moved into the
-    checkout, or to nothing yet), for a report that measures and one that only reads: refused before the pool is
-    opened, a snapshot opened or anything simulated, and nothing in the checkout, the pool or the run's folder
-    changes."""
+    """Reviews 2 and 3, every case: each place the command writes (the pool's database, its SQLite side files, the
+    PnL folder and files, both report files, the run's ``run.db`` and its side files), made a link into a git
+    checkout (to what was there, moved into the checkout, or to nothing yet), for a report that measures and one
+    that only reads: refused before the run's records, the pool or a snapshot is opened or anything simulated, and
+    nothing in the checkout, the pool or the run's folder changes. The run's ``run.db`` is an older one kept in WAL
+    mode, so opening it at all would show: reading gives it side files, reopening upgrades it."""
     repo = tmp_path / "repo"
     (repo / ".git").mkdir(parents=True)
     assert env.search("w") == 0
     if mode == "report only":
         assert env.report("w") == 0  # everything measured: what follows only reads
     run = env.runs / "w"
-    path = (run if place.startswith("report") else env.pool) / place
+    with closing(sqlite3.connect(run / "run.db")) as c:  # as written before finished_at existed, in WAL mode
+        c.execute("ALTER TABLE run DROP COLUMN finished_at")
+        assert c.execute("PRAGMA journal_mode=WAL").fetchone()[0] == "wal"
+    path = (run if place.startswith(("report", "run.db")) else env.pool) / place
     target = repo / place.replace("/", "-")
     if path.exists():
         path.rename(target)  # what was there now lives in the checkout
@@ -585,6 +590,59 @@ def test_every_place_the_command_writes_is_refused_when_it_leads_into_a_git_chec
         assert "refused: the " in out and "is private" in out
     assert opens == [] and env.opened == [] and env.sim.calls == calls
     assert (tree(repo), tree(env.pool), tree(run)) == seen
+
+
+@pytest.mark.parametrize("place", RUN_FILES)
+def test_the_run_records_are_checked_before_run_db_is_opened(base, screened, tmp_path, place):
+    """Review 3: ``run.db`` or a side file of it linked into a git checkout is refused by every way into a run's
+    records (``open``, which ``alab search run`` uses, ``resume`` and ``recorded_status``) before ``run.db`` is
+    opened, even to read it: an older ``run.db`` in WAL mode, which opening would upgrade or give side files, stays
+    as it was."""
+    state = copy_run(base, screened, tmp_path)
+    run_id, runs, run = state.config.run_id, tmp_path / "runs", state.path.parent
+    with closing(sqlite3.connect(state.path)) as c:
+        c.execute("ALTER TABLE run DROP COLUMN finished_at")
+        assert c.execute("PRAGMA journal_mode=WAL").fetchone()[0] == "wal"
+    repo = tmp_path / "repo"
+    (repo / ".git").mkdir(parents=True)
+    path, target = run / place, repo / place
+    if path.exists():
+        path.rename(target)
+    link(path, target)
+    seen = tree(repo), tree(run)
+    for way in (lambda: RunState.open(_config(base), root=runs), lambda: RunState.resume(run_id, runs),
+                lambda: RunState.recorded_status(run_id, runs)):
+        with pytest.raises(ValueError, match="the run record is private; .* is inside the git checkout"):
+            way()
+        assert (tree(repo), tree(run)) == seen
+
+
+@pytest.mark.parametrize("mode", ["report only", "continue measuring"])
+@pytest.mark.parametrize("where", ["git checkout", "pool"])
+def test_the_read_only_pool_copy_never_goes_into_a_git_checkout_or_the_pool(env, tmp_path, capsys, monkeypatch,
+                                                                           where, mode):
+    """Review 3: with the temporary folder set to a git checkout or to the pool, a command that reads the pool (a
+    report alone, or continuing an interrupted measure, which first checks the pool it was measured into) is
+    refused before anything is copied, measured or written: nothing appears in the checkout or the pool, and the
+    run's records stay as they were."""
+    repo = tmp_path / "repo"
+    (repo / ".git").mkdir(parents=True)
+    assert env.search("t") == 0
+    if mode == "report only":
+        assert env.report("t") == 0
+    else:
+        env.sim.stop_at = env.sim.calls + 3  # the second entry's selection rerun
+        assert env.report("t") == search_cli.EXIT_INTERRUPTED
+        env.sim.stop_at = None
+    run = env.runs / "t"
+    monkeypatch.setattr(tempfile, "tempdir", str(repo if where == "git checkout" else env.pool))
+    seen, calls = (tree(repo), tree(env.pool), tree(run)), env.sim.calls
+    capsys.readouterr()
+    for extra in ((), ("--no-measure",)):
+        assert env.report("t", *extra) == search_cli.EXIT_REFUSED
+        out = capsys.readouterr().out
+        assert ("is private" if where == "git checkout" else "would go inside the pool") in out
+    assert (tree(repo), tree(env.pool), tree(run)) == seen and env.sim.calls == calls
 
 
 def test_the_report_is_staged_in_new_files(env, tmp_path, monkeypatch):

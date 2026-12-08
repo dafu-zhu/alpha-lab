@@ -25,8 +25,9 @@ it calls must be signed in where it runs.
 step (``holdout.measure``: each frozen shortlist entry on the snapshot's holdout, recorded in the factor pool) for the
 entries not measured yet, unless ``--no-measure``; that needs the run's snapshot (``open_snapshot`` with the inputs
 the run recorded) and the pool (``--pool-root``, default the lake mirror's), so for a real run it is a server job too
-when anything is left to measure. Before the pool is opened, every place it writes is checked (``Pool.write_paths``,
-links followed; refused inside a git checkout), and a run measured before must name the pool it was measured into
+when anything is left to measure. Before anything is read or written, every place the command may write is checked,
+links followed, and refused inside a git checkout: the report's files, the pool's places (``Pool.write_paths``) and
+the run's records (``run_state.run_paths``). A run measured before must name the pool it was measured into
 (``holdout.check_pool``: its identity, and each recorded outcome's alpha under its pool id). A report alone opens the
 pool read-only (``Pool(readonly=True)``: it reads a private copy and creates nothing beside the pool). Then it writes
 ``report.md`` and ``report.json`` to ``--out`` (default: the run's records folder), refused inside a git checkout.
@@ -406,20 +407,23 @@ def cmd_report(args: argparse.Namespace) -> int:
 
     with _sigterm_as_interrupt():
         try:
+            # every place the command may write is checked before anything is read or written: the report's files,
+            # the pool's places, then the run's records (``recorded_status`` checks them before opening ``run.db``)
+            run_dir = RunState.folder(args.run_id, args.runs_root)
+            out = report.private_folder(args.out if args.out is not None else run_dir)
+            root = pool_root(args.pool_root)
+            refuse_inside_git(Pool.write_paths(root), "the pool")  # before anything opens or creates it
             # read without reopening: reopening a run that is not finished would mark it running
             status = RunState.recorded_status(args.run_id, args.runs_root)
             if status != "finished":
                 raise RunStateError(f"run {args.run_id} is {status}; finish it first with alab search run --run-id "
                                     f"{args.run_id} --resume")
             state = RunState.resume(args.run_id, args.runs_root)
-            out = report.private_folder(args.out if args.out is not None else state.path.parent)
             frozen = freeze(state)  # the shortlist the search froze (a run closed without one freezes it now)
             missing = [k for k in frozen.keys if k not in state.holdout()]
             measuring = bool(missing) and not args.no_measure
             pool = None
             if measuring or state.holdout():
-                root = pool_root(args.pool_root)
-                refuse_inside_git(Pool.write_paths(root), "the pool")  # before anything opens or creates it
                 if state.holdout_binding() is not None:  # measured before: only into the pool it was bound to
                     check_pool(state, open_pool(root, readonly=True))
                 pool = open_pool(root, readonly=not measuring)  # a report alone never writes to the pool

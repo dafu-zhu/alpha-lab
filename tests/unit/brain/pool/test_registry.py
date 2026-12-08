@@ -301,3 +301,20 @@ def test_a_pool_that_keeps_changing_while_it_is_copied_is_refused(tmp_path, monk
     with pytest.raises(PoolBusy, match="kept changing while it was read"):
         Pool(tmp_path, readonly=True)
     assert {k: v[0] for k, v in _listing(tmp_path).items()} == {k: v[0] for k, v in seen.items()}
+
+
+@pytest.mark.parametrize("where", ["git checkout", "inside a git checkout", "pool", "pool/pnl"])
+def test_a_read_only_copy_never_goes_into_a_git_checkout_or_the_pool(tmp_path, monkeypatch, where):
+    """ENG-259 review 3: the read-only copy goes to the temporary folder, which is checked before anything is
+    copied: one inside a git checkout or inside the pool is refused, and nothing is created there or in the pool."""
+    root = tmp_path / "pool"
+    _add(Pool(root))
+    repo = tmp_path / "repo"
+    (repo / ".git").mkdir(parents=True)
+    (repo / "sub").mkdir()
+    base = {"git checkout": repo, "inside a git checkout": repo / "sub", "pool": root, "pool/pnl": root / "pnl"}[where]
+    monkeypatch.setattr(tempfile, "tempdir", str(base))
+    seen = _listing(repo), _listing(root)
+    with pytest.raises(ValueError, match="is private|would go inside the pool"):
+        Pool(root, readonly=True)
+    assert (_listing(repo), _listing(root)) == seen

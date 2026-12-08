@@ -18,7 +18,9 @@ Layout under ``root`` (default ``LakeClient.from_env().local_path("alphalab/pool
 ``Pool(root)`` creates the layout and opens it for writing; ``Pool(root, readonly=True)`` opens an existing pool
 (``FileNotFoundError`` without ``pool.db``) and never writes beside it: it reads a private copy of ``pool.db`` taken
 when it opens, with SQLite's write-ahead log or rollback journal applied in the copy (SQLite's own read-only mode
-would still create the log's side files in a pool kept in WAL mode). It does not see later writes.
+would still create the log's side files in a pool kept in WAL mode). The copy goes to the temporary folder, refused
+(``ValueError``, before anything is copied) when that is inside a git checkout or inside the pool. It does not see
+later writes.
 ``Pool.write_paths(root)`` lists where a pool at ``root`` writes, so a caller can check those places before anything
 is created.
 
@@ -49,6 +51,7 @@ import polars as pl
 from alphalab.brain.checks import CheckLine, CheckReport
 from alphalab.sim.metrics import Metrics
 from alphalab.sim.settings import SimSettings
+from alphalab.utils.private import refuse_inside_git
 
 _TRANSITIONS = {
     "candidate": {"pooled", "rejected"},
@@ -107,6 +110,19 @@ def _stamp(db: Path) -> tuple:
         else:
             out.append((st.st_size, st.st_mtime_ns))
     return tuple(out)
+
+
+def _staging_base(pool_root: Path) -> Path:
+    """Where a read-only pool's private copy goes: the temporary folder (``tempfile.gettempdir``), checked before
+    anything is copied. ``ValueError`` when it is inside a git checkout (the copy is private) or inside the pool (the
+    copy is not the pool's to keep), links followed. Writes nothing."""
+    base = Path(tempfile.gettempdir())
+    refuse_inside_git([base], "the read-only copy of the factor pool",
+                      ". Set the temporary folder (TMPDIR or TEMP) to a private folder outside it.")
+    if base.resolve().is_relative_to(pool_root.resolve()):
+        raise ValueError(f"the read-only copy of the factor pool would go inside the pool: the temporary folder {base} "
+                         f"is inside {pool_root}. Set the temporary folder (TMPDIR or TEMP) to a folder outside it.")
+    return base
 
 
 def _snapshot(db: Path, folder: Path, attempts: int = 3) -> Path:
@@ -189,8 +205,8 @@ class Pool:
         if readonly:
             if not self.db_path.is_file():
                 raise FileNotFoundError(f"no factor pool at {self.root}")
-            # removed with the Pool; a private temporary folder, never the pool's
-            self._copy = tempfile.TemporaryDirectory(prefix="alphalab-pool-", ignore_cleanup_errors=True)
+            self._copy = tempfile.TemporaryDirectory(dir=_staging_base(self.root), prefix="alphalab-pool-",
+                                                     ignore_cleanup_errors=True)  # removed with the Pool
             self._read_path = _snapshot(self.db_path, Path(self._copy.name))
             return
         (self.root / "pnl").mkdir(parents=True, exist_ok=True)
