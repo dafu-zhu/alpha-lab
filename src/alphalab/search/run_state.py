@@ -35,10 +35,12 @@ not, is appended to the provider log (``record_provider_call``); it charges noth
 log entry of the call that produced it are written in one transaction (``save_generation(..., call=...)``), as are a
 stop and its log entry (``stop(call=...)``), so a saved generation never lacks its entry.
 
-Records: named JSON records of the search loop (``alphalab.search.run``), each written once (``save_record``): the
-run's plan (the order its hypotheses get the budget, and what decided it) and its frozen shortlist.
-``finish(records=...)`` writes records and closes the run in one transaction, so a finished run always has its
-shortlist. ``RunState.resume`` reopens a run folder under the configuration it recorded.
+Records: named JSON records of the search loop (``alphalab.search.run``), each written once (``save_record``,
+``save_records`` for several in one transaction): the run's plan (the order its hypotheses get the budget, and what
+decided it), the screening inputs it was set up with, and its frozen shortlist. ``open(..., records=...)`` writes
+records with the run's creation in one transaction, so a run never exists without its plan; ``finish(records=...)``
+writes records and closes the run in one transaction, so a finished run always has its shortlist.
+``RunState.resume`` reopens a run folder under the configuration it recorded.
 
 Layout: ``<root>/<run_id>/run.db`` (SQLite).
 
@@ -383,12 +385,19 @@ class RunState:
         self._snapshot_key = config.snapshot.key()
 
     @classmethod
-    def open(cls, config: RunConfig, root: Path | str | None = None, *, client: Any = None) -> RunState:
+    def open(cls, config: RunConfig, root: Path | str | None = None, *, client: Any = None,
+             records: Mapping[str, Mapping[str, Any]] | None = None) -> RunState:
         """Create the run's records under ``root/<run_id>/``, or resume them when the folder exists.
 
         ``root`` defaults to ``alphalab/search/runs`` in the lake mirror of ``client`` (``LakeClient.from_env()``).
-        Raises ``IncompatibleCheckpoint`` when the folder holds a run recorded under another config, and
-        ``ValueError`` when the folder is inside a git checkout (run records are private)."""
+        ``records`` (name -> record, as ``save_record`` takes them) are written with the run's creation in one
+        transaction, so a run never exists without them; a run that exists must hold the same ones (one it lacks is
+        added). Raises ``IncompatibleCheckpoint`` when the folder holds a run recorded under another config or with
+        other ``records``, and ``ValueError`` when the folder is inside a git checkout (run records are private)."""
+        bodies = {}
+        for name, record in (records or {}).items():
+            _check_id("record name", name)
+            bodies[name] = _canon(dict(record))
         if root is None:
             if client is None:
                 from alphalab.lake.client import LakeClient
@@ -401,7 +410,7 @@ class RunState:
                              f"Use the lake mirror ({RUNS_PREFIX}) or another private folder.")
         run_dir.mkdir(parents=True, exist_ok=True)
         state = cls(run_dir / "run.db", config)
-        state._init()
+        state._init(bodies)
         return state
 
     @classmethod
@@ -441,7 +450,7 @@ class RunState:
                 raise
             c.execute("COMMIT")
 
-    def _init(self) -> None:
+    def _init(self, records: Mapping[str, str]) -> None:
         with closing(self._connect()) as c:
             c.executescript(_SCHEMA)
         now = _now()
@@ -452,6 +461,8 @@ class RunState:
                           " updated_at) VALUES (?,?,?,?,?,?,?,?)",
                           (SCHEMA_VERSION, self.config.run_id, self.config.fingerprint(),
                            _canon(self.config.to_dict()), "running", 0, now, now))
+                for name, body in records.items():
+                    self._put_record(c, self.config.run_id, name, body, now)
                 return
             if row["schema_version"] != SCHEMA_VERSION:
                 raise IncompatibleCheckpoint(f"run {self.config.run_id} at {self.path} has record format "
@@ -459,6 +470,14 @@ class RunState:
             if row["fingerprint"] != self.config.fingerprint():
                 raise IncompatibleCheckpoint(self._describe_change(json.loads(row["config"])))
             self._verify_trials(c)
+            for name, body in records.items():
+                saved = c.execute("SELECT record FROM records WHERE name=?", (name,)).fetchone()
+                if saved is not None and saved["record"] != body:
+                    raise IncompatibleCheckpoint(f"run {self.config.run_id} was set up with another {name}; resume it "
+                                                 f"with the {name} it recorded")
+                if saved is None and row["status"] == "finished":
+                    raise RunClosed(f"run {self.config.run_id} is finished")
+                self._put_record(c, self.config.run_id, name, body, now)
             if row["status"] != "finished":
                 c.execute("UPDATE run SET status='running', resumes=resumes+1, updated_at=?", (now,))
 
@@ -715,14 +734,23 @@ class RunState:
         """Save the JSON-serializable ``record`` as ``name`` (1-128 letters, digits, '.', '_' or '-'). Written once:
         the same record again is a no-op, a different one raises ``RunStateError``; a finished run raises
         ``RunClosed`` for a new one. Returns whether this call saved it."""
-        _check_id("record name", name)
-        body = _canon(dict(record))
+        return self.save_records({name: record})
+
+    def save_records(self, records: Mapping[str, Mapping[str, Any]]) -> bool:
+        """``save_record`` for each of ``records`` (name -> record) in one transaction: all of them or none. Returns
+        whether this call saved any."""
+        bodies = {}
+        for name, record in records.items():
+            _check_id("record name", name)
+            bodies[name] = _canon(dict(record))
         with self._tx() as c:
-            exists = c.execute("SELECT 1 FROM records WHERE name=?", (name,)).fetchone() is not None
-            if not exists and c.execute("SELECT status FROM run").fetchone()["status"] == "finished":
-                raise RunClosed(f"run {self.config.run_id} is finished")
-            now = _now()
-            saved = self._put_record(c, self.config.run_id, name, body, now)
+            finished = c.execute("SELECT status FROM run").fetchone()["status"] == "finished"
+            now, saved = _now(), False
+            for name, body in bodies.items():
+                exists = c.execute("SELECT 1 FROM records WHERE name=?", (name,)).fetchone() is not None
+                if not exists and finished:
+                    raise RunClosed(f"run {self.config.run_id} is finished")
+                saved = self._put_record(c, self.config.run_id, name, body, now) or saved
             if saved:
                 c.execute("UPDATE run SET updated_at=?", (now,))
         return saved

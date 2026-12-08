@@ -10,6 +10,8 @@ from __future__ import annotations
 import functools
 import json
 import re
+import shlex
+import signal
 import sqlite3
 import tempfile
 from dataclasses import replace
@@ -38,7 +40,9 @@ from alphalab.search.run import (
     field_penalty,
     load_alpha_counts,
     prod_corr_failures,
+    prod_corr_feedback,
     run_search,
+    setup_records,
 )
 from alphalab.search.run_state import (
     Hypothesis,
@@ -91,21 +95,26 @@ def card(hid: str, fields=("returns",), **kw) -> Hypothesis:
 CARDS = (card("H1"), card("H2", fields=("close",)), card("H3", fields=("close",)))
 # H1 qualifies at once, H2 at its first revision, H3 never (four attempts, then no revisions left)
 ANSWERS = {"H1": [GOOD], "H2": [BAD, GOOD_2], "H3": [BAD_2, BAD_3, BAD_4, BAD_5]}
+BAD_R = answer("rank(ts_delta(returns, WINDOW))")
+LATE = {**ANSWERS, "H1": [BAD_R, GOOD]}  # H1 needs a revision too, so its cap and the run budget can compete
 
 
 class FakeProvider:
     """Answers each hypothesis from ``answers[hid][k]`` for revision k (read from the request's feedback, so a new
     instance after a resume answers the same); an exception in the list is raised. ``fail_from``: from that call on
-    (counted per instance), raise ``ProviderLimit`` (a closed subscription) instead."""
+    (counted per instance), raise ``ProviderLimit`` (a closed subscription) instead. ``error_at``: that call raises
+    ``ProviderError`` (no answer from a provider still open, e.g. a timeout)."""
 
-    def __init__(self, answers=None, name: str = "fake", fail_from: int | None = None):
-        self.answers, self.name, self.fail_from = answers or ANSWERS, name, fail_from
+    def __init__(self, answers=None, name: str = "fake", fail_from: int | None = None, error_at: int | None = None):
+        self.answers, self.name, self.fail_from, self.error_at = answers or ANSWERS, name, fail_from, error_at
         self.requests: list = []
 
     def generate(self, request):
         self.requests.append(request)
         if self.fail_from is not None and len(self.requests) >= self.fail_from:
             raise ProviderLimit(self.name, "reported its usage limit")
+        if len(self.requests) == self.error_at:
+            raise ProviderError(self.name, "gave no answer within 1 s")
         m = re.search(r"This is revision (\d+)", request.feedback)
         k = int(m.group(1)) if m else 0
         options = self.answers[request.hypothesis.hypothesis_id]
@@ -169,12 +178,13 @@ def run(snap, root: Path, provider=None, *, cards=CARDS, budget: int = 60, plan:
     return state, out
 
 
-STOPS = ("limit", "stopped")  # provider log outcomes a stop adds: the limit a provider reported, the router's stop
+# provider log outcomes a stop adds: the limit a provider reported, the router's stop, a call that got no answer
+STOPS = ("limit", "stopped", "error")
 
 
 def same_run(shortlist: dict) -> dict:
-    """A frozen shortlist without what differs between a run stopped on a provider limit and one never stopped:
-    its name and the provider log's count of limits and stops."""
+    """A frozen shortlist without what differs between a run stopped on the providers and one never stopped: its
+    name and the provider log's count of limits, stops and unanswered calls."""
     out = {k: v for k, v in shortlist.items() if k not in ("run_id", "providers")}
     out["providers"] = {p: {o: n for o, n in c.items() if o not in STOPS} for p, c in shortlist["providers"].items()}
     out["providers"] = {p: c for p, c in out["providers"].items() if c}
@@ -258,6 +268,10 @@ def test_alpha_counts_and_production_correlation_failures_are_read_from_private_
     pool.record_feedback(failed, "A1", 1.5, 1.1, 0.2, None, False, "manual")
     pool.record_feedback(passed, "A2", 1.5, 1.1, 0.2, None, True, "manual")
     assert prod_corr_failures(pool) == [(None, ("syn_a",))]
+    # each failure is kept with when its feedback was recorded: BRAIN's correlation period ends no later
+    [fb] = prod_corr_feedback(pool)
+    assert (fb["pool_id"], fb["card_id"], fb["fields"]) == (failed, None, ["syn_a"])
+    assert fb["recorded_at"] == pool.get(failed).feedback["recorded_at"]
 
 
 # -- the plan and the records --------------------------------------------------------------------------------------
@@ -296,6 +310,32 @@ def test_records_are_written_once_and_the_shortlist_only_with_the_close(tmp_path
     assert again.config == state.config and again.record("plan") == {"a": 1}
     with pytest.raises(FileNotFoundError):
         RunState.resume("no-such-run", tmp_path)
+
+
+def test_a_run_is_created_with_its_setup_records_or_not_at_all(tmp_path, monkeypatch):
+    """``RunState.open(..., records=...)``: the run and its records land in one transaction. An interruption while
+    they are written leaves no run to resume (and a fresh start works); a reopened run must hold the same records."""
+    cfg = RunConfig("setup-test", config_ref(), CARDS, SimSettings(), 5)
+    put = RunState._put_record
+
+    def interrupted(*a):
+        raise KeyboardInterrupt("synthetic interruption")
+
+    monkeypatch.setattr(RunState, "_put_record", staticmethod(interrupted))
+    with pytest.raises(KeyboardInterrupt):
+        RunState.open(cfg, tmp_path, records={"plan": {"a": 1}, "screening": {"b": 2}})
+    with pytest.raises(FileNotFoundError, match="no configuration"):
+        RunState.resume("setup-test", tmp_path)  # no run without its plan
+    monkeypatch.setattr(RunState, "_put_record", staticmethod(put))
+    state = RunState.open(cfg, tmp_path, records={"plan": {"a": 1}, "screening": {"b": 2}})
+    assert (state.record("plan"), state.record("screening")) == ({"a": 1}, {"b": 2})
+    assert RunState.open(cfg, tmp_path, records={"plan": {"a": 1}}).resumes == 1  # the same records: reopened
+    with pytest.raises(IncompatibleCheckpoint, match="set up with another plan"):
+        RunState.open(cfg, tmp_path, records={"plan": {"a": 2}})
+    assert state.save_records({"x": {"c": 3}, "y": {"d": 4}}) and not state.save_records({"x": {"c": 3}})
+    with pytest.raises(RunStateError, match="other contents"):  # all of them or none
+        state.save_records({"z": {"e": 5}, "x": {"c": 4}})
+    assert state.record("z") is None
 
 
 # -- the loop --------------------------------------------------------------------------------------------------------
@@ -407,13 +447,19 @@ def test_an_error_outside_the_simulation_propagates_and_fails_no_trial(snap, tmp
     assert [t.status for t in state.trials()] == ["running"]
 
 
-def test_an_open_provider_that_failed_leaves_the_run_stopped_and_a_resume_asks_again(snap, tmp_path, fake_sim):
+def test_an_open_provider_that_failed_stops_the_run_at_that_attempt_and_a_resume_asks_it_first(snap, tmp_path,
+                                                                                                 fake_sim):
+    """No answer while a provider is still open (a timeout): the run stops there, so no later hypothesis spends
+    the budget in its place, and a resume asks for that attempt before anything else."""
     flaky = FakeProvider({**ANSWERS, "H2": [ProviderError("fake", "gave no answer")]})
-    state, out = run(snap, tmp_path, flaky)
-    assert out.status == "stopped" and "H2" in out.reason and state.status == "stopped"
-    assert state.record(SHORTLIST) is None
-    again = run_search(RunState.open(state.config, tmp_path), snap, router(FakeProvider()), plan_for())
-    assert again.status == "finished" and [s["hypothesis_id"] for s in again.shortlist] == ["H1", "H2"]
+    state, out = run(snap, tmp_path, flaky, budget=6)
+    assert out.status == "stopped" and "H2 (attempt 0)" in out.reason and state.status == "stopped"
+    assert [q.hypothesis.hypothesis_id for q in flaky.requests] == ["H1", "H2"]  # H3 is not asked in its place
+    assert state.record(SHORTLIST) is None and state.spent == 3  # H1's three trials; three left for H2
+    again = FakeProvider()
+    out = run_search(RunState.open(state.config, tmp_path), snap, router(again), plan_for())
+    assert again.requests[0].hypothesis.hypothesis_id == "H2" and out.status == "finished"
+    assert out.report["hypotheses"]["H2"]["charged"] == 3 and out.report["hypotheses"]["H3"]["outcome"] == BUDGET
 
 
 def test_a_run_reopened_with_another_plan_or_pool_setup_is_refused(snap, tmp_path, fake_sim):
@@ -439,52 +485,110 @@ def test_an_empty_shortlist_says_why_on_the_real_simulator(snap, tmp_path):
 # -- stops and resumes: the same records as a run never stopped -----------------------------------------------------
 
 
-def _reference(snap) -> dict:
-    with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp, pytest.MonkeyPatch.context() as mp:
-        s = Sim()
+def _searched(snap, root: Path, *, cards=CARDS, budget: int = 60, answers=None, stop_at: int | None = None,
+              limit_at: int | None = None, error_at: int | None = None, pool=None, plan: SearchPlan | None = None,
+              resume_pool=None) -> tuple[RunState, int]:
+    """Run a search until it finishes: Ctrl-C on the ``stop_at``-th simulation, the providers closing from call
+    ``limit_at`` or failing call ``error_at`` (of the first session's provider); each stop is followed by a resume
+    (on ``resume_pool`` when given) with a provider that answers. Returns the finished run and how often it stopped."""
+    s = Sim(stop_at=stop_at)
+    plan = plan or plan_for(cards, pool=pool is not None)
+    with pytest.MonkeyPatch.context() as mp:
         mp.setattr(SearchSnapshot, "simulate", lambda self, *a, **k: s(self, *a, **k))
-        state, _ = run(snap, Path(tmp))
-        return records(state)
-
-
-@pytest.fixture(scope="module")
-def reference(snap):
-    return _reference(snap)
-
-
-@hyp_settings(PROPERTY, max_examples=12)
-@given(stop_at=st.integers(1, 3 * 21), limit_at=st.one_of(st.none(), st.integers(1, 7)))
-@example(stop_at=7, limit_at=None)  # Ctrl-C in H2's base screen
-@example(stop_at=63, limit_at=4)  # the providers close before H2's revision, then Ctrl-C on the last simulation
-def test_a_run_stopped_anywhere_and_resumed_ends_with_the_records_of_one_never_stopped(snap, reference, stop_at,
-                                                                                       limit_at):
-    """Ctrl-C on any simulation, and the providers reaching their limits before any call: each stop checkpoints the
-    run, and resuming until it finishes gives the same trials (order, owners, results), generations, provider calls
-    and frozen shortlist as the uninterrupted run. Budgets hold throughout."""
-    with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp, pytest.MonkeyPatch.context() as mp:
-        root, s = Path(tmp), Sim(stop_at=stop_at)
-        mp.setattr(SearchSnapshot, "simulate", lambda self, *a, **k: s(self, *a, **k))
-        provider = FakeProvider(fail_from=limit_at)
+        provider = FakeProvider(answers, fail_from=limit_at, error_at=error_at)
         stops = 0
-        for _ in range(6):
-            state = RunState.open(config(snap), root)
+        for _ in range(8):
+            state = RunState.open(config(snap, cards=cards, budget=budget), root)
             try:
-                out = run_search(state, snap, router(provider), plan_for())
+                out = run_search(state, snap, router(provider), plan, pool=pool)
             except KeyboardInterrupt:
                 assert state.status == "stopped"
-                stops += 1
-                continue
-            if out.status == "finished":
-                break
-            assert out.status == "stopped" and state.status == "stopped" and state.record(SHORTLIST) is None
+            else:
+                if out.status == "finished":
+                    return state, stops
+                assert out.status == "stopped" and state.status == "stopped" and state.record(SHORTLIST) is None
             stops += 1
-            provider = FakeProvider()  # the subscription reopened
-        assert out.status == "finished" and stops >= 1
+            provider, pool = FakeProvider(answers), resume_pool or pool  # the subscription reopened
+    raise AssertionError("the run did not finish")
+
+
+@hyp_settings(PROPERTY, max_examples=25)
+@given(budget=st.integers(1, 63), caps=st.tuples(*[st.integers(1, 12)] * 3), late=st.booleans(),
+       stop_at=st.one_of(st.none(), st.integers(1, 63)), limit_at=st.one_of(st.none(), st.integers(1, 7)),
+       error_at=st.one_of(st.none(), st.integers(1, 7)))
+@example(budget=60, caps=(12, 12, 12), late=False, stop_at=7, limit_at=None, error_at=None)  # Ctrl-C in H2's base
+@example(budget=60, caps=(12, 12, 12), late=False, stop_at=63, limit_at=4, error_at=None)  # limits, then Ctrl-C
+# no answer for H1 while the provider is open: H2 must not spend the three trials in its place
+@example(budget=3, caps=(12, 12, 12), late=False, stop_at=None, limit_at=None, error_at=1)
+# H1 reaches its cap of two with one trial left: Ctrl-C on H2's first trial (simulations 7 to 9; each trial
+# simulates three times) must not turn that into budget_spent on resume
+@example(budget=3, caps=(2, 12, 12), late=True, stop_at=7, limit_at=None, error_at=None)
+def test_a_run_stopped_anywhere_and_resumed_ends_with_the_records_of_one_never_stopped(snap, budget, caps, late,
+                                                                                       stop_at, limit_at, error_at):
+    """Ctrl-C on any simulation, the providers reaching their limits, and a provider still open giving no answer,
+    under any run budget and trial caps (so they compete): each stop checkpoints the run, and resuming until it
+    finishes gives the same trials (order, owners, results), generations, provider calls and frozen shortlist
+    (every hypothesis's outcome included) as the run never stopped. Budgets hold throughout."""
+    cards = tuple(replace(c, trial_cap=cap) for c, cap in zip(CARDS, caps))
+    answers = LATE if late else ANSWERS
+    with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp:
+        whole, _ = _searched(snap, Path(tmp) / "whole", cards=cards, budget=budget, answers=answers)
+        state, _ = _searched(snap, Path(tmp) / "stopped", cards=cards, budget=budget, answers=answers,
+                             stop_at=stop_at, limit_at=limit_at, error_at=error_at)
         got = records(state)
-        assert got == reference
-        assert state.spent <= state.config.budget
+        assert got == records(whole)
+        assert state.spent <= budget
         assert all(v["charged"] <= v["cap"] for v in got["shortlist"]["hypotheses"].values())
         assert all(v["attempts"] <= MAX_REVISIONS + 1 for v in got["shortlist"]["hypotheses"].values())
+
+
+def _pool(root: Path, extra: int = 0, base_seed: int = 101):
+    """A synthetic factor pool: one member whose IS PnL is unlike any candidate's, then ``extra`` members that copy
+    the fake simulation of H1's base variants (window 20 and 60, the same length) with a far higher Sharpe, so a
+    screen that compares with them fails H1's correlation line."""
+    from alphalab.brain.pool.registry import Pool
+    pool = Pool(root)
+    add_member(pool, sim(2.0, seed=base_seed).pnl, sharpe=2.0)
+    for i in range(extra):
+        expr = GOOD["expression"].replace("WINDOW", ("20", "5")[i % 2])
+        add_member(pool, _sim(sharpe_of(expr), SimSettings(), len(expr)).pnl, sharpe=50.0)
+    return pool
+
+
+@hyp_settings(PROPERTY, max_examples=10)
+@given(stop_at=st.integers(1, 63), other=st.sampled_from(["grown", "other"]))
+@example(stop_at=1, other="grown")  # a stop before any completed screen, resumed on a pool that gained members
+@example(stop_at=1, other="other")  # ... and on a pool without the data the run was set up with
+def test_a_run_set_up_with_a_pool_compares_with_that_pool_data_whenever_it_was_stopped(snap, stop_at, other):
+    """The pool view is fixed when the run is set up, not at its first screen: a run stopped anywhere (before its
+    first completed screen too) and resumed on a pool that only gained members since ends with the records of the
+    run never stopped, and one resumed on a pool without the data it was set up with is refused before anything is
+    asked or charged."""
+    with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp:
+        root = Path(tmp)
+        whole, _ = _searched(snap, root / "whole", pool=_pool(root / "pool-whole"))
+        if other == "grown":
+            state, stops = _searched(snap, root / "stopped", pool=_pool(root / "pool"), stop_at=stop_at,
+                                     resume_pool=_pool(root / "pool-grown", extra=2))
+            assert stops == 1 and records(state) == records(whole)
+            return
+        with pytest.MonkeyPatch.context() as mp, pytest.raises(KeyboardInterrupt):
+            mp.setattr(SearchSnapshot, "simulate", lambda self, *a, **k: Sim(stop_at=1)(self, *a, **k))
+            run(snap, root / "stopped", plan=plan_for(pool=True), pool=_pool(root / "pool"))
+        state = RunState.open(config(snap), root / "stopped")
+        spent, asked = state.spent, FakeProvider()
+        with pytest.raises(IncompatibleCheckpoint, match="set up against other pool data"):
+            run_search(state, snap, router(asked), plan_for(pool=True), pool=_pool(root / "pool-other", base_seed=7))
+        assert state.spent == spent and not asked.requests
+
+
+def test_the_pool_members_a_run_is_set_up_with_decide_its_screens(snap, tmp_path, fake_sim):
+    """The members ``_pool`` adds do change the run when it is set up with them (so the property above bites)."""
+    _, plain = run(snap, tmp_path / "plain", plan=plan_for(pool=True), pool=_pool(tmp_path / "p1"))
+    _, crowded = run(snap, tmp_path / "crowded", plan=plan_for(pool=True), pool=_pool(tmp_path / "p2", extra=2))
+    assert plain.report["hypotheses"]["H1"]["outcome"] == QUALIFIED
+    assert crowded.report["hypotheses"]["H1"]["outcome"] != QUALIFIED
+    assert crowded.report["hypotheses"]["H1"]["detail"][0]["first_failures"].get("correlation")
 
 
 @hyp_settings(PROPERTY, max_examples=15)
@@ -601,6 +705,86 @@ def test_the_cli_checkpoints_an_interruption_and_resumes(cli_env, tmp_path, caps
     assert _row(tmp_path / "runs", "cli-ctrl-c", "SELECT status FROM trials ORDER BY seq DESC") == "running"
     assert cli("--run-id", "cli-ctrl-c", "--resume") == 0
     assert _frozen(tmp_path / "runs", "cli-ctrl-c")["spent"] == 21
+
+
+def _sigterm(*a, **k):
+    """What SIGTERM does at this point: call the handler installed for it (only ``alab search run``'s raises)."""
+    handler = signal.getsignal(signal.SIGTERM)
+    assert callable(handler), "SIGTERM is not handled here"
+    handler(signal.SIGTERM, None)
+
+
+def _once(original, before: bool = True):
+    """``original``, except that its first call is interrupted (Ctrl-C) before it runs, or after it returned."""
+    calls = []
+
+    def wrapper(*a, **k):
+        calls.append(1)
+        if len(calls) == 1 and before:
+            raise KeyboardInterrupt("synthetic interruption")
+        out = original(*a, **k)
+        if len(calls) == 1:
+            raise KeyboardInterrupt("synthetic interruption")
+        return out
+    return wrapper
+
+
+@pytest.mark.parametrize("stage", ["snapshot", "pool", "plan", "router", "finish", "finished"])
+def test_the_cli_interrupted_anywhere_says_what_to_do_and_that_works(cli_env, tmp_path, capsys, monkeypatch,
+                                                                    stage):
+    """Ctrl-C or SIGTERM from the start of setup to the shortlist's freeze: the CLI exits 130 and either says
+    nothing was run (setup: start again) or that the run is checkpointed with a resume command carrying the run and
+    pool folders. Following what it says ends with the shortlist of a run never interrupted."""
+    monkeypatch.setattr(search_cli, "VariantGrid", lambda: SMALL)
+    cli, new, _ = cli_env
+    pool_root = tmp_path / "pool"
+    _pool(pool_root)
+    new = (*new[:-1], "--pool-root", str(pool_root))  # with a factor pool, in a folder of its own
+    assert cli("--run-id", "cli-whole", *new) == 0
+    capsys.readouterr()
+    with pytest.MonkeyPatch.context() as mp:
+        if stage == "snapshot":  # SIGTERM while the snapshot loads
+            mp.setattr(search_cli, "open_snapshot", _sigterm)
+        elif stage == "pool":
+            mp.setattr(search_cli, "open_pool", _once(search_cli.open_pool))
+        elif stage == "plan":  # while the run and its plan are written
+            mp.setattr(RunState, "_put_record", staticmethod(_once(RunState._put_record)))
+        elif stage == "router":
+            mp.setattr(search_cli, "make_router", _once(search_cli.make_router))
+        else:  # before the shortlist is frozen with the close, or right after
+            mp.setattr(RunState, "finish", _once(RunState.finish, before=stage == "finish"))
+        assert cli("--run-id", "cli-stage", *new) == search_cli.EXIT_INTERRUPTED
+    out = capsys.readouterr().out
+    if stage in ("snapshot", "pool", "plan"):
+        assert "interrupted while setting up run cli-stage: nothing was run. Start it again with the same " \
+               "options." in out and "checkpointed" not in out
+        assert cli("--run-id", "cli-stage", "--resume") == search_cli.EXIT_REFUSED  # nothing to resume
+        assert cli("--run-id", "cli-stage", *new) == 0
+    else:
+        assert "interrupted: run cli-stage is checkpointed" in out
+        command = out.split("resume with: ")[1].strip()
+        argv = shlex.split(command)
+        assert argv[:6] == ["alab", "search", "run", "--run-id", "cli-stage", "--resume"]
+        assert argv[argv.index("--runs-root") + 1] == str(tmp_path / "runs")
+        assert argv[argv.index("--pool-root") + 1] == str(pool_root)
+        assert alab._run_subcommand(argv[1:]) == 0  # the printed command, as printed
+    assert same_run(_frozen(tmp_path / "runs", "cli-stage")) == same_run(_frozen(tmp_path / "runs", "cli-whole"))
+
+
+def test_the_cli_refuses_to_resume_a_run_on_other_pool_data(cli_env, tmp_path, capsys, monkeypatch, fake_sim):
+    """A run set up with one pool and stopped before its first screen cannot be resumed on another."""
+    monkeypatch.setattr(search_cli, "VariantGrid", lambda: SMALL)
+    cli, new, _ = cli_env
+    _pool(tmp_path / "pool")
+    _pool(tmp_path / "other", base_seed=7)
+    new = (*new[:-1], "--pool-root", str(tmp_path / "pool"))
+    fake_sim.stop_at = 1
+    assert cli("--run-id", "cli-pool", *new) == search_cli.EXIT_INTERRUPTED
+    fake_sim.stop_at = None
+    capsys.readouterr()
+    assert cli("--run-id", "cli-pool", "--resume", "--pool-root", str(tmp_path / "other")) == search_cli.EXIT_REFUSED
+    assert "was set up against other pool data" in capsys.readouterr().out
+    assert cli("--run-id", "cli-pool", "--resume", "--pool-root", str(tmp_path / "pool")) == 0
 
 
 def test_the_cli_reports_zero_survivors_clearly(cli_env, tmp_path, capsys, monkeypatch, fake_sim):

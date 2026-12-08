@@ -2,10 +2,15 @@
 hypothesis, the crowding prior, and a frozen shortlist. ``alab search run`` (``alphalab.search.cli``) drives it.
 
 **The plan.** What the loop decides beyond the ``RunConfig`` is fixed when the run starts and saved with its records
-(``RunState.save_record("plan", ...)``), so a resumed run follows it whatever changed since: the order in which the
-hypotheses get the budget, how many revisions each may have (at most ``MAX_REVISIONS``), how many candidates each
-attempt declares, the variant grid, the field descriptions and operators the requests use, and whether screens
-compare with the factor pool. A run reopened with another plan raises ``IncompatibleCheckpoint``.
+(``setup_records``, written with the run's creation: ``RunState.open(..., records=...)``), so a resumed run follows it
+whatever changed since: the order in which the hypotheses get the budget, how many revisions each may have (at most
+``MAX_REVISIONS``), how many candidates each attempt declares, the variant grid, the field descriptions and operators
+the requests use, and whether screens compare with the factor pool. A run reopened with another plan raises
+``IncompatibleCheckpoint``. With the plan, in the same transaction, go the screening inputs: the pool view (the pool
+members the screens compare with, and a digest of their data; ``screening.PoolView``) and the consultant-test config
+key. Every screen of the run uses that view, the first one included, and a run resumed with a pool that does not
+hold the view's data or with another config is refused before anything is asked or charged; a pool that has only
+gained members since compares the same.
 
 **The crowding prior** (spec 6.4 step 8) orders the hypotheses; it never makes one ineligible. Its inputs are
 approved private local artifacts, read when the run starts: the BRAIN field catalog export (``alphaCount`` per field:
@@ -14,7 +19,9 @@ outside the band; a field without a count costs nothing) and the factor pool's B
 the production correlation and has the hypothesis's id as its card id, or the same fields, costs
 ``FEEDBACK_WEIGHT``). A hypothesis's penalty is the mean field cost plus the feedback cost; lower goes first, and
 ties keep the order the hypotheses were given in. With no catalog and no feedback (an empty history) every penalty
-is zero, so the order is the given order: the deterministic fallback.
+is zero, so the order is the given order: the deterministic fallback. BRAIN measures the production correlation on
+its own recent period, which can overlap the snapshot's holdout, so the plan records each feedback entry it used
+with the date it was recorded (``prod_corr_feedback``): a held-out claim can check what the prior may have seen.
 
 **The loop** runs in rounds: round 0 is each hypothesis's base generation in plan order, round r its revision r for
 each hypothesis still open. An attempt is a generation (``SubscriptionRouter.generate_for_run``, the saved one when
@@ -23,12 +30,16 @@ with every trial of the run (``screening.rank``). After each attempt the hypothe
 
 - ``qualified``: one of its candidates is eligible (every check line, the sign, years and stability gates pass);
 - ``revisions_used``: its last allowed attempt failed too;
-- ``budget_spent``: the run has charged its whole budget (no further attempt is asked for);
 - ``cap_reached``: the hypothesis has charged its trial cap;
 - otherwise revised: the next attempt's request carries feedback built from the local failure of this one (its
   strongest variant's BRAIN-style status, metrics, failed lines and gates, a targeted hint) and the templates
   already tried. An answer the router refused (``InvalidResponse``, ``InvalidCandidate``) uses up its attempt; the
   next request carries the refusal from the run's provider log.
+
+These depend only on the hypothesis's own records, which later attempts of other hypotheses never change. The run
+budget is checked when an attempt is about to be asked for: with nothing left the hypothesis ends ``budget_spent``
+(the cap is checked first, so a hypothesis at its cap ends ``cap_reached`` whatever the budget). So the outcome
+recorded for a hypothesis does not depend on when the run was stopped and resumed.
 
 Each attempt declares ``min(variants, the hypothesis's remaining cap)`` candidates. A candidate whose trial another
 hypothesis already charged costs nothing; the attempt is still described (and its revision prompted) from that
@@ -40,11 +51,12 @@ lake input (``InputChanged``) or a snapshot error from the simulation propagates
 **Stops and resumes.** Everything the loop decides is rebuilt from the run's records, so a resumed run makes the
 same claims in the same order as one never stopped, and ends with the same records and shortlist: an attempt the
 records already hold (a saved generation, a logged refusal) is followed as made, so only the newest attempt of each
-hypothesis is decided from the run's state. When no provider
-can answer the router stops the run (``status == "stopped"``, ``reopens_at``). A provider that failed while another
-was still open leaves its hypothesis open for this session; the run then stops instead of freezing, and a resume asks
-again. An interruption (``KeyboardInterrupt``; the CLI turns SIGTERM into one) stops the run and propagates; a trial
-it cut off is evaluated again on resume without being charged again.
+hypothesis is decided from the run's state. When no provider can answer the router stops the run
+(``status == "stopped"``, ``reopens_at``). When the providers gave no answer while one was still open (a timeout, a
+failed call), the run stops at that attempt too, so no later hypothesis spends the budget in its place; a resume asks
+for it again first. An interruption (``KeyboardInterrupt``; the CLI turns SIGTERM into one), from the setup checks
+to the shortlist's freeze, stops the run and propagates; a trial it cut off is evaluated again on resume without
+being charged again.
 
 **The shortlist.** When every hypothesis is settled, or the budget is spent, the shortlist is frozen with the run's
 records in one transaction (``RunState.finish``): for each hypothesis with an eligible candidate, its best-ranked one
@@ -68,6 +80,7 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any
 
+from alphalab.brain.checks import load_config
 from alphalab.brain.pool.admission import DEFAULT_AGAINST
 from alphalab.lake.client import InputChanged
 from alphalab.search.generation import (
@@ -80,14 +93,22 @@ from alphalab.search.generation import (
 )
 from alphalab.search.providers import ProviderError, ProvidersExhausted
 from alphalab.search.run_state import Hypothesis, IncompatibleCheckpoint, RunConfig, RunState, RunStateError
-from alphalab.search.screening import Ranked, Screening, rank, screen_generation
+from alphalab.search.screening import (
+    PoolMismatch,
+    PoolView,
+    Ranked,
+    Screening,
+    config_key,
+    rank,
+    screen_generation,
+)
 from alphalab.search.snapshot import SELECTION_END, SELECTION_START, SnapshotError
 
 MAX_REVISIONS = 3  # targeted revisions per hypothesis (design spec 6.4 step 7)
 DEFAULT_VARIANTS = 5  # candidates per attempt: the base and its four nearest variants on the default grid
 CROWDING_BAND = (50, 1000)  # BRAIN alpha counts the crowding prior prefers (design spec 6.4 step 8)
 FEEDBACK_WEIGHT = 1.0  # penalty per pool entry like the hypothesis that failed BRAIN's production correlation
-PLAN, SHORTLIST = "plan", "shortlist"  # the run records this module writes
+PLAN, SCREENING, SHORTLIST = "plan", "screening", "shortlist"  # the run records this module writes
 POOL_STATUSES = ("candidate", "pooled", "handed_off", "brain_checked", "submitted", "rejected")
 REFUSALS = ("invalid_response", "invalid_candidate")  # provider log outcomes of a refused answer
 QUALIFIED, BUDGET, CAP, REVISIONS_USED = "qualified", "budget_spent", "cap_reached", "revisions_used"
@@ -139,14 +160,22 @@ def load_alpha_counts(path: str | Path) -> dict[str, int]:
     return out
 
 
-def prod_corr_failures(pool: Any) -> list[tuple[str | None, tuple[str, ...]]]:
-    """(card id, sorted fields) of each factor pool entry whose recorded BRAIN feedback failed the production
-    correlation, in pool order."""
+def prod_corr_feedback(pool: Any) -> list[dict]:
+    """Each factor pool entry whose recorded BRAIN feedback failed the production correlation, in pool order: its
+    pool id, card id, sorted fields and when the feedback was recorded (BRAIN's correlation period ends no later)."""
     out = []
     for m in pool.members(set(POOL_STATUSES)):
-        if (m.feedback or {}).get("prod_corr_passed") is False:
-            out.append((m.card_id, tuple(sorted(m.fields))))
+        fb = m.feedback or {}
+        if fb.get("prod_corr_passed") is False:
+            out.append({"pool_id": m.pool_id, "card_id": m.card_id, "fields": sorted(m.fields),
+                        "recorded_at": fb.get("recorded_at")})
     return out
+
+
+def prod_corr_failures(pool: Any) -> list[tuple[str | None, tuple[str, ...]]]:
+    """(card id, sorted fields) of each factor pool entry whose recorded BRAIN feedback failed the production
+    correlation, in pool order: the crowding prior's ``failures``."""
+    return [(f["card_id"], tuple(f["fields"])) for f in prod_corr_feedback(pool)]
 
 
 def field_penalty(count: int | None, band: tuple[int, int] = CROWDING_BAND) -> float:
@@ -404,11 +433,15 @@ def _raised(state: RunState, generation: Generation) -> str | None:
     return None
 
 
+class _Unanswered(Exception):
+    """The providers gave no answer for an attempt while one was still open: the run stops there."""
+
+
 class _Search:
     def __init__(self, state: RunState, snapshot: Any, router: Any, plan: SearchPlan, pool: Any,
-                 cfg: Mapping[str, Any] | None, progress: Callable[[str], None]):
+                 view: PoolView | None, cfg: Mapping[str, Any], progress: Callable[[str], None]):
         self.state, self.snapshot, self.router, self.plan = state, _Simulating(snapshot), router, plan
-        self.pool, self.cfg, self.progress = pool, cfg, progress
+        self.pool, self.view, self.cfg, self.progress = pool, view, cfg, progress
         self.cards = {hid: _Card(state.config.hypothesis(hid)) for hid in plan.order}
 
     def charged(self, hid: str) -> int:
@@ -421,7 +454,7 @@ class _Search:
         while True:
             try:
                 return screen_generation(self.state, gen, self.snapshot, self.pool, cfg=self.cfg,
-                                         against=self.plan.against)
+                                         against=self.plan.against, view=self.view)
             except _SimulationFailed as e:  # the candidate's simulation failed: record it, never simulate it again
                 key = _raised(self.state, gen)
                 if key is None:
@@ -468,10 +501,11 @@ class _Search:
                                                       "provider": "", "detail": {"error": str(e)}}
             except ProvidersExhausted:
                 raise
-            except ProviderError as e:
+            except ProviderError as e:  # stop here: a later hypothesis must not spend the budget in its place
                 card.error = str(e)
-                self.progress(f"{hid} attempt {k}: no provider answered ({e}); left for the next session")
-                return
+                self.progress(f"{hid} attempt {k}: no provider answered ({e}); the run stops here")
+                raise _Unanswered(f"no provider answered for {hid} (attempt {k}): {e}; resume the run to ask "
+                                  f"again") from None
         if refusal is not None:
             card.attempts.append({"attempt": k, "status": "refused", "provider": refusal.get("provider", ""),
                                   "outcome": refusal["outcome"], "revised_for": card.revised_for})
@@ -499,16 +533,10 @@ class _Search:
                       (f" (first failures: {', '.join(f'{s} {n}' for s, n in sorted(failures.items()))})"
                        if failures else ""))
         why = _failure(best) if best is not None else "screen_failed"
-        if self.made(hid, k + 1):  # the run already revised here: follow its records
-            self.advance(card, k, "", why)
-        elif eligible:
+        # decided from the hypothesis's own records only (the budget is checked before the next attempt is asked
+        # for), so a resume decides the same whatever other hypotheses charged since
+        if eligible and not self.made(hid, k + 1):
             card.outcome = QUALIFIED
-        elif k >= self.plan.revisions:
-            card.outcome = REVISIONS_USED
-        elif state.remaining <= 0:
-            card.outcome = BUDGET
-        elif self.charged(hid) >= h.trial_cap:
-            card.outcome = CAP
         else:
             self.advance(card, k, revision_feedback(k + 1, self.plan.revisions, self.tried(hid, k), gen, mine), why)
 
@@ -517,19 +545,14 @@ class _Search:
             for rnd in range(self.plan.revisions + 1):
                 for hid in self.plan.order:
                     card = self.cards[hid]
-                    if not card.outcome and not card.error and card.attempt == rnd:
+                    if not card.outcome and card.attempt == rnd:
                         self.step(card)
         except ProvidersExhausted as e:  # the router stopped the run with its reason
             return SearchOutcome("stopped", str(e), self.report(), e.reopens_at)
-        except KeyboardInterrupt:
+        except _Unanswered as e:
             self.state.stop()
-            raise
-        waiting = [c.hypothesis.hypothesis_id for c in self.cards.values() if not c.outcome]
-        if waiting and self.state.remaining > 0:
-            self.state.stop()
-            return SearchOutcome("stopped", f"no provider answered for {', '.join(waiting)} in this session; resume "
-                                            f"the run to ask again", self.report())
-        for c in self.cards.values():
+            return SearchOutcome("stopped", str(e), self.report())
+        for c in self.cards.values():  # every card is settled after the last round; a guard, never reached
             c.outcome = c.outcome or BUDGET
         report = self.report()
         self.state.finish(records={SHORTLIST: report})
@@ -579,31 +602,72 @@ class _Search:
                 "empty": not selected, "reason": reason, "hypotheses": hyps}
 
 
+def setup_records(plan: SearchPlan, pool: Any = None, cfg: Mapping[str, Any] | None = None) -> dict[str, dict]:
+    """The records a run is set up with (``RunState.open(..., records=...)`` writes them with its creation): the
+    plan, and the screening inputs, the pool view of ``pool`` (None without one) and the key of ``cfg`` (the
+    consultant-test config, default ``load_config()``)."""
+    if plan.pool != (pool is not None):
+        raise ValueError(f"the plan screens {'with' if plan.pool else 'without'} the factor pool; "
+                         f"{'give' if plan.pool else 'do not give'} one")
+    cfg = load_config() if cfg is None else cfg
+    view = None if pool is None else PoolView.of(pool, plan.against)
+    return {PLAN: plan.to_dict(),
+            SCREENING: {"pool_view": None if view is None else view.to_dict(), "config_key": config_key(cfg)}}
+
+
+def _screening_view(state: RunState, saved: Mapping[str, Any], pool: Any, cfg: Mapping[str, Any]) -> PoolView | None:
+    """The pool view the run was set up with, once ``pool`` and ``cfg`` are shown to match its screening inputs
+    (else ``IncompatibleCheckpoint``)."""
+    run_id = state.config.run_id
+    if saved["config_key"] != config_key(cfg):
+        raise IncompatibleCheckpoint(f"the consultant-test config differs from the one run {run_id} was set up with")
+    if saved["pool_view"] is None:
+        return None
+    view = PoolView.from_dict(saved["pool_view"])
+    try:
+        view.inputs(pool)
+    except PoolMismatch as e:
+        raise IncompatibleCheckpoint(f"run {run_id} was set up against other pool data ({e}); resume it with the "
+                                     f"pool it was set up with") from e
+    return view
+
+
 def run_search(state: RunState, snapshot: Any, router: Any, plan: SearchPlan, *, pool: Any = None,
                cfg: Mapping[str, Any] | None = None,
                progress: Callable[[str], None] | None = None) -> SearchOutcome:
     """Run (or resume) the search of ``state`` on ``snapshot`` (the run's: ``screen_generation`` refuses another)
-    with ``router`` (a ``SubscriptionRouter``) under ``plan`` (saved with the run when it has none; another plan raises
-    ``IncompatibleCheckpoint``). ``pool``: the factor pool, given exactly when ``plan.pool``. ``cfg``: the
-    consultant-test config (default ``load_config()``). ``progress`` gets one line per attempt. A finished run
-    returns its frozen shortlist without doing anything."""
+    with ``router`` (a ``SubscriptionRouter``) under ``plan``. A run without setup records gets them now, in one
+    transaction (``setup_records``); otherwise ``plan`` must be the one it recorded and ``pool`` and ``cfg`` must
+    match its screening inputs, else ``IncompatibleCheckpoint`` before anything is asked or charged. ``pool``: the
+    factor pool, given exactly when ``plan.pool``. ``cfg``: the consultant-test config (default ``load_config()``).
+    ``progress`` gets one line per attempt. A finished run returns its frozen shortlist without doing anything. An
+    interruption anywhere stops the run (it resumes from its records) and propagates."""
     plan.check(state.config)
     if plan.pool != (pool is not None):
         raise ValueError(f"the plan screens {'with' if plan.pool else 'without'} the factor pool; "
                          f"{'give' if plan.pool else 'do not give'} one")
-    saved = state.record(PLAN)
-    if saved is None:
-        state.save_record(PLAN, plan.to_dict())
-    elif saved != json.loads(json.dumps(plan.to_dict())):
-        raise IncompatibleCheckpoint(f"run {state.config.run_id} was planned differently (its hypothesis order, "
-                                     f"revisions, variants, grid, fields, operators or pool); resume it with the "
-                                     f"plan it recorded (alab search run --resume)")
-    if state.status == "finished":
-        frozen = state.record(SHORTLIST)
-        if frozen is None:
-            raise RunStateError(f"run {state.config.run_id} is finished but has no shortlist")
-        return SearchOutcome("finished", "", frozen)
-    return _Search(state, snapshot, router, plan, pool, cfg, progress or (lambda line: None)).run()
+    try:
+        saved = state.record(PLAN)
+        if saved is not None and saved != json.loads(json.dumps(plan.to_dict())):
+            raise IncompatibleCheckpoint(f"run {state.config.run_id} was planned differently (its hypothesis order, "
+                                         f"revisions, variants, grid, fields, operators or pool); resume it with the "
+                                         f"plan it recorded (alab search run --resume)")
+        if state.status == "finished":
+            frozen = state.record(SHORTLIST)
+            if frozen is None:
+                raise RunStateError(f"run {state.config.run_id} is finished but has no shortlist")
+            return SearchOutcome("finished", "", frozen)
+        cfg = load_config() if cfg is None else cfg
+        if saved is None:
+            state.save_records(setup_records(plan, pool, cfg))
+        inputs = state.record(SCREENING)
+        if inputs is None:
+            raise RunStateError(f"run {state.config.run_id} has a plan but no screening inputs; start it again")
+        view = _screening_view(state, inputs, pool, cfg)
+        return _Search(state, snapshot, router, plan, pool, view, cfg, progress or (lambda line: None)).run()
+    except KeyboardInterrupt:
+        state.stop()
+        raise
 
 
 def saved_plan(state: RunState) -> SearchPlan:

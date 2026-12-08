@@ -4,13 +4,16 @@ A new run needs a snapshot id, hypotheses (a PRIVATE local file of cards, or the
 binding of their inputs to field ids) and explicit budgets: ``--budget`` (trials the run may charge) and
 ``--trial-cap`` (trials per hypothesis, at most 24). The crowding prior reads the BRAIN field catalog export
 (``--catalog``, default ``configs/brain_fields/usa_d1_top3000_fields.csv`` when present) and the factor pool's BRAIN
-feedback (``--pool-root``, default the lake mirror's pool; ``--no-pool`` screens without it). ``--resume`` reopens a
-run under the configuration and plan it recorded, whatever the new-run options say.
+feedback (``--pool-root``, default the lake mirror's pool; ``--no-pool`` screens without it). The run is created with
+its plan and screening inputs in one transaction. ``--resume`` reopens a run under the configuration and plan it
+recorded, whatever the new-run options say; it needs the same ``--runs-root`` and a pool holding the data the run was
+set up with (the printed resume command carries both folders).
 
 Candidates come from the user's subscriptions (``SubscriptionRouter``: Claude Code, then Codex); the user runs any
 BRAIN simulation, nothing here calls BRAIN. Exit status: 0 finished (the shortlist is frozen, possibly empty); 1 the
-run was refused (bad options, another configuration under the run id, a changed snapshot); 3 stopped (no provider
-could answer: resume later); 130 interrupted (Ctrl-C or SIGTERM; checkpointed, resume to continue).
+run was refused (bad options, another configuration or plan under the run id, a changed snapshot, other pool data);
+3 stopped (no provider answered: resume later); 130 interrupted (Ctrl-C or SIGTERM): after setup the run is
+checkpointed (resume to continue), during setup nothing was run (start it again; the message says which).
 
 A real run loads the TOP3000 snapshot over the selection window (several GB), so it is a server job (CLAUDE.md rule
 8: ``systemd-run --user --unit=al-job-search-<run> -p Nice=10 -p MemoryMax=3G --collect ...``), and the provider CLIs
@@ -24,6 +27,7 @@ import argparse
 import contextlib
 import hashlib
 import json
+import shlex
 import signal
 import sys
 from collections.abc import Iterator, Mapping, Sequence
@@ -47,9 +51,10 @@ from alphalab.search.run import (
     SearchPlan,
     crowding_prior,
     load_alpha_counts,
-    prod_corr_failures,
+    prod_corr_feedback,
     run_search,
     saved_plan,
+    setup_records,
 )
 from alphalab.search.run_state import (
     Hypothesis,
@@ -196,17 +201,22 @@ def _new_run(args: argparse.Namespace) -> tuple[RunState, SearchPlan, Any, Any]:
     infos = load_catalog(catalog) if catalog else {}
     counts = load_alpha_counts(catalog) if catalog else {}
     pool = None if args.no_pool else open_pool(args.pool_root)
-    failures = prod_corr_failures(pool) if pool is not None else []
+    feedback = prod_corr_feedback(pool) if pool is not None else []
+    failures = [(f["card_id"], f["fields"]) for f in feedback]
     order, prior = crowding_prior(hyps, {f: counts[f] for f in used if f in counts}, failures)
+    pool_root = None if pool is None else str(args.pool_root) if args.pool_root is not None else "lake mirror"
     plan = SearchPlan(order=order, revisions=args.revisions, variants=args.variants, grid=VariantGrid(),
                       fields=tuple(infos[f] for f in used if f in infos),
                       operators=tuple(load_names(args.operators)) if args.operators else None, extra_fields=extra,
                       pool=pool is not None, prior=prior,
                       inputs={"catalog": _file_ref(catalog), "operators": _file_ref(args.operators),
-                              "alpha_counts": sum(f in counts for f in used), "pool_feedback": len(failures)})
+                              "alpha_counts": sum(f in counts for f in used), "pool": pool_root,
+                              "pool_feedback": [{k: f[k] for k in ("pool_id", "card_id", "recorded_at")}
+                                                for f in feedback]})
     config = RunConfig(args.run_id, snapshot.ref(), tuple(hyps), snapshot.settings(), args.budget,
                        conventions_key(snapshot.conventions))
-    return RunState.open(config, args.runs_root), plan, snapshot, pool
+    # the plan and the screening inputs are written with the run's creation: a run never exists without them
+    return RunState.open(config, args.runs_root, records=setup_records(plan, pool)), plan, snapshot, pool
 
 
 def _resumed_run(args: argparse.Namespace) -> tuple[RunState, SearchPlan, Any, Any]:
@@ -279,14 +289,33 @@ def print_report(outcome: SearchOutcome) -> None:
 # -- the command -------------------------------------------------------------------------------------------------------
 
 
+def resume_command(args: argparse.Namespace) -> str:
+    """The command that resumes the run of ``args``: its folders and providers included."""
+    parts = ["alab", "search", "run", "--run-id", args.run_id, "--resume"]
+    if args.runs_root is not None:
+        parts += ["--runs-root", str(args.runs_root)]
+    if args.pool_root is not None:
+        parts += ["--pool-root", str(args.pool_root)]
+    if tuple(args.providers) != PROVIDERS:
+        parts += ["--providers", ",".join(args.providers)]
+    return " ".join(shlex.quote(p) for p in parts)
+
+
 def cmd_run(args: argparse.Namespace) -> int:
-    resume = f"alab search run --run-id {args.run_id} --resume"
-    try:
-        state, plan, snapshot, pool = _resumed_run(args) if args.resume else _new_run(args)
-    except (ValueError, KeyError, FileNotFoundError, RunStateError, SnapshotError, yaml.YAMLError) as e:
-        _out(f"refused: {e}")
-        return EXIT_REFUSED
-    with _sigterm_as_interrupt():
+    resume = resume_command(args)
+    with _sigterm_as_interrupt():  # from the start: an interrupted setup is reported as one, not as a checkpoint
+        try:
+            state, plan, snapshot, pool = _resumed_run(args) if args.resume else _new_run(args)
+        except KeyboardInterrupt:
+            if args.resume:
+                _out(f"interrupted while reopening run {args.run_id}: nothing was run. Resume with: {resume}")
+            else:  # the run and its plan are created in one transaction: either both exist or neither does
+                _out(f"interrupted while setting up run {args.run_id}: nothing was run. Start it again with the same "
+                     f"options.")
+            return EXIT_INTERRUPTED
+        except (ValueError, KeyError, FileNotFoundError, RunStateError, SnapshotError, yaml.YAMLError) as e:
+            _out(f"refused: {e}")
+            return EXIT_REFUSED
         try:
             outcome = run_search(state, snapshot, make_router(args.providers), plan, pool=pool,
                                  progress=lambda line: _out(f"  {line}"))

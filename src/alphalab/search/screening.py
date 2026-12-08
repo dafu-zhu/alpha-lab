@@ -396,21 +396,37 @@ def run_inputs(state: RunState) -> tuple[PoolView | None, str] | None:
 
 
 def screen_generation(state: RunState, generation: Generation, snapshot: SearchSnapshot, pool: Pool | None = None, *,
-                      cfg: Mapping[str, Any] | None = None, against: Iterable[str] = DEFAULT_AGAINST) -> Screening:
+                      cfg: Mapping[str, Any] | None = None, against: Iterable[str] = DEFAULT_AGAINST,
+                      view: PoolView | None = None) -> Screening:
     """Screen ``generation``'s candidates in order as trials of the run ``state`` (charged once each; a recorded
     result is reused). ``snapshot`` must be the run's. The run's first screen takes the pool view (members with a
     status in ``against``, and the submitted ones, with a digest of their data) and the config; later screens reuse
     that view and must have the same config, the same pool-or-none and a pool holding the view's data, else
-    ``IncompatibleCheckpoint``, raised before anything is charged. Stops at the run's budget, the hypothesis's cap or
-    a finished run."""
+    ``IncompatibleCheckpoint``, raised before anything is charged. ``view``: the pool view the run was set up with
+    (``alphalab.search.run`` fixes it when the run starts); the first screen uses it instead of the pool's members
+    now, the pool must hold its data, and a run whose screens used another view is refused, all before anything is
+    charged. Stops at the run's budget, the hypothesis's cap or a finished run."""
     run_id, run_snap, ref = state.config.run_id, state.config.snapshot, snapshot.ref()
     if ref.key() != run_snap.key():
         raise IncompatibleCheckpoint(f"run {run_id} reads snapshot {run_snap.snapshot_id} ({run_snap.key()[:12]}), "
                                      f"not {ref.snapshot_id} ({ref.key()[:12]})")
     cfg = load_config() if cfg is None else cfg
     fixed = run_inputs(state)
+    if view is not None:
+        if pool is None:
+            raise ValueError("a pool view needs its pool")
+        if view.statuses != tuple(sorted(set(against))):
+            raise IncompatibleCheckpoint(f"run {run_id}'s pool view compares with statuses {list(view.statuses)}, "
+                                         f"not {sorted(set(against))}")
+        if fixed is not None and fixed[0] != view:
+            raise IncompatibleCheckpoint(f"run {run_id} was screened with another pool view than the one given")
+        if fixed is None:
+            try:
+                view.inputs(pool)
+            except PoolMismatch as e:
+                raise IncompatibleCheckpoint(f"run {run_id} was set up against other pool data: {e}") from e
     if fixed is None:
-        view = None if pool is None else PoolView.of(pool, against)
+        view = view if view is not None else None if pool is None else PoolView.of(pool, against)
     else:
         view, key = fixed
         if key != config_key(cfg):
