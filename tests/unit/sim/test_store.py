@@ -675,23 +675,49 @@ def test_the_store_reads_sidecars_by_the_clients_rules_without_importing_boto3()
     assert subprocess.run([sys.executable, "-c", code]).returncode == 0
 
 
-_FETCH_STATES = ("absent", "pending", "local_only", "local_marked")
+_FETCH_STATES = ("absent", "pending", "replaced", "local_only", "local_marked")
+_BLOCKS = ("none", "none", "file", "sidecar", "s3_error")  # a reader holds the file; another process holds its
+# sidecar (no reads); S3 fails to serve the object
 
 
-@settings(max_examples=120, deadline=None, suppress_health_check=[HealthCheck.too_slow])
+def _fetched(year: int, state: str, held: bool, block: str, client: bool):
+    """What ``load`` reads for one year file (``test_a_copy_whose_download_did_not_finish_is_never_read``): the
+    local-only value -2.0, S3's object (the year), None (no year), or ``UnreadableInput``."""
+    if state == "local_only" or (state == "local_marked" and block != "sidecar"):
+        return -2.0
+    if state == "local_marked":  # its sidecar cannot be read: a local-only file or an unfinished copy?
+        return UnreadableInput
+    if state == "absent" and not (client and held):
+        return None
+    if not client or block == "sidecar":  # an unfinished copy and no way to fetch, or a sidecar that cannot be read
+        return UnreadableInput
+    if held:
+        return UnreadableInput if block in ("file", "s3_error") else float(year)
+    return UnreadableInput if block == "file" else None  # deleted in S3: dropped, unless held open
+
+
+@settings(max_examples=150, deadline=None, suppress_health_check=[HealthCheck.too_slow])
 @given(states=st.tuples(st.sampled_from(_FETCH_STATES), st.sampled_from(_FETCH_STATES)),
-       in_s3=st.tuples(st.booleans(), st.booleans()), locked=st.tuples(st.booleans(), st.booleans()),
+       in_s3=st.tuples(st.booleans(), st.booleans()), blocks=st.tuples(st.sampled_from(_BLOCKS), st.sampled_from(_BLOCKS)),
        client=st.booleans(), listing=st.sampled_from(("none", "sync", "other_field")))
-@example(states=("pending", "absent"), in_s3=(True, False), locked=(False, False), client=True,
+@example(states=("pending", "absent"), in_s3=(True, False), blocks=("none", "none"), client=True,
          listing="none")  # the re-review of PR #89 (ENG-446)
-def test_a_copy_whose_download_did_not_finish_is_never_read(states, in_s3, locked, client, listing):
-    """A field's year files in the mirror: nothing, a copy whose download did not finish (old bytes, the pending
-    mark), a local-only file, or a local-only file a failed replacement marked. S3 may hold each year's object or
-    not, a year's file may be held open by a reader (so it cannot be replaced or deleted), the store may have a lake
-    client or not, and may have taken its S3 listing (``sync``, another field's ``year_files``) or not. ``load``
-    never returns a pending copy's old bytes: with a client it reads S3's object, downloaded again, or no year when
-    S3 no longer holds it; when that cannot be done (a held file, or no client) it raises ``UnreadableInput``. A
-    local-only file is read, also a marked one, and is never deleted or replaced (ENG-446)."""
+@example(states=("pending", "absent"), in_s3=(True, False), blocks=("sidecar", "none"), client=False,
+         listing="none")  # its next re-review (ENG-487)
+@example(states=("replaced", "absent"), in_s3=(True, False), blocks=("sidecar", "none"), client=True,
+         listing="none")
+@example(states=("pending", "absent"), in_s3=(True, False), blocks=("s3_error", "none"), client=True,
+         listing="none")
+def test_a_copy_whose_download_did_not_finish_is_never_read(states, in_s3, blocks, client, listing):
+    """A field's year files in the mirror: nothing, a copy whose download did not finish (old bytes with the plain
+    pending mark, or with the mark of a local-only file the download then overwrote), a local-only file, or a
+    local-only file a failed replacement marked. S3 may hold each year's object or not; a reader may hold a year's
+    file open (it cannot be replaced or deleted), another process its sidecar (it cannot be read), or S3 may fail to
+    serve the object; the store may have a lake client or not, and may have taken its S3 listing (``sync``, another
+    field's ``year_files``) or not. ``load`` never returns an unfinished copy's old bytes, nor a file whose sidecar it
+    cannot read: with a client it reads S3's object, downloaded again, or no year when S3 no longer holds it; when
+    that cannot be done it raises ``UnreadableInput``, never another error. A local-only file is read, also a marked
+    one, and is never deleted or replaced (ENG-446, ENG-487)."""
     with tempfile.TemporaryDirectory() as tmp:
         tmp = Path(tmp)
         days = [date(2020, 12, 31), date(2021, 1, 4)]
@@ -704,34 +730,32 @@ def test_a_copy_whose_download_did_not_finish_is_never_read(states, in_s3, locke
         _universe(root, "top3000", [(d, 1) for d in days])
         feats = root / "features" / "x"
         feats.mkdir(parents=True)
-        expect, raises, local = [], False, {}
-        for y, state, held, lock in zip((2020, 2021), states, in_s3, locked):
+        local, readers, sidecars = {}, [], []
+        for y, state, block in zip((2020, 2021), states, blocks):
             p = feats / f"year={y}.parquet"
             side = p.with_name(p.name + ".etag")
-            if state == "pending":
+            if state in ("pending", "replaced"):
                 p.write_bytes(put[y](-1.0))
-                side.write_text("download-pending")
+                side.write_text("download-pending" if state == "pending" else local_mark(b"overwritten local bytes"))
             elif state in ("local_only", "local_marked"):
                 p.write_bytes(put[y](-2.0))
                 local[p] = p.read_bytes()
                 if state == "local_marked":
                     side.write_text(local_mark(local[p]))
-            if state in ("local_only", "local_marked"):
-                expect.append(-2.0)
-            elif not client:
-                raises |= state == "pending"
-                expect.append(None)
-            else:
-                raises |= lock and (held or state == "pending")  # the download, or the drop, cannot be done
-                expect.append(float(y) if held else None)
+            if block == "file":
+                readers.append(p)
+            elif block == "sidecar":
+                sidecars.append(side)
+            elif block == "s3_error":
+                lake.failing.add(f"alphalab/features/x/year={y}.parquet")
+        want = [_fetched(y, *args, client) for y, *args in zip((2020, 2021), states, in_s3, blocks)]
         s = FeatureStore(root, lake if client else None)
-        held_open = [feats / f"year={y}.parquet" for y, lock in zip((2020, 2021), locked) if lock]
-        with file_system(shared=held_open):
+        with file_system(sidecars, shared=readers):
             {"none": lambda: None, "sync": s.sync, "other_field": lambda: s.year_files("y")}[listing]()
-            if raises:
+            if UnreadableInput in want:
                 with pytest.raises(UnreadableInput):
                     s.load("x", days[0], days[1])
             else:
-                assert s.load("x", days[0], days[1])["1"].to_list() == expect
+                assert s.load("x", days[0], days[1])["1"].to_list() == want
         for p, data in local.items():
             assert p.read_bytes() == data

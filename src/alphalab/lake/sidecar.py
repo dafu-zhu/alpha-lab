@@ -60,11 +60,22 @@ def is_copy(path: Path) -> bool:
         return True
 
 
-def is_pending(path: Path) -> bool:
-    """``path`` is a copy whose download did not finish (its sidecar records a pending mark): it equals no known S3
-    object. ``OSError`` as ``is_copy``."""
-    text = recorded(sidecar(path))
-    return text is not None and text.startswith(PENDING_ETAG) and is_copy(path)
+def is_unverified(path: Path) -> bool:
+    """``path`` has a sidecar that vouches for it neither as a copy of a known S3 object nor as a local-only file: the
+    sidecar cannot be read (as ASCII text, or at all), or it records the pending mark of a copy whose download did
+    not finish, or of a file whose bytes cannot be read to tell. Such a file must not be read as any object."""
+    side = sidecar(path)
+    if not side.exists():
+        return False
+    text = recorded(side)
+    if text is None:
+        return True
+    if not text.startswith(PENDING_ETAG):
+        return False
+    try:
+        return is_copy(path)
+    except OSError:
+        return True
 
 
 def pending_mark(path: Path) -> str:

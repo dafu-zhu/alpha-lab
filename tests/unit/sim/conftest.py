@@ -64,10 +64,15 @@ class _Calls(list):
 class _FakeS3:
     def __init__(self, remote):
         self.remote = remote
+        self.failing: set[str] = set()  # keys whose GetObject fails, as on an S3 503
 
     def download_file(self, bucket, key, filename):
         """As boto3 does: into a temporary file, then renamed over ``filename`` (a hard link there is replaced, not
-        written through)."""
+        written through). A key in ``failing`` raises ``ClientError`` (503 on GetObject), as boto3 does."""
+        if key in self.failing:
+            from botocore.exceptions import ClientError
+
+            raise ClientError({"Error": {"Code": "503", "Message": "Slow Down"}}, "GetObject")
         part = Path(f"{filename}.part")
         part.write_bytes(self.remote[key][0])
         os.replace(part, filename)
@@ -124,12 +129,14 @@ def local_mark(data: bytes) -> str:
 
 class FakeLake(LakeClient):
     """The real ``LakeClient`` (``mirror``, ``evict``, ...) over an in-memory S3: ``remote`` S3 key -> (bytes, ETag),
-    changed by assigning or deleting keys. ``mirrored`` lists the prefixes mirrored, ``listed`` those listed."""
+    changed by assigning or deleting keys. ``mirrored`` lists the prefixes mirrored, ``listed`` those listed;
+    downloading a key in ``failing`` raises an S3 error."""
 
     def __init__(self, mirror_root, remote):
         self.bucket, self.mirror_root, self.remote, self.listed = "fake", Path(mirror_root), remote, []
         self.mirrored = _Calls()
         self._s3 = _FakeS3(remote)
+        self.failing = self._s3.failing
 
     def list_keys(self, prefix):
         self.listed.append(prefix)

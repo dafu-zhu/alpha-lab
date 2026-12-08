@@ -32,7 +32,7 @@ from typing import Literal
 import numpy as np
 import polars as pl
 
-from alphalab.lake.sidecar import ETAG_ENCODING, PENDING_ETAG, is_copy, is_pending
+from alphalab.lake.sidecar import ETAG_ENCODING, PENDING_ETAG, is_copy, is_unverified
 
 # back-adjusted classes: per-share amounts (÷ adjfactor_t × adjfactor_anchor) and share counts
 # (× _cumfacshr_t / _cumfacshr_anchor); every other field (cap, returns, groups, factors) is never adjusted
@@ -132,15 +132,20 @@ def _is_copy(path: Path) -> bool:
     return _read(_etag_file(path).as_posix(), lambda: is_copy(path))
 
 
-def _is_pending(path: Path) -> bool:
-    """``path`` is a mirror copy whose download did not finish: it holds no known object (``UnreadableInput`` when
-    that cannot be told)."""
-    return path.is_file() and _read(_etag_file(path).as_posix(), lambda: is_pending(path))
+def _is_unverified(path: Path) -> bool:
+    """``path`` is a mirror file its sidecar does not vouch for (``alphalab.lake.sidecar.is_unverified``): the sidecar
+    cannot be read, or records a copy's unfinished download. It holds no known object."""
+    return path.is_file() and is_unverified(path)
 
 
 def _pending_copy(path: Path) -> UnreadableInput:
     return UnreadableInput(f"{_etag_file(path).as_posix()} cannot be read (the mirror's download of this copy did not "
                            f"finish; a sync downloads it again)")
+
+
+def _unverified_copy(path: Path) -> UnreadableInput:
+    return UnreadableInput(f"{_etag_file(path).as_posix()} cannot be read (it does not vouch for its copy: unreadable, "
+                           f"or the mirror's download did not finish; a sync downloads it again)")
 
 
 def _fingerprint(path: Path) -> str:
@@ -280,23 +285,23 @@ class FeatureStore:
         set; touched as used. The object read is the one fingerprinted for it (``year_files``) or, without one, the
         one the S3 listing holds (``sync``): a mirror copy of another object is downloaded again first, a mirror copy
         of an object the listing no longer holds is dropped (the year is missing), and a file that still differs
-        from its fingerprint raises ``InputChanged``. A copy whose download did not finish is never read, listing or
-        not: it is downloaded again (or dropped when S3 no longer holds it); when that fails, ``UnreadableInput``."""
+        from its fingerprint raises ``InputChanged``. A copy its sidecar does not vouch for (the sidecar cannot be
+        read, or records a download that did not finish) is never read, listing or not: it is downloaded again (or
+        dropped when S3 no longer holds it). A download that fails, here or for a missing file, raises
+        ``UnreadableInput`` naming the file, as does an unvouched copy without a client."""
         rel = f"features/{field}/{name}"
         path = self.root / rel
         if self._copy_of_other(path, self._pins.get(rel) or self._listed(field, name)):
             self._drop_copy(path, "S3 holds another object")
         elif self._gone(field, name, path):
             self._drop_copy(path, "its S3 object was deleted")
-        if self._client is not None and (not path.exists() or _is_pending(path)):
-            from alphalab.lake.client import LakeMirrorIncomplete
-
+        if self._client is not None and (not path.exists() or _is_unverified(path)):
             try:
                 self._client.mirror(f"alphalab/features/{field}/{name.split('.', 1)[0]}.")
-            except LakeMirrorIncomplete as e:
-                raise UnreadableInput(f"{rel} could not be brought up to date with S3 ({e})") from e
-        if _is_pending(path):
-            raise _pending_copy(path)
+            except Exception as e:  # a copy it could not replace or drop, an S3 error, a refused key: not read
+                raise UnreadableInput(f"{rel} could not be brought up to date with S3 ({type(e).__name__}: {e})") from e
+        if _is_unverified(path):
+            raise _unverified_copy(path)
         self._check_pin(rel, path)
         if path.exists():
             _touch(path)
