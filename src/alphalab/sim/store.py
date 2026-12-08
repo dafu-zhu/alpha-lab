@@ -27,13 +27,14 @@ from collections import OrderedDict
 from collections.abc import Collection, Iterable
 from contextlib import contextmanager
 from datetime import date
+from io import BytesIO
 from pathlib import Path
 from typing import Literal
 
 import numpy as np
 import polars as pl
 
-from alphalab.lake.client import InputChanged, mirror_etag
+from alphalab.lake.client import InputChanged, mirror_etag, mirror_version
 
 # back-adjusted classes: per-share amounts (÷ adjfactor_t × adjfactor_anchor) and share counts
 # (× _cumfacshr_t / _cumfacshr_anchor); every other field (cap, returns, groups, factors) is never adjusted
@@ -197,8 +198,13 @@ class FeatureStore:
     @staticmethod
     def _copy_of_other(path: Path, etag: str | None) -> bool:
         """``path`` is a mirror copy (ETag recorded) of an object other than ``etag``."""
-        side = _etag_file(path)
-        return etag is not None and path.exists() and side.is_file() and side.read_text().strip() != etag
+        if etag is None or not path.exists():
+            return False
+        try:
+            cached = mirror_etag(path)
+        except InputChanged:
+            return True
+        return cached is not None and cached != etag
 
     def _pin(self, rel: str, fp: str) -> str:
         """Pin this object, invalidating reads cached before the pin was taken."""
@@ -243,28 +249,39 @@ class FeatureStore:
                                f"fingerprint was taken; load the snapshot again")
 
     @contextmanager
-    def _verify_read(self, path: Path):
+    def _verified_source(self, path: Path):
         rel = path.relative_to(self.root).as_posix()
-        if rel not in self._pins:
-            yield
+        want = self._pins.get(rel)
+        if want is None:
+            yield path
             return
         try:
-            before = path.stat()
-            yield
+            before = mirror_version(path)
+            if before is None and want.startswith("sha1:"):
+                # Decode the same local bytes we hash, even if the path is rewritten during decoding.
+                data = path.read_bytes()
+                if "sha1:" + hashlib.sha1(data).hexdigest() != want:
+                    raise InputChanged(f"{rel} changed before the read: load the snapshot again")
+                yield BytesIO(data)
+            else:
+                yield path
+        except FileNotFoundError as exc:
+            raise InputChanged(f"{rel} disappeared during the read: load the snapshot again") from exc
         finally:
             self._check_pin(rel, path)
-        # A competing download could restore the pinned ETag after a read of a different file.
-        after = path.stat()
-        if (before.st_dev, before.st_ino) != (after.st_dev, after.st_ino):
+        # Each download records a new publication ID, even when it restores the original ETag.
+        if mirror_version(path) != before:
             raise InputChanged(f"{rel} was replaced during the read: load the snapshot again")
 
     def _read_parquet(self, path: Path, *, columns: list[str] | None = None) -> pl.DataFrame:
-        with self._verify_read(path):
-            return pl.read_parquet(path, columns=columns)
+        with self._verified_source(path) as source:
+            return pl.read_parquet(source, columns=columns)
 
     def _read_parquet_schema(self, path: Path) -> dict[str, pl.DataType]:
-        with self._verify_read(path):
-            return pl.read_parquet_schema(path) if path.exists() else {}
+        with self._verified_source(path) as source:
+            if isinstance(source, Path) and not source.exists():
+                return {}
+            return pl.read_parquet_schema(source)
 
     def _file(self, field: str, name: str) -> Path:
         """Local path of ``features/<field>/<name>``, downloaded (with its year meta) when missing and a client is
@@ -491,16 +508,20 @@ class FeatureStore:
         calendar by this store must find it unchanged (``InputChanged``)."""
         return self._pin("master/calendar.parquet", _fingerprint(self.root / "master" / "calendar.parquet"))
 
-    def universe_files(self, name: str, rule=None, years: range | None = None) -> dict[int, str]:
+    def universe_files(self, name: str, rule=None, years: Collection[int] | None = None, *,
+                       fingerprint_years: Collection[int] | None = None) -> dict[int, str]:
         """Universe ``name``'s member files in the mirror (``sync`` updates them from S3): year -> fingerprint (S3
         ETag, or a hash of a local-only file), ascending; later reads by this store must find them unchanged
         (``InputChanged``). ``rule``: as for ``universe``, every year file of a ranked universe in ``years`` (default:
-        every year held) must record it, else ``ValueError``."""
+        every year held) must record it, else ``ValueError``. When ``fingerprint_years`` is supplied, fingerprint
+        only those years."""
         key = name.upper()
         if key not in UNIVERSES:
             raise KeyError(f"unknown universe {name!r}; valid: {', '.join(UNIVERSES)}")
         paths = _local_years(self.root / "universe" / key.lower())
-        out = self._pin_years(f"universe/{key.lower()}", {year: _fingerprint(path) for year, path in paths.items()})
+        fingerprints = {year: _fingerprint(path) for year, path in paths.items()
+                        if fingerprint_years is None or year in fingerprint_years}
+        out = self._pin_years(f"universe/{key.lower()}", fingerprints, fingerprint_years)
         span = years if years is not None else range(min(paths), max(paths) + 1) if paths else range(0)
         if len(span) and rule is not None and key in RANKED_UNIVERSES:
             self._check_rule(key, span, rule)

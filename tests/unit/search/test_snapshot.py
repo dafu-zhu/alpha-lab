@@ -23,6 +23,7 @@ from hypothesis import strategies as st
 from alphalab.build.features_pv1 import FIELDS as PV1_FIELDS
 from alphalab.build.universe import UniverseRule
 from alphalab.fields.field_map import FieldSpec
+from alphalab.lake.client import mirror_etag
 from alphalab.search.snapshot import (
     HOLDOUT_START, SELECTION_END, SELECTION_START, UNIVERSES, MissingFields, SnapshotError, SnapshotMismatch,
     load_snapshot,
@@ -632,7 +633,7 @@ def test_a_stale_local_returns_copy_does_not_shorten_the_holdout(root):
     stale.write_text("e-old")
     snap = load_snapshot("hist-test", FeatureStore(root, lake), CONV, field_map=FIELD_MAP, exclude=EXCLUDE)
     assert (snap.holdout.last_session, snap.holdout.sessions) == (date(2024, 2, 16), 4)
-    assert stale.read_text() == "e-new"  # replaced before it was read
+    assert mirror_etag(lake.local_path(key)) == "e-new"  # replaced before it was read
     again = load_snapshot("hist-test", FeatureStore(root, lake), CONV, field_map=FIELD_MAP, exclude=EXCLUDE)
     assert again.inputs == snap.inputs and again.holdout == snap.holdout
 
@@ -946,3 +947,40 @@ def test_reusing_a_store_keeps_the_first_snapshots_objects(base, field, year, wa
             assert f"features/{field}/year={year}.parquet" in str(exc)
         else:
             assert current == expected
+
+
+@settings(max_examples=12, deadline=None)
+@example(year=2016, delete=True, security=10)
+@given(year=st.sampled_from((2010, 2012, 2016, 2024, 2025)), delete=st.booleans(), security=st.integers(10, 1000))
+def test_universe_rebuild_during_load_matters_only_in_window_years(base, year, delete, security):
+    with tempfile.TemporaryDirectory() as tmp, pytest.MonkeyPatch.context() as patch:
+        root = shutil.copytree(base, Path(tmp) / "alphalab", copy_function=os.link)
+        day = date(year, 1, 2)
+        path = root / "universe" / "top3000" / f"year={year}.parquet"
+        if year == 2016:
+            (root / "master" / "calendar.parquet").unlink()
+            write_calendar(root, [d for d in CAL if d.year != year])
+        elif year != 2024:
+            put_universe(root, "top3000", [(day, 1)])
+        before = load(root)
+        fingerprint = FeatureStore.universe_files
+        updated = False
+
+        def change_once(store, name, *args, **kwargs):
+            nonlocal updated
+            result = fingerprint(store, name, *args, **kwargs)
+            if name == "TOP3000" and not updated:
+                path.unlink()
+                if not delete:
+                    pl.DataFrame({"date": [day], "sec_id": [security]}).write_parquet(path)
+                updated = True
+            return result
+
+        patch.setattr(FeatureStore, "universe_files", change_once)
+        if year == 2024:
+            with pytest.raises(InputChanged, match="universe/top3000/year=2024"):
+                load(root)
+        else:
+            after = load(root)
+            assert after.inputs == before.inputs and after.holdout_inputs == before.holdout_inputs
+        assert updated

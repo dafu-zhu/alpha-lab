@@ -2,8 +2,8 @@
 
 Reads are allowed everywhere; writes are restricted to the ``alphalab/`` prefix.
 Raw lake files are mirrored byte-for-byte to ``$LOCAL_STORAGE_PATH/lake/<key>``; ``<file>.etag`` next to a mirror
-file records the S3 ETag it matches (``mirror`` skips files whose sidecar and size match the listing, and drops
-the copies of objects S3 no longer holds, so a warm mirror shows what a fresh one would). Uploading
+file records the S3 ETag it matches. Downloads also record a unique publication ID. ``mirror`` skips files whose
+ETag and size match the listing and drops copies of objects S3 no longer holds. Uploading
 the mirror file itself records the new object's ETag; a builder about to rewrite a mirror file drops its sidecar
 first (``clear_etag``), so an interrupted build is downloaded again rather than trusted.
 
@@ -22,6 +22,7 @@ from contextlib import closing
 from dataclasses import dataclass
 from pathlib import Path
 from tempfile import NamedTemporaryFile
+from uuid import uuid4
 
 import boto3
 from botocore.exceptions import ClientError
@@ -57,14 +58,21 @@ def _read_etag(path: Path) -> bytes | None:
         return None
 
 
-def mirror_etag(path: Path) -> str | None:
-    """Read a cached ETag, failing closed if a publication has not finished."""
-    etag = _read_etag(path)
-    if etag is None:
+def mirror_version(path: Path) -> tuple[str, str] | None:
+    """The cached S3 ETag and local publication ID. Older sidecars have only an ETag."""
+    record = _read_etag(path)
+    if record is None:
         return None
-    if not etag.strip() or etag == _PENDING_ETAG:
+    if not record.strip() or record == _PENDING_ETAG:
         raise InputChanged(f"{path} has an incomplete mirror publication")
-    return etag.decode().strip()
+    etag, _, publication = record.decode().strip().partition("\n")
+    return etag.strip(), publication
+
+
+def mirror_etag(path: Path) -> str | None:
+    """The cached object's ETag, which is independent of how often it was mirrored."""
+    version = mirror_version(path)
+    return version[0] if version is not None else None
 
 
 def _write_etag(path: Path, etag: bytes) -> None:
@@ -303,11 +311,11 @@ class LakeClient:
             if not info.key.endswith(suffixes):
                 continue
             dest = self.local_path(info.key)
-            if (
-                (cached := _read_etag(dest)) is not None and cached.strip() == info.etag.encode()
-                and dest.exists() and dest.stat().st_size == info.size
-            ):
-                continue
+            try:
+                if mirror_etag(dest) == info.etag and dest.stat().st_size == info.size:
+                    continue
+            except (InputChanged, FileNotFoundError):
+                pass  # The local entry is incomplete or was evicted. Download it again.
             self._download_listed(info, dest)
         return self.local_path(prefix)
 
@@ -346,7 +354,7 @@ class LakeClient:
                 else:
                     _write_etag(dest, previous)
                 raise
-            _write_etag(dest, etag.encode())
+            _write_etag(dest, f"{etag}\n{uuid4().hex}".encode())
 
     @staticmethod
     def _check_writable(key: str) -> None:

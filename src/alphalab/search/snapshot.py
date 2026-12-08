@@ -132,7 +132,7 @@ def _sha1(obj) -> str:
     return hashlib.sha1(_canon(obj).encode()).hexdigest()
 
 
-def _digest(files: Mapping[int, str], years: range) -> str:
+def _digest(files: Mapping[int, str], years: Sequence[int]) -> str:
     """One fingerprint for the year files of ``years`` that a run may read."""
     return _sha1({str(y): fp for y, fp in files.items() if y in years})
 
@@ -297,8 +297,8 @@ def _has_members(store: FeatureStore, name: str, day: date, conv: Conventions) -
     return members.width > 0 and any(members.row(0))
 
 
-def _check_universes(store: FeatureStore, conv: Conventions, universes: Sequence[str], sel_years: range,
-                     selection: Window, hold_years: range, holdout: Window | None
+def _check_universes(store: FeatureStore, conv: Conventions, universes: Sequence[str], sel_years: Sequence[int],
+                     selection: Window, hold_years: Sequence[int], holdout: Window | None
                      ) -> tuple[dict[str, str], dict[str, str], list[str]]:
     """Universe fingerprints for selection and holdout runs; a selection-year problem raises (``SnapshotError``, or
     the store's ``ValueError`` for a rule or coverage), a holdout one is returned (including an unreadable holdout
@@ -306,8 +306,10 @@ def _check_universes(store: FeatureStore, conv: Conventions, universes: Sequence
     inputs: dict[str, str] = {}
     hold_inputs: dict[str, str] = {}
     problems: list[str] = []
+    fingerprint_years = set(sel_years) | set(hold_years)
     for name in universes:
-        files = store.universe_files(name, rule=conv.universe_rule, years=sel_years)
+        files = store.universe_files(name, rule=conv.universe_rule, years=sel_years,
+                                     fingerprint_years=fingerprint_years)
         if gaps := [y for y in sel_years if y not in files]:
             raise SnapshotError(f"universe {name} has no member file for {_years_text(gaps)}")
         for d in (selection.first_session, selection.last_session):
@@ -321,7 +323,7 @@ def _check_universes(store: FeatureStore, conv: Conventions, universes: Sequence
             problems.append(f"universe {name} has no member file for {_years_text(gaps)}")
             continue
         try:
-            store.universe_files(name, rule=conv.universe_rule, years=hold_years)
+            store.universe_files(name, rule=conv.universe_rule, years=hold_years, fingerprint_years=hold_years)
         except InputChanged:
             raise
         except Exception as e:
@@ -382,8 +384,8 @@ def load_snapshot(
     inputs = {"calendar": calendar_digest(SELECTION_END), "conventions": _sha1(asdict(conv))}
     hold_inputs = {"calendar": calendar_digest(holdout.bound), "conventions": inputs["conventions"]} if holdout else {}
     # every year a selection run reads; a holdout run's (they overlap through the holdout's warm-up)
-    sel_years = range(selection.warmup_start.year, selection.last_session.year + 1)
-    hold_years = range(holdout.warmup_start.year, holdout.last_session.year + 1) if holdout else range(0)
+    sel_years = store.session_years(selection.warmup_start, selection.last_session)
+    hold_years = store.session_years(holdout.warmup_start, holdout.last_session) if holdout else []
     found, hold_found, upro = _check_universes(store, conv, names, sel_years, selection, hold_years, holdout)
     inputs.update(found)
     hold_inputs.update(hold_found)

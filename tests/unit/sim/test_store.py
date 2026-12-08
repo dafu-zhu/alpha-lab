@@ -1,5 +1,6 @@
 import tempfile
 from datetime import date, timedelta
+from io import BytesIO
 from pathlib import Path
 
 import polars as pl
@@ -8,6 +9,7 @@ from hypothesis import HealthCheck, given, settings
 from hypothesis import strategies as st
 
 from alphalab.build.universe import UniverseRule
+from alphalab.lake.client import mirror_etag
 from alphalab.sim.store import FeatureStore, InputChanged
 from tests.unit.sim.conftest import FakeLake
 from tests.unit.sim.conftest import put_field as _put
@@ -491,7 +493,7 @@ def test_year_files_with_client_use_s3_etags_and_replace_stale_copies(tmp_path):
     files = s.year_files("x")
     assert files[2020].startswith("sha1:") and (files[2021], files[2022]) == ("e2021", "e2022")
     assert s._year("x", 2021)[2][0, 0] == 2.0  # the listing dropped the cache; the stale copy is downloaded again
-    assert (feats / "year=2021.parquet.etag").read_text() == "e2021"
+    assert mirror_etag(feats / "year=2021.parquet") == "e2021"
     assert s._year("x", 2022)[2][0, 0] == 2.0 and s._year("x", 2020)[2][0, 0] == 1.0  # current, local-only
     assert lake.mirrored == ["alphalab/features/x/year=2021."]
     s.year_files("x"), s.year_files("y")
@@ -711,14 +713,14 @@ def test_lazy_mirror_reads_only_the_listed_object(stage, delete, value):
         sidecar = path.with_name(path.name + ".etag")
         if stage == "unchanged":
             assert store.load("x", day, day)["1"][0] == float(value)
-            assert path.read_bytes() == original and sidecar.read_text() == "original"
+            assert path.read_bytes() == original and mirror_etag(path) == "original"
         else:
             with pytest.raises(InputChanged, match="features/x/year=2020.parquet"):
                 store.load("x", day, day)
             if stage == "after_list" or delete:
                 assert not path.exists() and not sidecar.exists()
             else:
-                assert path.read_bytes() == rebuilt and sidecar.read_text() == "rebuilt"
+                assert path.read_bytes() == rebuilt and mirror_etag(path) == "rebuilt"
 
 
 @settings(max_examples=10, deadline=None)
@@ -745,3 +747,51 @@ def test_replacing_a_pinned_feature_during_its_read_raises(value, schema):
         patch.setattr(store, "_file", file_then_replace)
         with pytest.raises(InputChanged, match="features/x/year=2020.parquet"):
             store.load("x", day, day)
+
+
+@settings(max_examples=12, deadline=None)
+@given(value=st.integers(1, 10000), schema=st.booleans())
+def test_republishing_the_pinned_etag_cannot_hide_a_different_parquet_read(value, schema):
+    key = "alphalab/features/x/year=2020.parquet"
+    day = D[0]
+    with tempfile.TemporaryDirectory() as tmp, pytest.MonkeyPatch.context() as patch:
+        temp = Path(tmp)
+        root = temp / "alphalab"
+        write_calendar(root, [day])
+        _universe(root, "top3000", [(day, 1)])
+        original = pl.DataFrame({"date": [day], "1": [float(value)]})
+        newer = pl.DataFrame({"date": [day], "1": [[-float(value)]] if schema else [-float(value)]})
+        old_bytes, new_bytes = BytesIO(), BytesIO()
+        original.write_parquet(old_bytes)
+        newer.write_parquet(new_bytes)
+        first = FakeLake(temp, {key: (old_bytes.getvalue(), "original")})
+        second = FakeLake(temp, {key: (new_bytes.getvalue(), "newer")})
+        path = first.local_path(key)
+        first.mirror(key)
+        store = FeatureStore(root, first)
+        store.year_files("x")
+        if not schema:
+            store.kind("x", day, day)
+
+        decoder = "read_parquet_schema" if schema else "read_parquet"
+        decode = getattr(pl, decoder)
+        observed = []
+
+        def publish_around_read(source, **kwargs):
+            if source != path:
+                return decode(source, **kwargs)
+            second.mirror(key)
+            result = decode(source, **kwargs)
+            observed.append(result)
+            first.mirror(key)
+            return result
+
+        patch.setattr(pl, decoder, publish_around_read)
+        with pytest.raises(InputChanged, match="replaced during the read"):
+            store.load("x", day, day)
+        assert mirror_etag(path) == "original"
+        assert len(observed) == 1
+        if schema:
+            assert observed[0]["1"] == pl.List(pl.Float64)
+        else:
+            assert observed[0]["1"][0] == -float(value)

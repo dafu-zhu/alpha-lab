@@ -271,7 +271,7 @@ def test_mirror_leaves_the_copies_s3_holds_whatever_the_mirror_held(prefix, s3, 
                 p = lake.local_path(k)
                 side = p.with_name(p.name + ".etag")
                 if p.exists() and side.exists():
-                    out[k] = (p.read_bytes(), side.read_text())
+                    out[k] = (p.read_bytes(), mirror_etag(p))
             return out
 
         mirrored = {k for k in _KEYS if k.startswith(prefix) and k.endswith((".parquet", ".json"))}
@@ -438,7 +438,7 @@ def test_failed_mirror_replace_preserves_or_invalidates_the_cached_pair(previous
 
         def fail_replace(path, target):
             if ((point == "data" and target == dest)
-                    or (point == "etag" and target == sidecar and path.read_bytes() == b"new")):
+                    or (point == "etag" and target == sidecar and path.read_bytes().splitlines()[0] == b"new")):
                 raise PermissionError("destination is open")
             return real_replace(path, target)
 
