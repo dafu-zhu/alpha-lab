@@ -1,10 +1,15 @@
 from __future__ import annotations
 
 import sqlite3
+import tempfile
+from dataclasses import replace
 from datetime import date
 
 import polars as pl
 import pytest
+from hypothesis import example, given
+from hypothesis import settings as hyp_settings
+from hypothesis import strategies as st
 
 from alphalab.brain.checks import CheckLine, CheckReport
 from alphalab.brain.pool.registry import Pool, PoolEntry, PoolStateError
@@ -93,6 +98,19 @@ def test_pnl_roundtrip(tmp_path):
     assert (tmp_path / "pnl" / f"{pid}_IS.parquet").exists()
 
 
+def test_an_entry_without_held_out_data_roundtrips(tmp_path):
+    """A shortlisted alpha whose holdout could not run (``alphalab.search.holdout``): no OS rows, NaN OS metrics."""
+    pool = Pool(tmp_path)
+    nan = Metrics(*([float("nan")] * 8), days=0)
+    no_rows = pl.DataFrame(schema={"date": pl.Date, "pnl": pl.Float64})
+    pid = pool.add_candidate("rank(close)", SimSettings(), "why", ["close"], "run/H1", _pnl(), no_rows, _m(2.0), nan,
+                             _checks(), 3)
+    e = Pool(tmp_path).get(pid)
+    assert e.is_metrics == _m(2.0) and e.os_metrics.days == 0
+    assert all(v != v for k, v in vars(e.os_metrics).items() if k != "days")  # every float NaN
+    assert pool.pnl(pid, "OS").equals(no_rows) and pool.pnl(pid, "IS").equals(_pnl())
+
+
 def test_members_filter(tmp_path):
     pool = Pool(tmp_path)
     a, b, c = _add(pool, "a"), _add(pool, "b"), _add(pool, "c")
@@ -149,3 +167,52 @@ def test_set_correlation_roundtrip(tmp_path):
     assert e.max_corr is None and e.max_corr_id is None
     with pytest.raises(KeyError):
         pool.set_correlation("P999999", 0.1, None)
+
+
+EVIDENCE = ("expr", "dates", "decay", "rationale", "fields", "card_id", "is_pnl", "os_pnl", "is_m", "os_m", "checks",
+            "trial_count")
+
+
+def _other(args: tuple, what: str) -> tuple:
+    """``add_candidate``'s arguments with one piece of evidence changed."""
+    expr, s, why, fields, card, is_pnl, os_pnl, is_m, os_m, checks, n = args
+    line = checks.lines[0]
+    return {
+        "expr": (" rank( close )", s, why, fields, card, is_pnl, os_pnl, is_m, os_m, checks, n),  # same dedup key
+        "dates": (expr, replace(s, startDate="2019-01-01"), why, fields, card, is_pnl, os_pnl, is_m, os_m, checks, n),
+        "decay": (expr, replace(s, decay=s.decay + 1), why, fields, card, is_pnl, os_pnl, is_m, os_m, checks, n),
+        "rationale": (expr, s, why + ".", fields, card, is_pnl, os_pnl, is_m, os_m, checks, n),
+        "fields": (expr, s, why, [*fields, "open"], card, is_pnl, os_pnl, is_m, os_m, checks, n),
+        "card_id": (expr, s, why, fields, None, is_pnl, os_pnl, is_m, os_m, checks, n),
+        "is_pnl": (expr, s, why, fields, card, is_pnl.with_columns(pl.col("pnl") * 1.0000001), os_pnl, is_m, os_m,
+                   checks, n),
+        "os_pnl": (expr, s, why, fields, card, is_pnl, _pnl(4), is_m, os_m, checks, n),
+        "is_m": (expr, s, why, fields, card, is_pnl, os_pnl, replace(is_m, sharpe=is_m.sharpe + 1e-9), os_m, checks,
+                 n),
+        "os_m": (expr, s, why, fields, card, is_pnl, os_pnl, is_m, replace(os_m, days=os_m.days + 1), checks, n),
+        "checks": (expr, s, why, fields, card, is_pnl, os_pnl, is_m, os_m,
+                   CheckReport([replace(line, passed=not line.passed), *checks.lines[1:]], checks.passed,
+                               checks.status), n),
+        "trial_count": (expr, s, why, fields, card, is_pnl, os_pnl, is_m, os_m, checks, n + 1),
+    }[what]
+
+
+@hyp_settings(max_examples=40, deadline=None)
+@given(what=st.sampled_from(EVIDENCE), no_os=st.booleans())
+@example(what="dates", no_os=False)  # ENG-257 review 2: the dedup key ignores dates, the evidence does not
+def test_holds_is_true_only_for_the_exact_evidence_an_entry_was_written_with(what, no_os):
+    """An entry holds the evidence it was written with (NaN metrics equal NaN), and nothing that differs in one
+    piece, even when ``add_candidate`` returns that same entry for it (the expression's whitespace, other dates)."""
+    nan = Metrics(*([float("nan")] * 8), days=0)
+    os_pnl = pl.DataFrame(schema={"date": pl.Date, "pnl": pl.Float64}) if no_os else _pnl(3)
+    args = ("rank(close)", SimSettings(decay=4), "why", ["close"], "run/H1", _pnl(), os_pnl, _m(2.0),
+            nan if no_os else _m(1.0), _checks(), 17)
+    with tempfile.TemporaryDirectory() as tmp:
+        pool = Pool(tmp)
+        pid = pool.add_candidate(*args)
+        assert pool.holds(pid, *args) and Pool(tmp).holds(pid, *args)
+        other = _other(args, what)
+        assert not pool.holds(pid, *other)
+        if what != "decay":  # the same dedup key: returned as it is, so only ``holds`` tells them apart
+            assert pool.add_candidate(*other) == pid
+        assert pool.holds(pid, *args)
