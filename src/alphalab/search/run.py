@@ -58,18 +58,20 @@ for it again first. An interruption (``KeyboardInterrupt``; the CLI turns SIGTER
 to the shortlist's freeze, stops the run and propagates; a trial it cut off is evaluated again on resume without
 being charged again.
 
-**The shortlist.** When every hypothesis is settled, or the budget is spent, the shortlist is frozen with the run's
-records in one transaction (``RunState.finish``): for each hypothesis with an eligible candidate, its best-ranked one
-(its other eligible variants sit on the same plateau), in rank order, each with its attribution (citation, provider,
-rationale, signs, attempt), metrics and score; per hypothesis, its outcome, attempts, refusals, charges and first
-failures; the run's trial and provider-call counts. ``empty`` is True with a ``reason`` when nothing qualified.
-The user runs any BRAIN simulation: nothing here calls BRAIN.
+**The shortlist.** When every hypothesis is settled, or the budget is spent, the run closes in one transaction
+(``RunState.finish``) with its frozen shortlist and its report. The shortlist is the run's one shortlist, the one
+held-out measurement reads (``alphalab.search.holdout``: ``select``, each hypothesis's best-ranked eligible candidate
+in rank order, frozen as ``frozen_record``). The report (record ``report``) lists the same candidates in the same
+order, each with its attribution (citation, provider, rationale, signs, attempt), metrics and score; per hypothesis,
+its outcome, attempts, refusals, charges and first failures; the run's trial and provider-call counts. ``empty`` is
+True with a ``reason`` when nothing qualified. The user runs any BRAIN simulation: nothing here calls BRAIN.
 
-PRIVATE: the plan, the feedback and the shortlist hold expressions, field ids and catalog counts; they live only in
-the run's records (``alphalab/search/runs/<run_id>/run.db``), never in git.
+PRIVATE: the plan, the feedback, the report and the shortlist hold expressions, field ids and catalog counts; they
+live only in the run's records (``alphalab/search/runs/<run_id>/run.db``), never in git.
 """
 from __future__ import annotations
 
+import contextlib
 import csv
 import json
 import math
@@ -91,6 +93,7 @@ from alphalab.search.generation import (
     InvalidResponse,
     VariantGrid,
 )
+from alphalab.search.holdout import frozen_record, ranked, select
 from alphalab.search.providers import ProviderError, ProvidersExhausted
 from alphalab.search.run_state import Hypothesis, IncompatibleCheckpoint, RunConfig, RunState, RunStateError
 from alphalab.search.screening import (
@@ -108,7 +111,7 @@ MAX_REVISIONS = 3  # targeted revisions per hypothesis (design spec 6.4 step 7)
 DEFAULT_VARIANTS = 5  # candidates per attempt: the base and its four nearest variants on the default grid
 CROWDING_BAND = (50, 1000)  # BRAIN alpha counts the crowding prior prefers (design spec 6.4 step 8)
 FEEDBACK_WEIGHT = 1.0  # penalty per pool entry like the hypothesis that failed BRAIN's production correlation
-PLAN, SCREENING, SHORTLIST = "plan", "screening", "shortlist"  # the run records this module writes
+PLAN, SCREENING, REPORT = "plan", "screening", "report"  # the run records this module writes (and the shortlist)
 POOL_STATUSES = ("candidate", "pooled", "handed_off", "brain_checked", "submitted", "rejected")
 REFUSALS = ("invalid_response", "invalid_candidate")  # provider log outcomes of a refused answer
 QUALIFIED, BUDGET, CAP, REVISIONS_USED = "qualified", "budget_spent", "cap_reached", "revisions_used"
@@ -277,8 +280,8 @@ class SearchPlan:
 @dataclass(frozen=True)
 class SearchOutcome:
     """``status``: ``finished`` (the shortlist is frozen) or ``stopped`` (resume later: ``reason`` says why,
-    ``reopens_at`` when a provider is expected back). ``report``: the frozen shortlist record when finished, else
-    the same shape for the run so far."""
+    ``reopens_at`` when a provider is expected back). ``report``: the run's report (its ``selected`` are the frozen
+    shortlist's candidates, in its order) when finished, else the same shape for the run so far."""
 
     status: str
     reason: str
@@ -554,21 +557,18 @@ class _Search:
             return SearchOutcome("stopped", str(e), self.report())
         for c in self.cards.values():  # every card is settled after the last round; a guard, never reached
             c.outcome = c.outcome or BUDGET
-        report = self.report()
-        self.state.finish(records={SHORTLIST: report})
+        rows = ranked(self.state)
+        report = self.report(rows)  # its selected and the frozen shortlist: the same rows, in the same order
+        self.state.finish(records={REPORT: report}, shortlist=frozen_record(self.state, select(rows)))
         return SearchOutcome("finished", "", report)
 
-    def report(self) -> dict:
+    def report(self, rows: Sequence[Ranked] | None = None) -> dict:
         state, plan = self.state, self.plan
-        gens = _generations(state)
-        rows = rank(gens, state.trials()) if gens else []
+        rows = ranked(state) if rows is None else rows
         eligible = [r for r in rows if r.eligible]
         per_card = Counter(r.candidate.hypothesis_id for r in eligible)
-        best: dict[str, Ranked] = {}
-        for r in eligible:  # rank order: the first of each hypothesis is its best
-            best.setdefault(r.candidate.hypothesis_id, r)
         selected = []
-        for i, r in enumerate(best.values(), 1):
+        for i, r in enumerate(select(rows), 1):
             c, m = r.candidate, r.result.metrics
             selected.append({
                 "rank": i, "pool_rank": r.rank, "hypothesis_id": c.hypothesis_id, "attempt": c.attempt,
@@ -640,22 +640,22 @@ def run_search(state: RunState, snapshot: Any, router: Any, plan: SearchPlan, *,
     transaction (``setup_records``); otherwise ``plan`` must be the one it recorded and ``pool`` and ``cfg`` must
     match its screening inputs, else ``IncompatibleCheckpoint`` before anything is asked or charged. ``pool``: the
     factor pool, given exactly when ``plan.pool``. ``cfg``: the consultant-test config (default ``load_config()``).
-    ``progress`` gets one line per attempt. A finished run returns its frozen shortlist without doing anything. An
-    interruption anywhere stops the run (it resumes from its records) and propagates."""
-    plan.check(state.config)
-    if plan.pool != (pool is not None):
-        raise ValueError(f"the plan screens {'with' if plan.pool else 'without'} the factor pool; "
-                         f"{'give' if plan.pool else 'do not give'} one")
+    ``progress`` gets one line per attempt. A finished run returns its report without doing anything. An
+    interruption or a refusal anywhere marks the run stopped (it resumes from its records) and propagates."""
     try:
+        plan.check(state.config)
+        if plan.pool != (pool is not None):
+            raise ValueError(f"the plan screens {'with' if plan.pool else 'without'} the factor pool; "
+                             f"{'give' if plan.pool else 'do not give'} one")
         saved = state.record(PLAN)
         if saved is not None and saved != json.loads(json.dumps(plan.to_dict())):
             raise IncompatibleCheckpoint(f"run {state.config.run_id} was planned differently (its hypothesis order, "
                                          f"revisions, variants, grid, fields, operators or pool); resume it with the "
                                          f"plan it recorded (alab search run --resume)")
         if state.status == "finished":
-            frozen = state.record(SHORTLIST)
+            frozen = state.record(REPORT)
             if frozen is None:
-                raise RunStateError(f"run {state.config.run_id} is finished but has no shortlist")
+                raise RunStateError(f"run {state.config.run_id} is finished but has no search report")
             return SearchOutcome("finished", "", frozen)
         cfg = load_config() if cfg is None else cfg
         if saved is None:
@@ -665,8 +665,9 @@ def run_search(state: RunState, snapshot: Any, router: Any, plan: SearchPlan, *,
             raise RunStateError(f"run {state.config.run_id} has a plan but no screening inputs; start it again")
         view = _screening_view(state, inputs, pool, cfg)
         return _Search(state, snapshot, router, plan, pool, view, cfg, progress or (lambda line: None)).run()
-    except KeyboardInterrupt:
-        state.stop()
+    except BaseException:  # interrupted or refused: the run is not running any more (a no-op once finished)
+        with contextlib.suppress(Exception):
+            state.stop()
         raise
 
 

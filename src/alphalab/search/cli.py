@@ -12,8 +12,9 @@ set up with (the printed resume command carries both folders).
 Candidates come from the user's subscriptions (``SubscriptionRouter``: Claude Code, then Codex); the user runs any
 BRAIN simulation, nothing here calls BRAIN. Exit status: 0 finished (the shortlist is frozen, possibly empty); 1 the
 run was refused (bad options, another configuration or plan under the run id, a changed snapshot, other pool data);
-3 stopped (no provider answered: resume later); 130 interrupted (Ctrl-C or SIGTERM): after setup the run is
-checkpointed (resume to continue), during setup nothing was run (start it again; the message says which).
+3 stopped (no provider answered: resume later); 130 interrupted (Ctrl-C or SIGTERM): once the run and its plan are
+saved, the run is checkpointed and marked stopped (the message gives the resume command); before that nothing was
+saved (start it again). The message follows what the records hold, not where the interruption came.
 
 A real run loads the TOP3000 snapshot over the selection window (several GB), so it is a server job (CLAUDE.md rule
 8: ``systemd-run --user --unit=al-job-search-<run> -p Nice=10 -p MemoryMax=3G --collect ...``), and the provider CLIs
@@ -29,6 +30,7 @@ import hashlib
 import json
 import shlex
 import signal
+import sqlite3
 import sys
 from collections.abc import Iterator, Mapping, Sequence
 from pathlib import Path
@@ -47,6 +49,7 @@ from alphalab.search.generation import (
 from alphalab.search.run import (
     DEFAULT_VARIANTS,
     MAX_REVISIONS,
+    PLAN,
     SearchOutcome,
     SearchPlan,
     crowding_prior,
@@ -301,31 +304,47 @@ def resume_command(args: argparse.Namespace) -> str:
     return " ".join(shlex.quote(p) for p in parts)
 
 
+def _saved_run(args: argparse.Namespace) -> RunState | None:
+    """The run of ``args`` as its records hold it, when its setup committed (the run and its plan); else None."""
+    try:
+        state = RunState.resume(args.run_id, args.runs_root)
+    except (FileNotFoundError, RunStateError, ValueError, OSError, sqlite3.Error):
+        return None
+    return state if state.record(PLAN) is not None else None
+
+
+def _interrupted(args: argparse.Namespace, state: RunState | None, resume: str) -> int:
+    """Report an interruption by what the records hold: once the run's setup committed it is a checkpoint (marked
+    stopped unless finished; the resume command follows), before that nothing was saved (start it again)."""
+    state = state if state is not None else _saved_run(args)
+    if state is None:
+        _out(f"interrupted while setting up run {args.run_id}: nothing was saved. Start it again with the same "
+             f"options.")
+        return EXIT_INTERRUPTED
+    state.stop()  # a no-op on a finished run
+    _out(f"interrupted: run {args.run_id} is checkpointed ({state.spent} of {state.config.budget} trials charged; "
+         f"{state.status}); resume with: {resume}")
+    return EXIT_INTERRUPTED
+
+
 def cmd_run(args: argparse.Namespace) -> int:
     resume = resume_command(args)
-    with _sigterm_as_interrupt():  # from the start: an interrupted setup is reported as one, not as a checkpoint
+    with _sigterm_as_interrupt():  # from the start: an interruption is reported by what the records hold
+        state = None
         try:
-            state, plan, snapshot, pool = _resumed_run(args) if args.resume else _new_run(args)
+            try:
+                state, plan, snapshot, pool = _resumed_run(args) if args.resume else _new_run(args)
+            except (ValueError, KeyError, FileNotFoundError, RunStateError, SnapshotError, yaml.YAMLError) as e:
+                _out(f"refused: {e}")
+                return EXIT_REFUSED
+            try:
+                outcome = run_search(state, snapshot, make_router(args.providers), plan, pool=pool,
+                                     progress=lambda line: _out(f"  {line}"))
+            except (IncompatibleCheckpoint, ValueError) as e:
+                _out(f"refused: {e}")
+                return EXIT_REFUSED
         except KeyboardInterrupt:
-            if args.resume:
-                _out(f"interrupted while reopening run {args.run_id}: nothing was run. Resume with: {resume}")
-            else:  # the run and its plan are created in one transaction: either both exist or neither does
-                _out(f"interrupted while setting up run {args.run_id}: nothing was run. Start it again with the same "
-                     f"options.")
-            return EXIT_INTERRUPTED
-        except (ValueError, KeyError, FileNotFoundError, RunStateError, SnapshotError, yaml.YAMLError) as e:
-            _out(f"refused: {e}")
-            return EXIT_REFUSED
-        try:
-            outcome = run_search(state, snapshot, make_router(args.providers), plan, pool=pool,
-                                 progress=lambda line: _out(f"  {line}"))
-        except KeyboardInterrupt:
-            _out(f"interrupted: run {args.run_id} is checkpointed ({state.spent} of {state.config.budget} trials "
-                 f"charged); resume with: {resume}")
-            return EXIT_INTERRUPTED
-        except (IncompatibleCheckpoint, ValueError) as e:
-            _out(f"refused: {e}")
-            return EXIT_REFUSED
+            return _interrupted(args, state, resume)
     print_report(outcome)
     if outcome.status != "finished":
         when = f" (a provider is expected back at {outcome.reopens_at.isoformat()})" if outcome.reopens_at else ""

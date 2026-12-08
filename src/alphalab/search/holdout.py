@@ -2,15 +2,18 @@
 (2014-2023), frozen, and only then run on the snapshot's holdout (2024 onward) and recorded in the private pool
 (design spec sections 6.4 and 6.5).
 
-**Freeze.** ``freeze(state)`` ranks a finished run from its own records, the generations it saved and its trials
-(``screening.rank``: what is known at selection time; it refuses anything dated after the selection window), and
-saves the eligible candidates with the run in rank order (``RunState.save_shortlist``). Each keeps its rank, its
-candidate (trial key, hypothesis, attempt, variant, expression, settings, rationale, signs) and its in-sample screen
-evidence (``Ranked.to_dict``: every check line, the gates, the neighbours, the trials charged and the pool score).
-A finished run takes no new trial or generation, so freezing again ranks the same records: it returns the saved
-shortlist, and a different ranking raises ``RunStateError``. No held-out number is an input of the ranking, and
-``measure`` reads the saved shortlist, never a caller's ranking, so held-out outcomes cannot change the selected IDs
-or their order.
+**The shortlist.** A run has one frozen shortlist, saved with it (the ``shortlist`` table of ``RunState``). The
+search (``alphalab.search.run``) writes it in the same transaction as the run's close (``RunState.finish(...,
+shortlist=...)``); ``freeze(state)`` returns it. Its rule is ``select``: the run is ranked from its own records, the
+generations it saved and its trials (``ranked``, by ``screening.rank``: what is known at selection time; it refuses
+anything dated after the selection window), and each hypothesis's best-ranked eligible candidate is kept, in rank
+order (its other eligible variants sit on the same plateau, a grid step away). Each entry keeps its rank in the
+shortlist (1 = best), its rank among every eligible candidate (``pool_rank``), its candidate (trial key, hypothesis,
+attempt, variant, expression, settings, rationale, signs) and its in-sample screen evidence (``Ranked.to_dict``:
+every check line, the gates, the neighbours, the trials charged and the pool score). A run finished without a
+shortlist (not by the search) gets one from ``freeze`` by the same rule, saved once. No held-out number is an input
+of the ranking, and ``measure`` reads the saved shortlist, never a caller's ranking, so held-out outcomes cannot
+change the selected IDs or their order.
 
 **Measure.** ``measure(state, snapshot, pool)`` needs the frozen shortlist (``RunStateError`` before anything is
 run) and the run's snapshot. It first binds the run to the snapshot's holdout (``SearchSnapshot.holdout_key``,
@@ -46,7 +49,7 @@ pool, which ``measure`` refuses inside a git checkout too.
 from __future__ import annotations
 
 import math
-from collections.abc import Iterable, Mapping
+from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import asdict, dataclass, fields, replace
 from datetime import date
 from typing import Any
@@ -58,7 +61,7 @@ from alphalab.brain.pool.admission import DEFAULT_AGAINST, admit
 from alphalab.brain.pool.registry import Pool
 from alphalab.search.generation import Candidate, Generation
 from alphalab.search.run_state import IncompatibleCheckpoint, RunState, RunStateError, _inside_git_checkout, trial_key
-from alphalab.search.screening import ScreenResult, rank
+from alphalab.search.screening import Ranked, ScreenResult, rank
 from alphalab.search.snapshot import SearchSnapshot, Window
 from alphalab.sim.engine import SimResult
 from alphalab.sim.expr import referenced_fields
@@ -106,7 +109,7 @@ class Shortlisted:
 
 @dataclass(frozen=True)
 class Shortlist:
-    """A run's frozen shortlist: its eligible candidates in rank order (``entries``; empty when none qualified)."""
+    """A run's frozen shortlist: its entries in shortlist order (``select``; empty when none qualified)."""
 
     run_id: str
     snapshot_key: str  # the run's snapshot (``SnapshotRef.key``)
@@ -124,23 +127,44 @@ class Shortlist:
         return cls(d["run_id"], d["snapshot_key"], tuple(Shortlisted.from_dict(x) for x in d["candidates"]))
 
 
-def freeze(state: RunState) -> Shortlist:
-    """Rank the finished run from its saved generations and trials and save the eligible candidates in rank order
-    (see the module docstring); the saved shortlist when there is one. ``RunStateError`` when the run is not
-    finished or froze another shortlist; ``IncompatibleCheckpoint`` when a saved candidate no longer matches its
-    trial key."""
+def ranked(state: RunState) -> list[Ranked]:
+    """Every declared trial of the run, ranked from its saved generations and trials (``screening.rank``: the
+    eligible first in rank order). ``IncompatibleCheckpoint`` when a saved candidate no longer matches its trial
+    key."""
     run_id, snap = state.config.run_id, state.config.snapshot
-    if state.status != "finished":
-        raise RunStateError(f"run {run_id} is not finished; finish it before freezing its shortlist")
     gens = [Generation.from_dict(g["record"]) for g in state.generations()]
     for g in gens:
         for c in g.candidates:
             if trial_key(c.expression, c.settings, snap) != c.trial_key:
                 raise IncompatibleCheckpoint(f"run {run_id}: saved candidate {c.variant} of hypothesis "
                                              f"{c.hypothesis_id} (attempt {c.attempt}) no longer matches its trial key")
-    chosen = [r.to_dict() for r in rank(gens, state.trials()) if r.rank is not None]
-    return Shortlist.from_dict(state.save_shortlist({"format": FORMAT, "run_id": run_id, "snapshot_key": snap.key(),
-                                                     "candidates": chosen}))
+    return rank(gens, state.trials()) if gens else []
+
+
+def select(rows: Iterable[Ranked]) -> list[Ranked]:
+    """The shortlist rule: each hypothesis's best-ranked eligible row, in rank order."""
+    best: dict[str, Ranked] = {}
+    for r in sorted((r for r in rows if r.rank is not None), key=lambda r: r.rank):
+        best.setdefault(r.candidate.hypothesis_id, r)
+    return list(best.values())
+
+
+def frozen_record(state: RunState, chosen: Sequence[Ranked]) -> dict:
+    """The frozen shortlist record of ``chosen`` (rows of ``ranked``, in shortlist order), as the run saves it."""
+    return {"format": FORMAT, "run_id": state.config.run_id, "snapshot_key": state.config.snapshot.key(),
+            "candidates": [{**r.to_dict(), "rank": i, "pool_rank": r.rank} for i, r in enumerate(chosen, 1)]}
+
+
+def freeze(state: RunState) -> Shortlist:
+    """The finished run's frozen shortlist: the one the search saved with the close, else one frozen now by the
+    same rule (``select``) and saved once. ``RunStateError`` when the run is not finished; ``IncompatibleCheckpoint``
+    when, freezing now, a saved candidate no longer matches its trial key."""
+    if state.status != "finished":
+        raise RunStateError(f"run {state.config.run_id} is not finished; finish it before freezing its shortlist")
+    saved = state.shortlist()
+    if saved is None:
+        saved = state.save_shortlist(frozen_record(state, select(ranked(state))))
+    return Shortlist.from_dict(saved)
 
 
 def shortlist(state: RunState) -> Shortlist:

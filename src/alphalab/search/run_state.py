@@ -37,9 +37,10 @@ stop and its log entry (``stop(call=...)``), so a saved generation never lacks i
 
 Records: named JSON records of the search loop (``alphalab.search.run``), each written once (``save_record``,
 ``save_records`` for several in one transaction): the run's plan (the order its hypotheses get the budget, and what
-decided it), the screening inputs it was set up with, and its frozen shortlist. ``open(..., records=...)`` writes
-records with the run's creation in one transaction, so a run never exists without its plan; ``finish(records=...)``
-writes records and closes the run in one transaction, so a finished run always has its shortlist.
+decided it), the screening inputs it was set up with, and its report. ``open(..., records=...)`` writes records
+with the run's creation in one transaction, so a run never exists without its plan; ``finish(records=...,
+shortlist=...)`` writes records and the frozen shortlist and closes the run in one transaction, so a search run that
+finished always has its shortlist.
 ``RunState.resume`` reopens a run folder under the configuration it recorded.
 
 Layout: ``<root>/<run_id>/run.db`` (SQLite).
@@ -57,7 +58,8 @@ Layout: ``<root>/<run_id>/run.db`` (SQLite).
   could answer (``alphalab.search.providers``): who was asked, what came of it, the usage windows the provider
   reported and the gate after the call. Added like ``generations``.
 - Table ``shortlist``, at most one row: ``record`` (JSON, ``alphalab.search.holdout``'s frozen shortlist),
-  ``created_at``. Written once, on a finished run (``save_shortlist``).
+  ``created_at``. Written once: with the close (``finish(shortlist=...)``, as the search does), or on a finished
+  run (``save_shortlist``).
 - Table ``holdout_binding``, at most one row: ``record`` (JSON, the holdout the run is measured on), ``created_at``.
   Written once, after the shortlist and before anything is measured (``bind_holdout``).
 - Table ``holdout``: ``trial_key`` PRIMARY KEY (a trial of the run), ``record`` (JSON, its held-out outcome),
@@ -893,14 +895,16 @@ class RunState:
                 self._insert_call(c, call, now)
             c.execute("UPDATE run SET status='stopped', updated_at=? WHERE status != 'finished'", (now,))
 
-    def finish(self, records: Mapping[str, Mapping[str, Any]] | None = None) -> None:
+    def finish(self, records: Mapping[str, Mapping[str, Any]] | None = None,
+               shortlist: Mapping[str, Any] | None = None) -> None:
         """Close the run: it takes no new trials. Every claimed trial must be done or failed. ``records`` (name ->
-        record, as ``save_record`` takes them) are written in the same transaction: all of them and the close, or
-        nothing."""
+        record, as ``save_record`` takes them) and ``shortlist`` (the frozen shortlist, as ``save_shortlist`` takes
+        it) are written in the same transaction: all of them and the close, or nothing."""
         bodies = {}
         for name, record in (records or {}).items():
             _check_id("record name", name)
             bodies[name] = _canon(dict(record))
+        frozen = None if shortlist is None else _canon(dict(shortlist))
         with self._tx() as c:
             running = [r[0] for r in c.execute("SELECT seq FROM trials WHERE status='running' ORDER BY seq")]
             if running:
@@ -908,6 +912,12 @@ class RunState:
             now = _now()
             for name, body in bodies.items():
                 self._put_record(c, self.config.run_id, name, body, now)
+            if frozen is not None:
+                row = c.execute("SELECT record FROM shortlist").fetchone()
+                if row is None:
+                    c.execute("INSERT INTO shortlist (id, record, created_at) VALUES (1,?,?)", (frozen, now))
+                elif row["record"] != frozen:
+                    raise RunStateError(f"run {self.config.run_id} already froze another shortlist")
             c.execute("UPDATE run SET status='finished', updated_at=?", (now,))
 
     def summary(self) -> dict:
