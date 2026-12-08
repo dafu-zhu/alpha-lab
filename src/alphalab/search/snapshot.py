@@ -14,10 +14,12 @@ and the simulator for one search run, and refuses (``SnapshotError``) a snapshot
   from 2024-01-01) leaves ``holdout`` None, and what keeps it from running is reported, not refused:
   ``holdout_problems`` (no holdout run at all) and ``holdout_gaps`` (search fields a holdout run cannot read).
   The files every holdout run reads (returns, the ``pv1`` fields, the universes' member files) are opened for every
-  holdout year, not only the first and last: one that cannot be read is a holdout problem (no holdout when returns
-  cannot be read), as is an ETag sidecar there that is not text (``UnreadableInput`` names the file); the selection
-  still loads, with the same identity. A search field's holdout years are fingerprinted, not opened (that would
-  download them all): a sidecar there that is not text is a holdout gap of the field.
+  year it reads, its warm-up included, not only the first and last: one of a holdout-only year that cannot be read
+  is a holdout problem (no holdout when returns cannot be read), as is an ETag sidecar there that is not text
+  (``UnreadableInput`` names the file); the selection still loads, with the same identity. One of a warm-up year
+  that selection runs read too refuses the snapshot. A search field's holdout years are fingerprinted, not opened
+  (that would download them all): a sidecar there that is not text is a holdout gap of the field. A sidecar that
+  cannot be read never hides a change to another pinned year (``InputChanged``).
 - **Fields.** The search fields are the public ``pv1`` price, volume and group fields plus the fields of the other
   ``DATASETS`` (fundamental6, fundamental2) that the field map marks replicated or approximated, less ``EXCLUDED``
   (found by hand, ENG-251; a ``pv1`` field may be one) and less any field missing a year file in a year from the
@@ -64,7 +66,7 @@ import hashlib
 import json
 import logging
 import re
-from collections.abc import Mapping, Sequence
+from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import asdict, dataclass
 from datetime import date
 
@@ -314,6 +316,23 @@ def _reason(e: Exception) -> str:
     return str(e) if isinstance(e, (ValueError, UnreadableInput)) else f"{type(e).__name__}: {e}"
 
 
+def _pin_each(pin, years: Iterable[int], sel_years: Sequence[int]) -> tuple[dict[int, str], str]:
+    """After pinning ``years`` at once raised ``UnreadableInput``: ``pin`` (a list of years -> their fingerprints) each
+    year alone, so every other year is still fingerprinted and compared with its earlier pin (``InputChanged``). A
+    year of ``sel_years`` that cannot be fingerprinted raises; returns the fingerprints and why a holdout year could
+    not be."""
+    files: dict[int, str] = {}
+    why: list[str] = []
+    for year in sorted(years):
+        try:
+            files.update(pin([year]))
+        except UnreadableInput as e:
+            if year in sel_years:
+                raise
+            why.append(_reason(e))
+    return files, "; ".join(why)
+
+
 def _has_members(store: FeatureStore, name: str, day: date, conv: Conventions) -> bool:
     members = store.universe(name, day, day, rule=conv.universe_rule).drop("date")
     return members.width > 0 and any(members.row(0))
@@ -324,8 +343,9 @@ def _check_universes(store: FeatureStore, conv: Conventions, universes: Sequence
                      ) -> tuple[dict[str, str], dict[str, str], list[str]]:
     """Universe fingerprints for selection and holdout runs; a selection-year problem raises (``SnapshotError``, or
     the store's ``ValueError`` for a rule or coverage), a holdout one is returned (including an unreadable holdout
-    file or ETag sidecar, in any holdout year: every holdout year's member file is read). A change to a pinned input
-    raises InputChanged for either window."""
+    file or ETag sidecar, in any holdout year: every holdout year's member file is read). A member file of the
+    holdout's warm-up that cannot be read is a selection-year problem: selection runs read those years too. A change
+    to a pinned input raises InputChanged for either window."""
     inputs: dict[str, str] = {}
     hold_inputs: dict[str, str] = {}
     problems: list[str] = []
@@ -335,9 +355,10 @@ def _check_universes(store: FeatureStore, conv: Conventions, universes: Sequence
         try:  # both windows' years pinned at once, before any read
             files = store.universe_files(name, rule=conv.universe_rule, years=sel_years,
                                          fingerprint_years=fingerprint_years)
-        except UnreadableInput as e:  # the selection years alone; one of theirs raises again, a holdout one is reported
-            files = store.universe_files(name, rule=conv.universe_rule, years=sel_years, fingerprint_years=sel_years)
-            unreadable = _reason(e)
+        except UnreadableInput:  # each year alone: a selection one raises, a holdout one is reported
+            files, unreadable = _pin_each(lambda ys: store.universe_files(name, fingerprint_years=ys),
+                                          fingerprint_years, sel_years)
+            store.universe_files(name, rule=conv.universe_rule, years=sel_years, fingerprint_years=sel_years)
         if gaps := [y for y in sel_years if y not in files]:
             raise SnapshotError(f"universe {name} has no member file for {_years_text(gaps)}")
         for d in (selection.first_session, selection.last_session):
@@ -346,6 +367,13 @@ def _check_universes(store: FeatureStore, conv: Conventions, universes: Sequence
         inputs[f"universe:{name}"] = _digest(files, sel_years)
         if holdout is None:
             continue
+        try:  # the holdout's warm-up, as a holdout run reads it: years selection runs read too
+            store.universe(name, holdout.warmup_start, selection.last_session, rule=conv.universe_rule)
+        except InputChanged:
+            raise
+        except Exception as e:
+            raise SnapshotError(f"universe {name} from {holdout.warmup_start} to {selection.last_session} (the "
+                                f"holdout's warm-up, read by selection runs too): {_reason(e)}") from e
         if unreadable is not None:
             problems.append(f"universe {name}: {unreadable}")
             continue
@@ -423,8 +451,8 @@ def load_snapshot(
     returns_unreadable = None
     try:  # pinned before the windows read it; one that cannot be fingerprinted leaves no holdout
         store.year_files("returns", discovery_years)
-    except UnreadableInput as e:
-        returns_unreadable = _reason(e)
+    except UnreadableInput:
+        _, returns_unreadable = _pin_each(lambda ys: store.year_files("returns", ys), discovery_years, ())
     selection, holdout, problems = _windows(store, conv, returns_unreadable)
 
     def calendar_digest(end: date) -> str:
@@ -444,12 +472,12 @@ def load_snapshot(
 
     def gaps(field: str) -> tuple[list[int], list[int], dict[int, str], str | None]:
         """Selection gaps, holdout gaps, fingerprints, and why a holdout-only year could not be fingerprinted (then
-        only the selection years are, and the holdout gaps are not known)."""
+        the holdout gaps are not known)."""
         years = window_years | discovery_years if field == "returns" else window_years
         try:
             files, unreadable = store.year_files(field, years), None
-        except UnreadableInput as e:  # the selection years alone; one of theirs raises again
-            files, unreadable = store.year_files(field, sel_years), _reason(e)
+        except UnreadableInput:  # each year alone: a selection one raises, a holdout one is reported
+            files, unreadable = _pin_each(lambda ys: store.year_files(field, ys), years, sel_years)
         hold_gaps = [y for y in hold_years if y not in files] if unreadable is None else []
         return [y for y in sel_years if y not in files], hold_gaps, files, unreadable
 
@@ -461,6 +489,13 @@ def load_snapshot(
         inputs[f] = _digest(files, sel_years)
         if holdout is None:
             continue
+        try:  # the holdout's warm-up, as a holdout run reads it: years selection runs read too
+            store.check_years(f, holdout.warmup_start, selection.last_session)
+        except InputChanged:
+            raise
+        except Exception as e:
+            raise SnapshotError(f"pv1 field {f} from {holdout.warmup_start} to {selection.last_session} (the holdout's "
+                                f"warm-up, read by selection runs too): {_reason(e)}") from e
         if unreadable is not None:
             problems.append(f"pv1 field {f}: {unreadable}")
             continue

@@ -32,7 +32,7 @@ from alphalab.search.snapshot import (
 from alphalab.sim.engine import WARMUP_SESSIONS, simulate
 from alphalab.sim.metrics import metrics
 from alphalab.sim.settings import Conventions, SimSettings
-from alphalab.sim.store import FeatureStore, InputChanged
+from alphalab.sim.store import FeatureStore, InputChanged, UnreadableInput
 from tests.unit.sim.conftest import FakeLake, free_reads, programs, put_field, put_universe, render, write_calendar
 
 WARMUP = [date(2013, 3, 1) + timedelta(days=i) for i in range(306)]  # through 2013-12-31
@@ -1138,6 +1138,8 @@ def test_universe_rebuild_during_load_matters_only_in_window_years(base, year, d
 LONG_HOLDOUT = [*HOLDOUT, date(2025, 1, 2), date(2025, 6, 2), date(2025, 12, 1), date(2026, 1, 5), date(2026, 2, 2)]
 LONG_CAL = [*WARMUP, *SELECTION, *LONG_HOLDOUT, date(2026, 3, 4)]  # the last session has no data
 _HOLDOUT_YEARS = (2024, 2025, 2026)  # 2025 is an interior holdout year
+# years of the holdout's warm-up (from 2013-11-02 on this calendar) that selection runs read too
+_SHARED_YEARS = (2017, 2023)
 # the files every holdout run reads: returns (the holdout's extent), simulator inputs and universes
 _HOLDOUT_INPUTS = ("features/returns", "features/close", "features/_vwap_all", "features/sector", "universe/top3000",
                    "universe/top1000", "universe/top500")
@@ -1186,10 +1188,12 @@ def _spoil(path: Path, how: str) -> None:
 
 
 _BAD = st.one_of(
-    st.tuples(st.sampled_from(_HOLDOUT_INPUTS), st.sampled_from(_HOLDOUT_YEARS), st.sampled_from(("truncated", "sidecar"))),
+    st.tuples(st.sampled_from(_HOLDOUT_INPUTS), st.sampled_from((*_SHARED_YEARS, *_HOLDOUT_YEARS)),
+              st.sampled_from(("truncated", "sidecar"))),
     # a search field's holdout file is fingerprinted, not opened, at load (hundreds of fields): its sidecar only
-    st.tuples(st.just("features/fnd_eps"), st.sampled_from(_HOLDOUT_YEARS), st.just("sidecar")),
+    st.tuples(st.just("features/fnd_eps"), st.sampled_from((*_SHARED_YEARS, *_HOLDOUT_YEARS)), st.just("sidecar")),
 )
+_NAMED = r"((?:features|universe)/[^/\s]+/year=\d{4}\.parquet)(?:\.etag)? cannot be read"
 _RUNS: dict = {}  # "local" / "client" -> the reference snapshot's selection run
 
 
@@ -1204,17 +1208,21 @@ _RUNS: dict = {}  # "local" / "client" -> the reference snapshot's selection run
 @example(bad={("universe/top500", 2026, "sidecar")}, via="client")
 @example(bad={("features/close", 2025, "sidecar")}, via="client")
 @example(bad={("features/close", 2025, "truncated")}, via="client")
+@example(bad={("features/close", 2023, "truncated")}, via="local")  # its re-check (ENG-595): the holdout's warm-up
+@example(bad={("universe/top3000", 2017, "truncated")}, via="local")
 def test_an_unreadable_file_of_any_holdout_year_is_reported_and_the_selection_loads(long_base, long_snap, long_lake,
                                                                                       bad, via):
     """A holdout of three years (2024-2026), loaded from the lake itself or through the lake client from a warm
-    mirror of it. Any of its year files that every holdout run reads (returns, a simulator input, a universe's member
-    file) truncated, or given an ETag sidecar that is not text, in any holdout year: the snapshot loads with the
-    recorded selection identity and the same selection run. The lake client repairs what it can: a universe copy
-    (``sync`` downloads it again) and a feature copy whose sidecar is not text (downloaded again before it is read);
-    these report nothing. For every other spoiled file the holdout is not ready (no holdout when returns cannot be
+    mirror of it. Any of the year files every holdout run reads (returns, a simulator input, a universe's member
+    file) truncated, or given an ETag sidecar that is not text, in a holdout year or in a year of the holdout's
+    warm-up that selection runs read too. The lake client repairs what it can: a universe copy (``sync`` downloads it
+    again) and a feature copy whose sidecar is not text (downloaded again before it is read); these report nothing.
+    A spoiled file of a warm-up year it cannot repair refuses the snapshot, naming a spoiled file of such a year: a
+    selection run reads it too. Otherwise the snapshot loads with the recorded selection identity and the same
+    selection run, and for every other spoiled file the holdout is not ready (no holdout when returns cannot be
     read). Every file a problem names as unreadable is a spoiled one, at least one is named, and a single one is
     named exactly (a check stops at the first file it cannot read). A search field's spoiled holdout sidecar is a
-    holdout gap of that field; the other holdout runs still run (ENG-420)."""
+    holdout gap of that field; the other holdout runs still run (ENG-420, ENG-595)."""
     with tempfile.TemporaryDirectory() as tmp:
         if via == "local":
             ref, lake = long_snap, None
@@ -1231,6 +1239,13 @@ def test_an_unreadable_file_of_any_holdout_year_is_reported_and_the_selection_lo
             hows.setdefault((rel, year), set()).add(how)
         unhealed = {f for f, h in hows.items()
                     if via == "local" or (f[0].startswith("features/") and "sidecar" not in h)}
+        shared = {f"{rel}/year={year}.parquet" for rel, year in unhealed if year in _SHARED_YEARS}
+        if shared:
+            with pytest.raises((SnapshotError, UnreadableInput)) as refused:
+                load_snapshot("hist-test", FeatureStore(dst, lake), CONV, field_map=FIELD_MAP, exclude=EXCLUDE)
+            named = set(re.findall(_NAMED, str(refused.value)))
+            assert named and named <= shared, (str(refused.value), shared)
+            return
         got = load_snapshot("hist-test", FeatureStore(dst, lake), CONV, field_map=FIELD_MAP, exclude=EXCLUDE,
                             expect=ref.inputs)
         _same_selection(got, ref)
@@ -1238,8 +1253,7 @@ def test_an_unreadable_file_of_any_holdout_year_is_reported_and_the_selection_lo
         inputs = {rel for rel, _ in unhealed if rel in _HOLDOUT_INPUTS}
         spoiled = {f"{rel}/year={year}.parquet" for rel, year in unhealed if rel in _HOLDOUT_INPUTS}
         problems = " | ".join(got.holdout_problems)
-        named = set(re.findall(r"((?:features|universe)/[^/\s]+/year=\d{4}\.parquet)(?:\.etag)? cannot be read",
-                               problems))
+        named = set(re.findall(_NAMED, problems))
         assert named <= spoiled, (named, spoiled)
         if got.holdout is None:
             assert "features/returns" in inputs and len(got.holdout_problems) == 1
@@ -1263,6 +1277,40 @@ def test_an_unreadable_file_of_any_holdout_year_is_reported_and_the_selection_lo
             assert named == spoiled, problems
         with pytest.raises(SnapshotError, match="the holdout cannot be run"):
             got.simulate("rank(close)", got.settings("holdout"))
+
+
+@settings(max_examples=16, deadline=None, suppress_health_check=[HealthCheck.too_slow])
+@given(years=st.permutations(_HOLDOUT_YEARS).map(lambda p: tuple(p[:2])), delete=st.booleans(),
+       stage=st.sampled_from(("_windows", "_check_universes")))
+@example(years=(2024, 2025), delete=False, stage="_windows")  # the reported case (ENG-595)
+def test_a_sidecar_that_cannot_be_read_never_hides_a_change_to_a_pinned_year(long_base, years, delete, stage):
+    """The loader pins every holdout year's returns before it reads the windows. Then (after the windows, or after
+    the universes) the returns of one holdout year are rebuilt or deleted, and another holdout year's sidecar is made
+    not text: the load raises ``InputChanged`` naming the rebuilt file. The sidecar that cannot be read never stands
+    in for the change as a holdout problem (ENG-420, ENG-595)."""
+    import alphalab.search.snapshot as loader
+
+    changed, spoiled = years
+    with tempfile.TemporaryDirectory() as tmp, pytest.MonkeyPatch.context() as patch:
+        root = shutil.copytree(long_base, Path(tmp) / "alphalab", copy_function=os.link)
+        returns = root / "features" / "returns"
+        original = getattr(loader, stage)
+
+        def then_rebuild(*args):
+            result = original(*args)
+            path = returns / f"year={changed}.parquet"
+            if delete:
+                path.unlink()
+            else:
+                rebuilt = pl.read_parquet(path).with_columns(pl.lit(9.0).alias("1"))
+                path.unlink()
+                rebuilt.write_parquet(path)
+            _spoil(returns / f"year={spoiled}.parquet", "sidecar")
+            return result
+
+        patch.setattr(loader, stage, then_rebuild)
+        with pytest.raises(InputChanged, match=f"features/returns/year={changed}"):
+            load(root)
 
 
 _SESSION_YEARS = tuple(range(2014, 2027))

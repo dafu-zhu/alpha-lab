@@ -604,14 +604,13 @@ class FeatureStore:
         return self._pin_years(f"features/{field}", out, years)
 
     def check_years(self, field: str, start: date, end: date) -> None:
-        """Open every year file of ``field`` that a read of [start, end] opens (``session_years``) as that read does,
+        """Read every year file of ``field`` that a read of [start, end] opens (``session_years``), whole and as pinned,
         so a file that cannot be read raises ``UnreadableInput`` here rather than in a run (one that changed since its
         fingerprint: ``InputChanged``). A missing year file is not an error here (``year_files`` shows it)."""
         for year in self.session_years(start, end):
-            if self._year_kind(field, year) == "VECTOR":  # read per call by load_vector, not into the year cache
-                self._read_parquet(self._file(field, f"year={year}.parquet"))
-            else:
-                self._year(field, year)
+            path = self._file(field, f"year={year}.parquet")  # downloaded when missing; a pinned one that is gone raises
+            if path.exists():
+                self._read_parquet(path)
 
     def last_valued(self, field: str, start: date, end: date) -> date | None:
         """The last calendar session in [start, end] on which ``field``'s year files hold a value for any security,
