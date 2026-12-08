@@ -10,7 +10,7 @@ from hypothesis import strategies as st
 
 from alphalab.build.universe import UniverseRule
 from alphalab.lake.client import mirror_etag
-from alphalab.sim.store import FeatureStore, InputChanged
+from alphalab.sim.store import FeatureStore, InputChanged, UnreadableInput
 from tests.unit.sim.conftest import FakeLake
 from tests.unit.sim.conftest import put_field as _put
 from tests.unit.sim.conftest import put_universe as _universe
@@ -838,3 +838,58 @@ def test_local_parquet_decodes_the_pinned_bytes_across_a_temporary_rewrite(schem
             assert store.load("x", day, day)["1"][0] == float(value)
         assert reads == 1
         assert path.read_bytes() == original
+
+
+# --- ENG-420 (its re-checks ENG-603, ENG-610): the load's year check refuses exactly what ``load`` cannot read ---
+
+_CHECK_DAYS = [date(2020, 6, 1), date(2020, 6, 2), date(2021, 6, 1), date(2021, 6, 2), date(2022, 6, 1),
+               date(2022, 6, 2)]
+
+
+def _rewrite(path: Path, how: str) -> None:
+    """Rewrite the year file at ``path``: ``truncated`` to half; or valid Parquet with security column ``1`` renamed,
+    holding text, lists of two values or of one value (``list1``), or integers (``int``, which ``load`` reads);
+    ``intact`` leaves it as it is."""
+    if how == "intact":
+        return
+    if how == "truncated":
+        path.write_bytes(path.read_bytes()[: path.stat().st_size // 2])
+        return
+    df = pl.read_parquet(path)
+    one = pl.col("1")
+    df = (df.rename({"1": "x1"}) if how == "renamed" else
+          df.with_columns(pl.lit("n/a").alias("1")) if how == "text" else
+          df.with_columns(pl.concat_list([one, one]).alias("1")) if how == "lists" else
+          df.with_columns(pl.concat_list([one]).alias("1")) if how == "list1" else
+          df.with_columns(one.cast(pl.Int64)))
+    df.write_parquet(path)
+
+
+@settings(max_examples=60, deadline=None)
+@given(how=st.sampled_from(("intact", "int", "truncated", "renamed", "text", "lists", "list1")),
+       year=st.sampled_from((2020, 2021, 2022)), first=st.sampled_from((2020, 2021, 2022)))
+def test_the_year_check_refuses_exactly_what_load_cannot_read(how, year, first):
+    """A scalar field over three years with one year file rewritten. Over a window from ``first`` to the end,
+    ``check_years`` (the snapshot loader's check of the simulator's inputs) raises ``UnreadableInput`` naming that
+    file exactly when ``load`` over the same window fails, whether the file is the window's first (``load`` takes the
+    field's kind from it) or a later one; and only when the window reads the file (ENG-420, ENG-603, ENG-610)."""
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        write_calendar(root, _CHECK_DAYS)
+        _put(root, "close", [(d, s, 10.0 * s + i) for i, d in enumerate(_CHECK_DAYS) for s in (1, 2)])
+        _universe(root, "top3000", [(d, s) for d in _CHECK_DAYS for s in (1, 2)])
+        _rewrite(root / "features" / "close" / f"year={year}.parquet", how)
+        start, end = date(first, 1, 1), _CHECK_DAYS[-1]
+        try:
+            FeatureStore(root).check_years("close", start, end)
+            refused = None
+        except UnreadableInput as e:
+            refused = e
+        try:
+            FeatureStore(root).load("close", start, end)
+            failed = None
+        except Exception as e:
+            failed = e
+        assert (refused is None) == (failed is None), (refused, failed)
+        if refused is not None:
+            assert year >= first and f"features/close/year={year}.parquet" in str(refused), refused

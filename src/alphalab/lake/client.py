@@ -334,7 +334,9 @@ class LakeClient:
         up to date with S3: download what is missing or whose ETag or size differs, and drop the copies (ETag
         recorded) of objects S3 no longer holds. Local-only files (no ETag recorded) are kept. ``LakeKeyCollision``
         (before any change) when a listed key would land on a path holding another key that differs from it only
-        in letter case, so the mirror never merges two S3 keys into one folder or file."""
+        in letter case, so the mirror never merges two S3 keys into one folder or file. A refused ``prefix`` is not
+        recorded in ``mirrored``, so ``evict_mirrored`` never deletes what it would have reached (another prefix's
+        copies). A copy whose ETag sidecar is not text is downloaded again."""
         lock = self.mirror_root / ".mirror.lock"
         refuse_inside_git([self.mirror_root, self.mirror_root / prefix, lock], "the lake mirror")
         result = self.local_path(prefix)
@@ -350,7 +352,7 @@ class LakeClient:
                 stale.append(f)
         check_mirror_destinations(*stale)
         self._check_case([info.key for info in wanted])  # before any change
-        self.mirrored.add(prefix)
+        self.mirrored.add(prefix)  # only once accepted: from here on, copies under it may change
         for f in stale:
             f.unlink()
             clear_etag(f)
@@ -358,8 +360,8 @@ class LakeClient:
             try:
                 if mirror_etag(dest) == info.etag and dest.stat().st_size == info.size:
                     continue
-            except (InputChanged, FileNotFoundError):
-                pass  # The local entry is incomplete or was evicted. Download it again.
+            except (InputChanged, FileNotFoundError, UnicodeDecodeError):
+                pass  # The local entry is incomplete, was evicted or its sidecar is not text. Download it again.
             self._download_listed(info, dest)
         return result
 

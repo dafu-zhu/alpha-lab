@@ -474,3 +474,75 @@ def test_get_range_is_pinned_to_the_listed_version(lake, s3, code, status):
     s3.get_object.side_effect = ClientError({"Error": {"Code": "AccessDenied"}}, "GetObject")
     with pytest.raises(ClientError):  # anything else is not a replacement
         lake.get_range("a/1.parquet", 0, 3, "e1")
+# --- a refused mirror call leaves nothing to evict (ENG-420) ---
+_EVICT_KEYS = (*_CASE_KEYS, "alphalab/v/x.parquet")
+_EVICT_PREFIXES = (*_CASE_PREFIXES, "alphalab/u/", "alphalab/", "alphalab/v/")
+
+
+def _tree(root: Path) -> dict[str, bytes]:
+    """Every file under ``root``, by its path as named on disk -> its bytes; an ETag sidecar's ETag only (without the
+    publication ID each download records)."""
+    import os
+
+    return {Path(d, f).relative_to(root).as_posix():
+            Path(d, f).read_bytes().split(b"\n")[0] if f.endswith(".etag") else Path(d, f).read_bytes()
+            for d, _, fs in os.walk(root) for f in fs}
+
+
+def _mirror_then_evict(root: Path, remote: dict, theirs: list[str], mine: list[str]) -> tuple[list[str], list[str]]:
+    """Another client mirrors ``theirs``, then a client mirrors ``mine`` and evicts what it mirrored, both on the mirror
+    at ``root``; refused calls (``LakeKeyCollision``) are skipped. Returns the client's recorded and accepted
+    prefixes."""
+    from alphalab.lake.client import LakeKeyCollision
+
+    other, me = FakeLake(root, remote), FakeLake(root, remote)
+    root.mkdir()
+    accepted: list[str] = []
+    for lake, calls in ((other, theirs), (me, mine)):
+        for prefix in calls:
+            try:
+                lake.mirror(prefix)
+            except LakeKeyCollision:
+                continue
+            if lake is me:
+                accepted.append(prefix)
+    me.evict_mirrored("alphalab/")
+    return list(me.mirrored), accepted
+
+
+@settings(max_examples=300, deadline=None, suppress_health_check=[HealthCheck.too_slow])
+@given(keys=st.sets(st.sampled_from(_EVICT_KEYS), min_size=1),
+       theirs=st.lists(st.sampled_from(_EVICT_PREFIXES), max_size=3),
+       mine=st.lists(st.sampled_from(_EVICT_PREFIXES), min_size=1, max_size=4))
+def test_a_refused_mirror_call_is_never_evicted(keys, theirs, mine):
+    """S3 holds keys that differ only in folder case. Another client has mirrored some prefixes (a folder that
+    collides in case with a later key among them); a client then mirrors prefixes in any case, some refused with
+    ``LakeKeyCollision``, and evicts what it mirrored. It records exactly the accepted prefixes, and the mirror ends
+    exactly as when the client makes only its accepted calls: a refused call never lets eviction remove another
+    client's copies. The file system is taken as ignoring case, so the refusals happen on a case-sensitive one (CI)
+    too (ENG-420)."""
+    from unittest.mock import patch
+
+    remote = {k: (k.encode(), f"e{i}") for i, k in enumerate(sorted(keys))}
+    with tempfile.TemporaryDirectory() as tmp, patch.object(LakeClient, "_case_blind", return_value=True):
+        recorded, accepted = _mirror_then_evict(Path(tmp) / "a", remote, theirs, mine)
+        assert recorded == accepted
+        _mirror_then_evict(Path(tmp) / "b", remote, theirs, accepted)
+        assert _tree(Path(tmp) / "a") == _tree(Path(tmp) / "b")
+
+
+def test_a_refused_prefix_does_not_evict_the_copy_another_client_holds(tmp_path):
+    """The reported case: another client holds ``alphalab/u/abc/keep.parquet``; this client's mirror of
+    ``alphalab/u/`` (also holding ``alphalab/u/ABC/later.parquet``) is refused, and its eviction then removed the other
+    client's copy (ENG-420)."""
+    from unittest.mock import patch
+
+    from alphalab.lake.client import LakeKeyCollision
+
+    remote = {"alphalab/u/abc/keep.parquet": (b"k", "e1"), "alphalab/u/ABC/later.parquet": (b"l", "e2")}
+    other, me = FakeLake(tmp_path, remote), FakeLake(tmp_path, remote)
+    other.mirror("alphalab/u/abc/")
+    with patch.object(LakeClient, "_case_blind", return_value=True), pytest.raises(LakeKeyCollision):
+        me.mirror("alphalab/u/")
+    assert list(me.mirrored) == [] and me.evict_mirrored("alphalab/") == (0, 0)
+    assert (tmp_path / "alphalab/u/abc/keep.parquet").read_bytes() == b"k"
