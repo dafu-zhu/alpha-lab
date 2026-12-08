@@ -459,3 +459,18 @@ def test_failed_mirror_replace_preserves_or_invalidates_the_cached_pair(previous
         patch.undo()
         lake.mirror(key)
         assert (dest.read_bytes(), mirror_etag(dest)) == (payload, "new")
+
+
+@pytest.mark.parametrize("code,status", [("PreconditionFailed", 412), ("NoSuchKey", 404)])
+def test_get_range_is_pinned_to_the_listed_version(lake, s3, code, status):
+    # ENG-516 review: the parallel ranged download must not join ranges of two versions of a replaced object
+    s3.get_object.side_effect = lambda **kwargs: {"Body": BytesIO(b"abc")}
+    assert lake.get_range("a/1.parquet", 10, 13, "e1") == b"abc"
+    s3.get_object.assert_called_once_with(Bucket="b", Key="a/1.parquet", Range="bytes=10-12", IfMatch='"e1"')
+    err = {"Error": {"Code": code}, "ResponseMetadata": {"HTTPStatusCode": status}}
+    s3.get_object.side_effect = ClientError(err, "GetObject")
+    with pytest.raises(InputChanged, match="changed after it was listed with ETag e1"):
+        lake.get_range("a/1.parquet", 0, 3, "e1")
+    s3.get_object.side_effect = ClientError({"Error": {"Code": "AccessDenied"}}, "GetObject")
+    with pytest.raises(ClientError):  # anything else is not a replacement
+        lake.get_range("a/1.parquet", 0, 3, "e1")
