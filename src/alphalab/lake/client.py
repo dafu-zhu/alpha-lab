@@ -2,27 +2,32 @@
 
 Reads are allowed everywhere; writes are restricted to the ``alphalab/`` prefix.
 Raw lake files are mirrored byte-for-byte to ``$LOCAL_STORAGE_PATH/lake/<key>``; ``<file>.etag`` next to a mirror
-file records the S3 ETag it matches (``mirror`` skips files whose sidecar and size match the listing, and drops
-the copies of objects S3 no longer holds, so a warm mirror shows what a fresh one would). Uploading
+file records the S3 ETag it matches. Downloads also record a unique publication ID. ``mirror`` skips files whose
+ETag and size match the listing and drops copies of objects S3 no longer holds. Uploading
 the mirror file itself records the new object's ETag; a builder about to rewrite a mirror file drops its sidecar
 first (``clear_etag``), so an interrupted build is downloaded again rather than trusted.
 
-The mirror is a cache, not a store (user decision 2026-12-05: data lives in S3): a file with an ETag sidecar equals
-an S3 object and may be deleted at any time (``evict``, ``prune``); a file without one may be local-only and is never
-deleted by them. ``prune`` keeps the mirror under ``ALPHALAB_CACHE_GB`` (default 20) by dropping the least recently
-used files first; ``PINNED`` prefixes (master tables, universes) are never pruned.
+The mirror is a cache. A file with an ETag sidecar can be evicted or pruned. A pending sidecar marks an
+unfinished publication and forces a fresh download. Files without sidecars may be local-only and are kept.
+``prune`` keeps the mirror under ``ALPHALAB_CACHE_GB`` (default 20) by dropping the least recently used files
+first, except those under the ``PINNED`` prefixes (master tables and universes).
 """
 
 from __future__ import annotations
 
 import json
 import os
+import shutil
+from contextlib import closing
 from dataclasses import dataclass
 from pathlib import Path
+from tempfile import NamedTemporaryFile
+from uuid import uuid4
 
 import boto3
-from dotenv import load_dotenv
 from botocore.exceptions import ClientError
+from dotenv import load_dotenv
+from filelock import FileLock
 
 DEFAULT_BUCKET = "qr-data-2026"
 DEFAULT_PROFILE = "hetzner-fsn1"
@@ -30,6 +35,7 @@ DEFAULT_ENDPOINT = "https://fsn1.your-objectstorage.com"
 WRITE_PREFIX = "alphalab/"
 PINNED = ("alphalab/master/", "alphalab/universe/")
 DEFAULT_CACHE_GB = 20.0
+_PENDING_ETAG = b"mirror publication in progress"
 
 
 def _sidecar(path: Path) -> Path:
@@ -39,6 +45,47 @@ def _sidecar(path: Path) -> Path:
 def clear_etag(path: Path) -> None:
     """Drop the ETag sidecar of mirror file ``path`` (call before rewriting it locally)."""
     _sidecar(Path(path)).unlink(missing_ok=True)
+
+
+class InputChanged(RuntimeError):
+    """A lake object changed between identifying it and reading it."""
+
+
+def _read_etag(path: Path) -> bytes | None:
+    try:
+        return _sidecar(path).read_bytes()
+    except FileNotFoundError:
+        return None
+
+
+def mirror_version(path: Path) -> tuple[str, str] | None:
+    """The cached S3 ETag and local publication ID. Older sidecars have only an ETag."""
+    record = _read_etag(path)
+    if record is None:
+        return None
+    if not record.strip() or record == _PENDING_ETAG:
+        raise InputChanged(f"{path} has an incomplete mirror publication")
+    etag, _, publication = record.decode().strip().partition("\n")
+    return etag.strip(), publication
+
+
+def mirror_etag(path: Path) -> str | None:
+    """The cached object's ETag, which is independent of how often it was mirrored."""
+    version = mirror_version(path)
+    return version[0] if version is not None else None
+
+
+def _write_etag(path: Path, etag: bytes) -> None:
+    """Atomically replace the sidecar so readers see one complete tag or the pending marker."""
+    part = None
+    try:
+        with NamedTemporaryFile(dir=path.parent, suffix=".part", delete=False) as out:
+            part = Path(out.name)
+            out.write(etag)
+        part.replace(_sidecar(path))
+    finally:
+        if part is not None:
+            part.unlink(missing_ok=True)
 
 
 class LakeWriteError(Exception):
@@ -264,19 +311,50 @@ class LakeClient:
             if not info.key.endswith(suffixes):
                 continue
             dest = self.local_path(info.key)
-            sidecar = _sidecar(dest)
-            if (
-                dest.exists()
-                and sidecar.exists()
-                and sidecar.read_text().strip() == info.etag
-                and dest.stat().st_size == info.size
-            ):
-                continue
-            dest.parent.mkdir(parents=True, exist_ok=True)
-            sidecar.unlink(missing_ok=True)
-            self._s3.download_file(self.bucket, info.key, str(dest))
-            sidecar.write_text(info.etag)
+            try:
+                if mirror_etag(dest) == info.etag and dest.stat().st_size == info.size:
+                    continue
+            except (InputChanged, FileNotFoundError):
+                pass  # The local entry is incomplete or was evicted. Download it again.
+            self._download_listed(info, dest)
         return self.local_path(prefix)
+
+    def _download_listed(self, info: KeyInfo, dest: Path) -> None:
+        try:
+            obj = self._s3.get_object(Bucket=self.bucket, Key=info.key, IfMatch=f'"{info.etag}"')
+        except ClientError as exc:
+            code = exc.response.get("Error", {}).get("Code")
+            status = exc.response.get("ResponseMetadata", {}).get("HTTPStatusCode")
+            if code in ("PreconditionFailed", "412", "NoSuchKey", "404") or status in (404, 412):
+                raise InputChanged(f"{info.key} changed after it was listed with ETag {info.etag}") from exc
+            raise
+
+        part = None
+        try:
+            with closing(obj["Body"]) as body:
+                dest.parent.mkdir(parents=True, exist_ok=True)
+                with NamedTemporaryFile(dir=dest.parent, suffix=".part", delete=False) as out:
+                    part = Path(out.name)
+                    shutil.copyfileobj(body, out)
+            self._publish_download(part, dest, info.etag)
+        finally:
+            if part is not None:
+                part.unlink(missing_ok=True)
+
+    def _publish_download(self, part: Path, dest: Path, etag: str) -> None:
+        # Downloads can run in parallel. Serialize publication across clients sharing this mirror.
+        with FileLock(self.mirror_root / ".mirror.lock"):
+            previous = _read_etag(dest)
+            _write_etag(dest, _PENDING_ETAG)
+            try:
+                part.replace(dest)
+            except OSError:
+                if previous is None:
+                    clear_etag(dest)
+                else:
+                    _write_etag(dest, previous)
+                raise
+            _write_etag(dest, f"{etag}\n{uuid4().hex}".encode())
 
     @staticmethod
     def _check_writable(key: str) -> None:

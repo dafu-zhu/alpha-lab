@@ -1,11 +1,12 @@
 """Synthetic FeatureStore builders shared by the sim tests (layout as read by ``FeatureStore``)."""
 
+import json
 from datetime import date
+from io import BytesIO
 from pathlib import Path
 
-import json
-
 import polars as pl
+from botocore.exceptions import ClientError
 from hypothesis import strategies as st
 
 from alphalab.build.features_pv1 import write_wide
@@ -61,8 +62,13 @@ class _FakeS3:
     def __init__(self, remote):
         self.remote = remote
 
-    def download_file(self, bucket, key, filename):
-        Path(filename).write_bytes(self.remote[key][0])
+    def get_object(self, *, Bucket, Key, IfMatch):
+        if Key not in self.remote:
+            raise ClientError({"Error": {"Code": "NoSuchKey"}}, "GetObject")
+        data, etag = self.remote[Key]
+        if IfMatch != f'"{etag}"':
+            raise ClientError({"Error": {"Code": "PreconditionFailed"}}, "GetObject")
+        return {"Body": BytesIO(data), "ETag": f'"{etag}"'}
 
 
 class FakeLake(LakeClient):
