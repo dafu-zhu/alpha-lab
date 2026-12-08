@@ -119,6 +119,16 @@ def _read(name: str, read):
         raise UnreadableInput(f"{name} cannot be read ({type(e).__name__}: {e})") from e
 
 
+def _matrix(df: pl.DataFrame):
+    """A MATRIX year file's frame as the simulator holds it: its dates, security ids (the column names after
+    ``date``), values as float64 and their dtype. Raises on a frame it cannot decode: a security column whose name is
+    not an integer, values that are not numbers, no ``date`` column."""
+    sec = np.array(df.columns[1:], dtype=np.int64)
+    dtype = df.schema[df.columns[1]] if len(sec) else pl.Float64
+    vals = df.select(pl.exclude("date")).to_numpy(order="fortran").astype(np.float64, copy=False)
+    return df["date"].to_numpy(), sec, vals, dtype
+
+
 def _version(path: Path) -> tuple[str, str] | None:
     """``mirror_version`` of ``path``; a sidecar that is not text raises ``UnreadableInput`` naming it."""
     try:
@@ -363,10 +373,7 @@ class FeatureStore:
                 self._check_pin(path.relative_to(self.root).as_posix(), path)
                 return None
             df = self._read_parquet(path)
-            sec = np.array(df.columns[1:], dtype=np.int64)
-            dtype = df.schema[df.columns[1]] if len(sec) else pl.Float64
-            vals = df.select(pl.exclude("date")).to_numpy(order="fortran").astype(np.float64, copy=False)
-            return df["date"].to_numpy(), sec, vals, dtype
+            return _read(path.relative_to(self.root).as_posix(), lambda: _matrix(df))  # a decoding error names it
 
         return self._years.lookup((field, year), make)
 
@@ -383,6 +390,7 @@ class FeatureStore:
                 if not p.exists():
                     return None
                 df = self._read_parquet(p, columns=["date", "sec_id"])
+                return _read(rel, lambda: (df["date"].to_numpy(), df["sec_id"].to_numpy().astype(np.int64)))
             return df["date"].to_numpy(), df["sec_id"].to_numpy().astype(np.int64)
 
         return self._uyears.lookup((name, year), make)
@@ -605,12 +613,18 @@ class FeatureStore:
 
     def check_years(self, field: str, start: date, end: date) -> None:
         """Read every year file of ``field`` that a read of [start, end] opens (``session_years``), whole and as pinned,
-        so a file that cannot be read raises ``UnreadableInput`` here rather than in a run (one that changed since its
-        fingerprint: ``InputChanged``). A missing year file is not an error here (``year_files`` shows it)."""
+        and decode a MATRIX one as the simulator does (``_matrix``), so a file that cannot be read or decoded raises
+        ``UnreadableInput`` naming it here rather than in a run (one that changed since its fingerprint:
+        ``InputChanged``). A VECTOR file (list columns) is read, not decoded. A missing year file is not an error here
+        (``year_files`` shows it)."""
         for year in self.session_years(start, end):
             path = self._file(field, f"year={year}.parquet")  # downloaded when missing; a pinned one that is gone raises
-            if path.exists():
-                self._read_parquet(path)
+            if not path.exists():
+                continue
+            df = self._read_parquet(path)
+            types = [t for c, t in df.schema.items() if c != "date"]
+            if not (types and isinstance(types[0], pl.List)):  # MATRIX, as _year_kind tells it
+                _read(path.relative_to(self.root).as_posix(), lambda: _matrix(df))
 
     def last_valued(self, field: str, start: date, end: date) -> date | None:
         """The last calendar session in [start, end] on which ``field``'s year files hold a value for any security,

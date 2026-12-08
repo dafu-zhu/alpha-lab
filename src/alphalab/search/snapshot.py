@@ -17,7 +17,9 @@ and the simulator for one search run, and refuses (``SnapshotError``) a snapshot
   year it reads, its warm-up included, not only the first and last: one of a holdout-only year that cannot be read
   is a holdout problem (no holdout when returns cannot be read), as is an ETag sidecar there that is not text
   (``UnreadableInput`` names the file); the selection still loads, with the same identity. One of a warm-up year
-  that selection runs read too refuses the snapshot. A search field's holdout years are fingerprinted, not opened
+  that selection runs read too refuses the snapshot, whether or not the holdout can run. "Read" means decoded as
+  the simulator decodes it: a valid Parquet file whose security columns it cannot decode cannot be read either.
+  A search field's holdout years are fingerprinted, not opened
   (that would download them all): a sidecar there that is not text is a holdout gap of the field. A sidecar that
   cannot be read never hides a change to another pinned year (``InputChanged``).
 - **Fields.** The search fields are the public ``pv1`` price, volume and group fields plus the fields of the other
@@ -310,6 +312,16 @@ def _windows(store: FeatureStore, conv: Conventions, returns_unreadable: str | N
     return selection, window("holdout", HOLDOUT_START, None, hold), []
 
 
+def _shared_start(store: FeatureStore) -> date | None:
+    """The first session a holdout run reads, whether or not the holdout can run (its returns may not be readable):
+    ``WARMUP_SESSIONS`` before the calendar's first session from ``HOLDOUT_START``, as ``_windows`` sets the holdout's
+    ``warmup_start``. Selection runs read [it, selection end] too. None when the calendar has no session from
+    ``HOLDOUT_START``."""
+    cal = store.sessions(date.min, date.max)
+    hold = np.flatnonzero(cal >= np.datetime64(HOLDOUT_START, "D"))
+    return cal[max(0, hold[0] - WARMUP_SESSIONS)].item() if len(hold) else None
+
+
 def _reason(e: Exception) -> str:
     """A holdout problem's text: the message of a ``ValueError`` (a rule, a coverage end) or of an ``UnreadableInput``
     (it names the file), else the error type too."""
@@ -339,13 +351,14 @@ def _has_members(store: FeatureStore, name: str, day: date, conv: Conventions) -
 
 
 def _check_universes(store: FeatureStore, conv: Conventions, universes: Sequence[str], sel_years: Sequence[int],
-                     selection: Window, hold_years: Sequence[int], holdout: Window | None
-                     ) -> tuple[dict[str, str], dict[str, str], list[str]]:
+                     selection: Window, hold_years: Sequence[int], holdout: Window | None,
+                     shared_start: date | None) -> tuple[dict[str, str], dict[str, str], list[str]]:
     """Universe fingerprints for selection and holdout runs; a selection-year problem raises (``SnapshotError``, or
     the store's ``ValueError`` for a rule or coverage), a holdout one is returned (including an unreadable holdout
     file or ETag sidecar, in any holdout year: every holdout year's member file is read). A member file of the
-    holdout's warm-up that cannot be read is a selection-year problem: selection runs read those years too. A change
-    to a pinned input raises InputChanged for either window."""
+    holdout's warm-up (from ``shared_start``) that cannot be read is a selection-year problem, whether or not the
+    holdout can run: selection runs read those years too. A change to a pinned input raises InputChanged for either
+    window."""
     inputs: dict[str, str] = {}
     hold_inputs: dict[str, str] = {}
     problems: list[str] = []
@@ -365,15 +378,16 @@ def _check_universes(store: FeatureStore, conv: Conventions, universes: Sequence
             if not _has_members(store, name, d, conv):
                 raise SnapshotError(f"universe {name} has no members on {d}")
         inputs[f"universe:{name}"] = _digest(files, sel_years)
+        if shared_start is not None:
+            try:  # the holdout's warm-up, as a holdout run reads it: years selection runs read too
+                store.universe(name, shared_start, selection.last_session, rule=conv.universe_rule)
+            except InputChanged:
+                raise
+            except Exception as e:
+                raise SnapshotError(f"universe {name} from {shared_start} to {selection.last_session} (the "
+                                    f"holdout's warm-up, read by selection runs too): {_reason(e)}") from e
         if holdout is None:
             continue
-        try:  # the holdout's warm-up, as a holdout run reads it: years selection runs read too
-            store.universe(name, holdout.warmup_start, selection.last_session, rule=conv.universe_rule)
-        except InputChanged:
-            raise
-        except Exception as e:
-            raise SnapshotError(f"universe {name} from {holdout.warmup_start} to {selection.last_session} (the "
-                                f"holdout's warm-up, read by selection runs too): {_reason(e)}") from e
         if unreadable is not None:
             problems.append(f"universe {name}: {unreadable}")
             continue
@@ -463,7 +477,9 @@ def load_snapshot(
     # every year a selection run reads; a holdout run's (they overlap through the holdout's warm-up)
     sel_years = store.session_years(selection.warmup_start, selection.last_session)
     hold_years = store.session_years(holdout.warmup_start, holdout.last_session) if holdout else []
-    found, hold_found, upro = _check_universes(store, conv, names, sel_years, selection, hold_years, holdout)
+    shared_start = _shared_start(store)  # whether or not the holdout can run
+    found, hold_found, upro = _check_universes(store, conv, names, sel_years, selection, hold_years, holdout,
+                                               shared_start)
     inputs.update(found)
     hold_inputs.update(hold_found)
     problems += upro
@@ -487,15 +503,16 @@ def load_snapshot(
         if sel_gaps:
             raise SnapshotError(f"pv1 field {f} has no year file for {_years_text(sel_gaps)}")
         inputs[f] = _digest(files, sel_years)
+        if shared_start is not None:
+            try:  # the holdout's warm-up, as a holdout run reads it: years selection runs read too
+                store.check_years(f, shared_start, selection.last_session)
+            except InputChanged:
+                raise
+            except Exception as e:
+                raise SnapshotError(f"pv1 field {f} from {shared_start} to {selection.last_session} (the holdout's "
+                                    f"warm-up, read by selection runs too): {_reason(e)}") from e
         if holdout is None:
             continue
-        try:  # the holdout's warm-up, as a holdout run reads it: years selection runs read too
-            store.check_years(f, holdout.warmup_start, selection.last_session)
-        except InputChanged:
-            raise
-        except Exception as e:
-            raise SnapshotError(f"pv1 field {f} from {holdout.warmup_start} to {selection.last_session} (the holdout's "
-                                f"warm-up, read by selection runs too): {_reason(e)}") from e
         if unreadable is not None:
             problems.append(f"pv1 field {f}: {unreadable}")
             continue

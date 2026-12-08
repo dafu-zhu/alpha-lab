@@ -1176,11 +1176,19 @@ def long_lake(long_base, tmp_path_factory):
 
 def _spoil(path: Path, how: str) -> None:
     """Spoil the year file at ``path`` (a hard link of a base lake, as is its sidecar): ``truncated`` to half;
-    ``sidecar``: an ETag sidecar that is not text."""
+    ``sidecar``: an ETag sidecar that is not text. Valid Parquet the simulator cannot decode, in the column after
+    ``date`` (a feature's first security, a universe's ``sec_id``): ``renamed`` to a name that is not a security id,
+    ``text``: values that are not numbers."""
     if how == "truncated":
         body = path.read_bytes()
         path.unlink()
         path.write_bytes(body[: len(body) // 2])
+    elif how in ("renamed", "text"):
+        df = pl.read_parquet(path)
+        col = df.columns[1]
+        df = df.rename({col: f"x{col}"}) if how == "renamed" else df.with_columns(pl.lit("n/a").alias(col))
+        path.unlink()
+        df.write_parquet(path)
     else:
         side = path.with_name(path.name + ".etag")
         side.unlink(missing_ok=True)
@@ -1189,7 +1197,7 @@ def _spoil(path: Path, how: str) -> None:
 
 _BAD = st.one_of(
     st.tuples(st.sampled_from(_HOLDOUT_INPUTS), st.sampled_from((*_SHARED_YEARS, *_HOLDOUT_YEARS)),
-              st.sampled_from(("truncated", "sidecar"))),
+              st.sampled_from(("truncated", "sidecar", "renamed", "text"))),
     # a search field's holdout file is fingerprinted, not opened, at load (hundreds of fields): its sidecar only
     st.tuples(st.just("features/fnd_eps"), st.sampled_from((*_SHARED_YEARS, *_HOLDOUT_YEARS)), st.just("sidecar")),
 )
@@ -1210,19 +1218,27 @@ _RUNS: dict = {}  # "local" / "client" -> the reference snapshot's selection run
 @example(bad={("features/close", 2025, "truncated")}, via="client")
 @example(bad={("features/close", 2023, "truncated")}, via="local")  # its re-check (ENG-595): the holdout's warm-up
 @example(bad={("universe/top3000", 2017, "truncated")}, via="local")
+# its re-check (ENG-603): a warm-up failure is found even when the holdout's returns cannot be read; valid Parquet
+# whose columns the simulator cannot decode
+@example(bad={("features/close", 2023, "truncated"), ("features/returns", 2025, "sidecar")}, via="local")
+@example(bad={("features/close", 2025, "renamed")}, via="local")
+@example(bad={("features/returns", 2026, "text")}, via="local")
+@example(bad={("universe/top3000", 2025, "text")}, via="local")
+@example(bad={("features/close", 2023, "text")}, via="client")
 def test_an_unreadable_file_of_any_holdout_year_is_reported_and_the_selection_loads(long_base, long_snap, long_lake,
                                                                                       bad, via):
     """A holdout of three years (2024-2026), loaded from the lake itself or through the lake client from a warm
     mirror of it. Any of the year files every holdout run reads (returns, a simulator input, a universe's member
-    file) truncated, or given an ETag sidecar that is not text, in a holdout year or in a year of the holdout's
-    warm-up that selection runs read too. The lake client repairs what it can: a universe copy (``sync`` downloads it
-    again) and a feature copy whose sidecar is not text (downloaded again before it is read); these report nothing.
-    A spoiled file of a warm-up year it cannot repair refuses the snapshot, naming a spoiled file of such a year: a
-    selection run reads it too. Otherwise the snapshot loads with the recorded selection identity and the same
-    selection run, and for every other spoiled file the holdout is not ready (no holdout when returns cannot be
-    read). Every file a problem names as unreadable is a spoiled one, at least one is named, and a single one is
-    named exactly (a check stops at the first file it cannot read). A search field's spoiled holdout sidecar is a
-    holdout gap of that field; the other holdout runs still run (ENG-420, ENG-595)."""
+    file) truncated, given an ETag sidecar that is not text, or rewritten as valid Parquet the simulator cannot
+    decode (a column renamed, or holding text), in a holdout year or in a year of the holdout's warm-up that
+    selection runs read too. The lake client repairs what it can: a universe copy (``sync`` downloads it again) and
+    a feature copy whose sidecar is not text (downloaded again before it is read); these report nothing. A spoiled
+    file of a warm-up year it cannot repair refuses the snapshot, naming a spoiled file of such a year, whatever else
+    is spoiled: a selection run reads it too. Otherwise the snapshot loads with the recorded selection identity and
+    the same selection run, and for every other spoiled file the holdout is not ready (no holdout when returns
+    cannot be read). Every file a problem names as unreadable is a spoiled one, at least one is named, and a single
+    one is named exactly (a check stops at the first file it cannot read). A search field's spoiled holdout sidecar
+    is a holdout gap of that field; the other holdout runs still run (ENG-420, ENG-595, ENG-603)."""
     with tempfile.TemporaryDirectory() as tmp:
         if via == "local":
             ref, lake = long_snap, None
@@ -1234,7 +1250,7 @@ def test_an_unreadable_file_of_any_holdout_year_is_reported_and_the_selection_lo
         if via not in _RUNS:
             _RUNS[via] = ref.simulate("rank(close)")
         hows: dict = {}
-        for rel, year, how in bad:
+        for rel, year, how in sorted(bad, key=lambda b: b[2] == "truncated"):  # a rewrite reads the file: first
             _spoil(dst / rel / f"year={year}.parquet", how)
             hows.setdefault((rel, year), set()).add(how)
         unhealed = {f for f, h in hows.items()
