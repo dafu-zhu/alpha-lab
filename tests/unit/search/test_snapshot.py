@@ -97,20 +97,22 @@ def pit_rows(records, dates):
     return rows
 
 
-def build(root):
-    write_calendar(root, CAL)
+def build(root, cal=CAL):
+    """The synthetic lake on calendar ``cal``: data on every session but the last."""
+    data = cal[:-1]
+    write_calendar(root, cal)
     for f in PV1_FIELDS:
-        put_field(root, f, [(d, s, pv1_value(f, s, i)) for i, d in enumerate(DATA) for s in SECS],
+        put_field(root, f, [(d, s, pv1_value(f, s, i)) for i, d in enumerate(data) for s in SECS],
                   GROUP_DTYPE.get(f, pl.Float64))
-    put_field(root, "fnd_eps", pit_rows(EPS_RECORDS, DATA))
-    put_field(root, "fnd_old", [(d, s, 1.0 * s) for d in DATA if d.year <= 2017 for s in SECS])
-    put_field(root, "fnd_brain", [(d, s, 1.0 * s) for d in DATA for s in SECS])
-    put_field(root, "fnd2_note", [(d, s, 2.0 * s) for d in DATA for s in SECS if s != 4])  # sparse is fine
-    put_field(root, "fnd2_spliced", [(d, s, 1.0 * s) for d in DATA for s in SECS])
+    put_field(root, "fnd_eps", pit_rows(EPS_RECORDS, data))
+    put_field(root, "fnd_old", [(d, s, 1.0 * s) for d in data if d.year <= 2017 for s in SECS])
+    put_field(root, "fnd_brain", [(d, s, 1.0 * s) for d in data for s in SECS])
+    put_field(root, "fnd2_note", [(d, s, 2.0 * s) for d in data for s in SECS if s != 4])  # sparse is fine
+    put_field(root, "fnd2_spliced", [(d, s, 1.0 * s) for d in data for s in SECS])
     for name, members in (("top3000", SECS), ("top1000", SECS[:3]), ("top500", SECS[:2])):
-        put_universe(root, name, [(d, s) for d in DATA for s in members])
-    put_sp500(root, [(d, s) for d in DATA for s in SECS[:2]], DATA[-1])
-    put_vector(root, "fnd_vec", [(d, s, [float(s), float(i % 7), None][: 1 + (i + s) % 3]) for i, d in enumerate(DATA)
+        put_universe(root, name, [(d, s) for d in data for s in members])
+    put_sp500(root, [(d, s) for d in data for s in SECS[:2]], data[-1])
+    put_vector(root, "fnd_vec", [(d, s, [float(s), float(i % 7), None][: 1 + (i + s) % 3]) for i, d in enumerate(data)
                                  for s in SECS])
     (root / "features" / "fnd_vec" / "year=2024.meta.json").write_text(json.dumps({"kind": "VECTOR"}))
 
@@ -1130,3 +1132,186 @@ def test_universe_rebuild_during_load_matters_only_in_window_years(base, year, d
             after = load(root)
             assert after.inputs == before.inputs and after.holdout_inputs == before.holdout_inputs
         assert updated
+
+
+# --- ENG-420: a holdout of several years; calendar years without sessions ---
+LONG_HOLDOUT = [*HOLDOUT, date(2025, 1, 2), date(2025, 6, 2), date(2025, 12, 1), date(2026, 1, 5), date(2026, 2, 2)]
+LONG_CAL = [*WARMUP, *SELECTION, *LONG_HOLDOUT, date(2026, 3, 4)]  # the last session has no data
+_HOLDOUT_YEARS = (2024, 2025, 2026)  # 2025 is an interior holdout year
+# the files every holdout run reads: returns (the holdout's extent), simulator inputs and universes
+_HOLDOUT_INPUTS = ("features/returns", "features/close", "features/_vwap_all", "features/sector", "universe/top3000",
+                   "universe/top1000", "universe/top500")
+
+
+@pytest.fixture(scope="module")
+def long_base(tmp_path_factory):
+    root = tmp_path_factory.mktemp("long")
+    build(root, LONG_CAL)
+    return root
+
+
+@pytest.fixture(scope="module")
+def long_snap(long_base):
+    return load(long_base)
+
+
+@pytest.fixture(scope="module")
+def long_lake(long_base, tmp_path_factory):
+    """The long lake in S3, a warm mirror of all of it (every copy with its ETag sidecar), and the snapshot loaded
+    through a fresh mirror: the reference of a load through the lake client."""
+    remote = _s3_of(long_base)
+    warm = tmp_path_factory.mktemp("long_warm")
+    for key, (body, etag) in remote.items():
+        p = warm / key
+        p.parent.mkdir(parents=True, exist_ok=True)
+        p.write_bytes(body)
+        p.with_name(p.name + ".etag").write_text(etag)
+    fresh = FakeLake(tmp_path_factory.mktemp("long_fresh"), remote)
+    ref = load_snapshot("hist-test", FeatureStore(fresh.local_path("alphalab"), fresh), CONV, field_map=FIELD_MAP,
+                        exclude=EXCLUDE)
+    return remote, warm, ref
+
+
+def _spoil(path: Path, how: str) -> None:
+    """Spoil the year file at ``path`` (a hard link of a base lake, as is its sidecar): ``truncated`` to half;
+    ``sidecar``: an ETag sidecar that is not text."""
+    if how == "truncated":
+        body = path.read_bytes()
+        path.unlink()
+        path.write_bytes(body[: len(body) // 2])
+    else:
+        side = path.with_name(path.name + ".etag")
+        side.unlink(missing_ok=True)
+        side.write_bytes(b"\xff\xfe not text")
+
+
+_BAD = st.one_of(
+    st.tuples(st.sampled_from(_HOLDOUT_INPUTS), st.sampled_from(_HOLDOUT_YEARS), st.sampled_from(("truncated", "sidecar"))),
+    # a search field's holdout file is fingerprinted, not opened, at load (hundreds of fields): its sidecar only
+    st.tuples(st.just("features/fnd_eps"), st.sampled_from(_HOLDOUT_YEARS), st.just("sidecar")),
+)
+_RUNS: dict = {}  # "local" / "client" -> the reference snapshot's selection run
+
+
+@settings(max_examples=40, deadline=None, suppress_health_check=[HealthCheck.too_slow])
+@given(bad=st.sets(_BAD, min_size=1, max_size=3), via=st.sampled_from(("local", "client")))
+@example(bad={("features/returns", 2025, "truncated")}, via="local")  # the reported cases (ENG-420)
+@example(bad={("features/close", 2025, "truncated")}, via="local")
+@example(bad={("universe/top3000", 2025, "truncated")}, via="local")
+@example(bad={("universe/top500", 2026, "sidecar")}, via="local")
+@example(bad={("features/returns", 2025, "sidecar")}, via="local")
+@example(bad={("features/fnd_eps", 2025, "sidecar")}, via="local")
+@example(bad={("universe/top500", 2026, "sidecar")}, via="client")
+@example(bad={("features/close", 2025, "sidecar")}, via="client")
+@example(bad={("features/close", 2025, "truncated")}, via="client")
+def test_an_unreadable_file_of_any_holdout_year_is_reported_and_the_selection_loads(long_base, long_snap, long_lake,
+                                                                                      bad, via):
+    """A holdout of three years (2024-2026), loaded from the lake itself or through the lake client from a warm
+    mirror of it. Any of its year files that every holdout run reads (returns, a simulator input, a universe's member
+    file) truncated, or given an ETag sidecar that is not text, in any holdout year: the snapshot loads with the
+    recorded selection identity and the same selection run. The lake client repairs what it can: a universe copy
+    (``sync`` downloads it again) and a feature copy whose sidecar is not text (downloaded again before it is read);
+    these report nothing. For every other spoiled file the holdout is not ready (no holdout when returns cannot be
+    read). Every file a problem names as unreadable is a spoiled one, at least one is named, and a single one is
+    named exactly (a check stops at the first file it cannot read). A search field's spoiled holdout sidecar is a
+    holdout gap of that field; the other holdout runs still run (ENG-420)."""
+    with tempfile.TemporaryDirectory() as tmp:
+        if via == "local":
+            ref, lake = long_snap, None
+            dst = shutil.copytree(long_base, Path(tmp) / "alphalab", copy_function=os.link)
+        else:
+            remote, warm, ref = long_lake
+            lake = FakeLake(shutil.copytree(warm, Path(tmp) / "m", copy_function=os.link), remote)
+            dst = lake.local_path("alphalab")
+        if via not in _RUNS:
+            _RUNS[via] = ref.simulate("rank(close)")
+        hows: dict = {}
+        for rel, year, how in bad:
+            _spoil(dst / rel / f"year={year}.parquet", how)
+            hows.setdefault((rel, year), set()).add(how)
+        unhealed = {f for f, h in hows.items()
+                    if via == "local" or (f[0].startswith("features/") and "sidecar" not in h)}
+        got = load_snapshot("hist-test", FeatureStore(dst, lake), CONV, field_map=FIELD_MAP, exclude=EXCLUDE,
+                            expect=ref.inputs)
+        _same_selection(got, ref)
+        assert got.key() == ref.key() and got.simulate("rank(close)").weights.equals(_RUNS[via].weights)
+        inputs = {rel for rel, _ in unhealed if rel in _HOLDOUT_INPUTS}
+        spoiled = {f"{rel}/year={year}.parquet" for rel, year in unhealed if rel in _HOLDOUT_INPUTS}
+        problems = " | ".join(got.holdout_problems)
+        named = set(re.findall(r"((?:features|universe)/[^/\s]+/year=\d{4}\.parquet)(?:\.etag)? cannot be read",
+                               problems))
+        assert named <= spoiled, (named, spoiled)
+        if got.holdout is None:
+            assert "features/returns" in inputs and len(got.holdout_problems) == 1
+            assert problems.startswith("the returns from 2024-01-01 cannot be read")
+            assert named and all(n.startswith("features/returns/") for n in named)
+            return
+        gap = any(rel == "features/fnd_eps" for rel, _ in unhealed)
+        if gap:
+            assert "fnd_eps" in got.holdout_gaps and "fnd_eps" in got.missing("rank(fnd_eps)", "holdout")
+        if not inputs:  # the holdout runs: every spoiled input was repaired, or only a search field is spoiled
+            assert got.holdout_problems == ()
+            if gap:
+                with pytest.raises(MissingFields, match="fnd_eps"):
+                    got.simulate("rank(fnd_eps)", got.settings("holdout"))
+            else:
+                assert got.holdout == ref.holdout and got.holdout_inputs == ref.holdout_inputs
+            assert got.simulate("rank(close)", got.settings("holdout")).dates == LONG_HOLDOUT
+            return
+        assert named, problems
+        if len(spoiled) == 1:
+            assert named == spoiled, problems
+        with pytest.raises(SnapshotError, match="the holdout cannot be run"):
+            got.simulate("rank(close)", got.settings("holdout"))
+
+
+_SESSION_YEARS = tuple(range(2014, 2027))
+_YEAR_INPUTS = ("universe/top3000", "universe/top500", "features/close", "features/returns", "features/fnd_eps",
+                "features/fnd2_note")
+
+
+@settings(max_examples=20, deadline=None, suppress_health_check=[HealthCheck.too_slow])
+@given(gone=st.sets(st.sampled_from(_SESSION_YEARS), min_size=1).filter(lambda g: not set(range(2014, 2024)) <= g),
+       data=st.data())
+def test_a_year_without_sessions_needs_no_input_file(long_base, gone, data):
+    """Every session of the ``gone`` years (selection or holdout years, interior or at an end) is removed from the
+    calendar, then any input files of those years (universe member files, simulator inputs, search fields) are
+    deleted. No run reads a year without a session, so the snapshot is exactly that of the same calendar with every
+    file kept: search fields, exclusions, windows, identities, holdout problems and gaps. A selection run opens a
+    field's files for exactly the years with a session in its read window (ENG-420; fixed on main by ENG-343)."""
+    files = sorted((rel, y) for rel in _YEAR_INPUTS for y in sorted(gone))
+    missing = data.draw(st.sets(st.sampled_from(files), min_size=1), label="missing")
+    with tempfile.TemporaryDirectory() as tmp:
+        ref = shutil.copytree(long_base, Path(tmp) / "ref" / "alphalab", copy_function=os.link)
+        (ref / "master" / "calendar.parquet").unlink()
+        write_calendar(ref, [d for d in LONG_CAL if d.year not in gone])
+        dst = shutil.copytree(ref, Path(tmp) / "dst" / "alphalab", copy_function=os.link)
+        for rel, year in missing:
+            for p in (dst / rel).glob(f"year={year}.*"):
+                p.unlink()
+
+        def outcome(snap):
+            return (snap.fields, dict(snap.excluded), snap.selection, snap.inputs, snap.key(), snap.holdout,
+                    snap.holdout_problems, dict(snap.holdout_gaps), snap.holdout_inputs, snap.holdout_key())
+
+        want, got = load(ref), load(dst)
+        assert outcome(got) == outcome(want)
+        opened, real = [], got.store._file
+        got.store._file = lambda field, name: opened.append((field, name)) or real(field, name)
+        expr = "rank(close) + rank(fnd_eps)"
+        run = got.simulate(expr)
+        sel = got.selection
+        assert {int(n[5:9]) for f, n in opened if f == "close"} == {
+            d.year for d in LONG_CAL if d.year not in gone and sel.warmup_start <= d <= sel.last_session}
+        assert run.weights.equals(want.simulate(expr).weights)
+
+
+def test_a_year_without_sessions_and_its_top3000_file_is_not_refused(root, snap):
+    """The reported case: no 2020 session and no 2020 TOP3000 file (ENG-420)."""
+    (root / "master" / "calendar.parquet").unlink()
+    write_calendar(root, [d for d in CAL if d.year != 2020])
+    want = load(root)
+    for p in (root / "universe" / "top3000").glob("year=2020.*"):
+        p.unlink()
+    got = load(root)
+    assert got.inputs == want.inputs and got.fields == want.fields == snap.fields

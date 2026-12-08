@@ -34,7 +34,7 @@ from typing import Literal
 import numpy as np
 import polars as pl
 
-from alphalab.lake.client import InputChanged, mirror_etag, mirror_version
+from alphalab.lake.client import InputChanged, mirror_version
 
 # back-adjusted classes: per-share amounts (÷ adjfactor_t × adjfactor_anchor) and share counts
 # (× _cumfacshr_t / _cumfacshr_anchor); every other field (cap, returns, groups, factors) is never adjusted
@@ -103,9 +103,40 @@ def _etag_file(path: Path) -> Path:
     return path.with_name(path.name + ".etag")
 
 
+class UnreadableInput(RuntimeError):
+    """A file a read or a fingerprint needs (a year file, the ETag sidecar of a mirror copy) is there but cannot be
+    read, e.g. truncated or not text; the message names it."""
+
+
+def _read(name: str, read):
+    """``read()`` of the file ``name``; a failure (a truncated or corrupt file) raises ``UnreadableInput`` naming it.
+    ``InputChanged`` and a missing file pass through: the caller tells a changed or vanished input."""
+    try:
+        return read()
+    except (InputChanged, UnreadableInput, FileNotFoundError):
+        raise
+    except Exception as e:
+        raise UnreadableInput(f"{name} cannot be read ({type(e).__name__}: {e})") from e
+
+
+def _version(path: Path) -> tuple[str, str] | None:
+    """``mirror_version`` of ``path``; a sidecar that is not text raises ``UnreadableInput`` naming it."""
+    try:
+        return mirror_version(path)
+    except UnicodeDecodeError as e:
+        raise UnreadableInput(f"{_etag_file(path).as_posix()} cannot be read ({type(e).__name__}: {e})") from e
+
+
+def _etag(path: Path) -> str | None:
+    """The cached S3 ETag of ``path`` (``mirror_etag``), by ``_version``'s rules."""
+    version = _version(path)
+    return version[0] if version is not None else None
+
+
 def _fingerprint(path: Path) -> str:
-    """The S3 ETag a mirror copy was downloaded with, else ``sha1:<hex>`` of the bytes (a local-only file)."""
-    if (etag := mirror_etag(path)) is not None:
+    """The S3 ETag a mirror copy was downloaded with, else ``sha1:<hex>`` of the bytes (a local-only file). A sidecar
+    that is not text raises ``UnreadableInput`` naming it."""
+    if (etag := _etag(path)) is not None:
         return etag
     with path.open("rb") as source:
         return "sha1:" + hashlib.file_digest(source, "sha1").hexdigest()
@@ -197,12 +228,13 @@ class FeatureStore:
 
     @staticmethod
     def _copy_of_other(path: Path, etag: str | None) -> bool:
-        """``path`` is a mirror copy (ETag recorded) of an object other than ``etag``."""
+        """``path`` is a mirror copy (ETag recorded) of an object other than ``etag``, or one whose sidecar vouches for
+        no object (an unfinished publication, or not text): it is downloaded again before it is read."""
         if etag is None or not path.exists():
             return False
         try:
-            cached = mirror_etag(path)
-        except InputChanged:
+            cached = _etag(path)
+        except (InputChanged, UnreadableInput):
             return True
         return cached is not None and cached != etag
 
@@ -256,7 +288,7 @@ class FeatureStore:
             yield path
             return
         try:
-            before = mirror_version(path)
+            before = _version(path)
             if before is None and want.startswith("sha1:"):
                 # Decode the same local bytes we hash, even if the path is rewritten during decoding.
                 data = path.read_bytes()
@@ -270,18 +302,19 @@ class FeatureStore:
         finally:
             self._check_pin(rel, path)
         # Each download records a new publication ID, even when it restores the original ETag.
-        if mirror_version(path) != before:
+        if _version(path) != before:
             raise InputChanged(f"{rel} was replaced during the read: load the snapshot again")
 
     def _read_parquet(self, path: Path, *, columns: list[str] | None = None) -> pl.DataFrame:
+        """``path`` read as pinned (``_verified_source``); a file that cannot be read raises ``UnreadableInput``."""
         with self._verified_source(path) as source:
-            return pl.read_parquet(source, columns=columns)
+            return _read(path.relative_to(self.root).as_posix(), lambda: pl.read_parquet(source, columns=columns))
 
     def _read_parquet_schema(self, path: Path) -> dict[str, pl.DataType]:
         with self._verified_source(path) as source:
             if isinstance(source, Path) and not source.exists():
                 return {}
-            return pl.read_parquet_schema(source)
+            return _read(path.relative_to(self.root).as_posix(), lambda: pl.read_parquet_schema(source))
 
     def _file(self, field: str, name: str) -> Path:
         """Local path of ``features/<field>/<name>``, downloaded (with its year meta) when missing and a client is
@@ -569,6 +602,16 @@ class FeatureStore:
             if years is None or year in years:
                 out.setdefault(year, etag)
         return self._pin_years(f"features/{field}", out, years)
+
+    def check_years(self, field: str, start: date, end: date) -> None:
+        """Open every year file of ``field`` that a read of [start, end] opens (``session_years``) as that read does,
+        so a file that cannot be read raises ``UnreadableInput`` here rather than in a run (one that changed since its
+        fingerprint: ``InputChanged``). A missing year file is not an error here (``year_files`` shows it)."""
+        for year in self.session_years(start, end):
+            if self._year_kind(field, year) == "VECTOR":  # read per call by load_vector, not into the year cache
+                self._read_parquet(self._file(field, f"year={year}.parquet"))
+            else:
+                self._year(field, year)
 
     def last_valued(self, field: str, start: date, end: date) -> date | None:
         """The last calendar session in [start, end] on which ``field``'s year files hold a value for any security,
