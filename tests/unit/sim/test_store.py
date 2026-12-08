@@ -4,12 +4,12 @@ from pathlib import Path
 
 import polars as pl
 import pytest
-from hypothesis import HealthCheck, given, settings
+from hypothesis import HealthCheck, example, given, settings
 from hypothesis import strategies as st
 
 from alphalab.build.universe import UniverseRule
-from alphalab.sim.store import FeatureStore, InputChanged
-from tests.unit.sim.conftest import FakeLake
+from alphalab.sim.store import FeatureStore, InputChanged, UnreadableInput
+from tests.unit.sim.conftest import FakeLake, file_system, local_mark
 from tests.unit.sim.conftest import put_field as _put
 from tests.unit.sim.conftest import put_universe as _universe
 from tests.unit.sim.conftest import write_calendar
@@ -665,10 +665,73 @@ def test_sync_refreshes_calendar_and_universes_from_s3(root, tmp_path):
     assert s.sessions(D[0], D[3]).tolist() == D and s.calendar_fingerprint() == "c2"  # the cached calendar is gone
 
 
-def test_the_store_reads_etag_sidecars_in_the_encoding_the_client_writes_them():
-    """The store keeps its own copy of the sidecar encoding and of the unfinished-download marker (so importing it
-    does not import boto3); the copies agree (ENG-435, ENG-444)."""
-    from alphalab.lake.client import ETAG_ENCODING, PENDING_ETAG
-    from alphalab.sim import store
+def test_the_store_reads_sidecars_by_the_clients_rules_without_importing_boto3():
+    """The store and the lake client read ETag sidecars through one module (``alphalab.lake.sidecar``), and importing
+    the store still does not import boto3 (ENG-435, ENG-444, ENG-446)."""
+    import subprocess
+    import sys
 
-    assert store._ETAG_ENCODING == ETAG_ENCODING and store._PENDING_ETAG == PENDING_ETAG
+    code = "import sys, alphalab.sim.store; sys.exit('boto3' in sys.modules)"
+    assert subprocess.run([sys.executable, "-c", code]).returncode == 0
+
+
+_FETCH_STATES = ("absent", "pending", "local_only", "local_marked")
+
+
+@settings(max_examples=120, deadline=None, suppress_health_check=[HealthCheck.too_slow])
+@given(states=st.tuples(st.sampled_from(_FETCH_STATES), st.sampled_from(_FETCH_STATES)),
+       in_s3=st.tuples(st.booleans(), st.booleans()), locked=st.tuples(st.booleans(), st.booleans()),
+       client=st.booleans(), listing=st.sampled_from(("none", "sync", "other_field")))
+@example(states=("pending", "absent"), in_s3=(True, False), locked=(False, False), client=True,
+         listing="none")  # the re-review of PR #89 (ENG-446)
+def test_a_copy_whose_download_did_not_finish_is_never_read(states, in_s3, locked, client, listing):
+    """A field's year files in the mirror: nothing, a copy whose download did not finish (old bytes, the pending
+    mark), a local-only file, or a local-only file a failed replacement marked. S3 may hold each year's object or
+    not, a year's file may be held open by a reader (so it cannot be replaced or deleted), the store may have a lake
+    client or not, and may have taken its S3 listing (``sync``, another field's ``year_files``) or not. ``load``
+    never returns a pending copy's old bytes: with a client it reads S3's object, downloaded again, or no year when
+    S3 no longer holds it; when that cannot be done (a held file, or no client) it raises ``UnreadableInput``. A
+    local-only file is read, also a marked one, and is never deleted or replaced (ENG-446)."""
+    with tempfile.TemporaryDirectory() as tmp:
+        tmp = Path(tmp)
+        days = [date(2020, 12, 31), date(2021, 1, 4)]
+        put = {y: (lambda v, d=d: _frame_bytes(tmp, d, v)) for y, d in zip((2020, 2021), days)}
+        remote = {f"alphalab/features/x/year={y}.parquet": (put[y](float(y)), f"e{y}")
+                  for y, held in zip((2020, 2021), in_s3) if held}
+        lake = FakeLake(tmp / "lake", remote)
+        root = lake.local_path("alphalab")
+        write_calendar(root, days)
+        _universe(root, "top3000", [(d, 1) for d in days])
+        feats = root / "features" / "x"
+        feats.mkdir(parents=True)
+        expect, raises, local = [], False, {}
+        for y, state, held, lock in zip((2020, 2021), states, in_s3, locked):
+            p = feats / f"year={y}.parquet"
+            side = p.with_name(p.name + ".etag")
+            if state == "pending":
+                p.write_bytes(put[y](-1.0))
+                side.write_text("download-pending")
+            elif state in ("local_only", "local_marked"):
+                p.write_bytes(put[y](-2.0))
+                local[p] = p.read_bytes()
+                if state == "local_marked":
+                    side.write_text(local_mark(local[p]))
+            if state in ("local_only", "local_marked"):
+                expect.append(-2.0)
+            elif not client:
+                raises |= state == "pending"
+                expect.append(None)
+            else:
+                raises |= lock and (held or state == "pending")  # the download, or the drop, cannot be done
+                expect.append(float(y) if held else None)
+        s = FeatureStore(root, lake if client else None)
+        held_open = [feats / f"year={y}.parquet" for y, lock in zip((2020, 2021), locked) if lock]
+        with file_system(shared=held_open):
+            {"none": lambda: None, "sync": s.sync, "other_field": lambda: s.year_files("y")}[listing]()
+            if raises:
+                with pytest.raises(UnreadableInput):
+                    s.load("x", days[0], days[1])
+            else:
+                assert s.load("x", days[0], days[1])["1"].to_list() == expect
+        for p, data in local.items():
+            assert p.read_bytes() == data

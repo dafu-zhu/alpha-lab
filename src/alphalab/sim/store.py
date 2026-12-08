@@ -32,6 +32,8 @@ from typing import Literal
 import numpy as np
 import polars as pl
 
+from alphalab.lake.sidecar import ETAG_ENCODING, PENDING_ETAG, is_copy, is_pending
+
 # back-adjusted classes: per-share amounts (÷ adjfactor_t × adjfactor_anchor) and share counts
 # (× _cumfacshr_t / _cumfacshr_anchor); every other field (cap, returns, groups, factors) is never adjusted
 PRICE_FIELDS = ("open", "high", "low", "close", "vwap", "_vwap_all", "dividend")
@@ -95,12 +97,9 @@ _YEAR_FILE = re.compile(r"year=(\d{4})\.parquet")
 
 
 def _etag_file(path: Path) -> Path:
-    """The ETag sidecar ``LakeClient.mirror`` writes next to a downloaded file."""
+    """The ETag sidecar ``LakeClient.mirror`` writes next to a downloaded file (``alphalab.lake.sidecar``: the rules
+    both read it by)."""
     return path.with_name(path.name + ".etag")
-
-
-_ETAG_ENCODING = "ascii"  # of the sidecars, as ``LakeClient`` writes them (``alphalab.lake.client.ETAG_ENCODING``)
-_PENDING_ETAG = "download-pending"  # a sidecar's text while ``mirror`` replaces its copy (``...client.PENDING_ETAG``)
 
 
 class InputChanged(RuntimeError):
@@ -124,18 +123,37 @@ def _read(name: str, read):
 def _recorded_etag(side: Path) -> str:
     """The ETag the sidecar ``side`` records (``UnreadableInput`` when it cannot be read as ASCII text, whatever the
     locale, or at all)."""
-    return _read(side.as_posix(), lambda: side.read_text(encoding=_ETAG_ENCODING).strip())
+    return _read(side.as_posix(), lambda: side.read_text(encoding=ETAG_ENCODING).strip())
+
+
+def _is_copy(path: Path) -> bool:
+    """``path`` is a mirror copy (``alphalab.lake.sidecar.is_copy``), not a local-only file; ``UnreadableInput`` when
+    that cannot be told."""
+    return _read(_etag_file(path).as_posix(), lambda: is_copy(path))
+
+
+def _is_pending(path: Path) -> bool:
+    """``path`` is a mirror copy whose download did not finish: it holds no known object (``UnreadableInput`` when
+    that cannot be told)."""
+    return path.is_file() and _read(_etag_file(path).as_posix(), lambda: is_pending(path))
+
+
+def _pending_copy(path: Path) -> UnreadableInput:
+    return UnreadableInput(f"{_etag_file(path).as_posix()} cannot be read (the mirror's download of this copy did not "
+                           f"finish; a sync downloads it again)")
 
 
 def _fingerprint(path: Path) -> str:
-    """The S3 ETag a mirror copy was downloaded with, else ``sha1:<hex>`` of the bytes (a local-only file). A copy
-    whose mirror download did not finish (``_PENDING_ETAG`` recorded) holds no known object: ``UnreadableInput``."""
+    """The S3 ETag a mirror copy was downloaded with, else ``sha1:<hex>`` of the bytes (a local-only file, also one
+    whose replacement by the mirror failed). A copy whose mirror download did not finish (``PENDING_ETAG`` recorded)
+    holds no known object: ``UnreadableInput``."""
     etag = _etag_file(path)
     if etag.is_file():
-        if (got := _recorded_etag(etag)) == _PENDING_ETAG:
-            raise UnreadableInput(f"{etag.as_posix()} cannot be read (the mirror's download of this copy did not "
-                                  f"finish; a sync downloads it again)")
-        return got
+        got = _recorded_etag(etag)
+        if not got.startswith(PENDING_ETAG):
+            return got
+        if _is_copy(path):
+            raise _pending_copy(path)
     return "sha1:" + hashlib.sha1(path.read_bytes()).hexdigest()
 
 
@@ -206,22 +224,30 @@ class FeatureStore:
         return (self._s3_years or {}).get(field, {}).get(int(m.group(1))) if m else None
 
     def _gone(self, field: str, name: str, path: Path) -> bool:
-        """``path`` is a mirror copy (ETag recorded) of a year file missing from this store's S3 listing: its object
-        was deleted. A local-only file (no ETag recorded) is not a copy and stays."""
+        """``path`` is a mirror copy (``_is_copy``) of a year file missing from this store's S3 listing: its object
+        was deleted. A local-only file (no ETag recorded, or one whose replacement failed) is not a copy and stays."""
         return (self._s3_years is not None and _YEAR_FILE.fullmatch(name) is not None
-                and self._listed(field, name) is None and path.is_file() and _etag_file(path).is_file())
+                and self._listed(field, name) is None and path.is_file() and _etag_file(path).is_file()
+                and _is_copy(path))
 
     @staticmethod
     def _drop_copy(path: Path, why: str) -> None:
+        """Delete the mirror copy ``path`` and its sidecar; one that cannot be deleted (e.g. held open by another
+        process) is not read either: ``UnreadableInput``."""
         log.info("dropping mirror copy %s: %s", path, why)
-        path.unlink()
-        _etag_file(path).unlink(missing_ok=True)
+        try:
+            path.unlink(missing_ok=True)
+            _etag_file(path).unlink(missing_ok=True)
+        except OSError as e:
+            raise UnreadableInput(f"{path.as_posix()} cannot be read: {why}, and its copy could not be dropped "
+                                  f"({type(e).__name__}: {e})") from e
 
     @staticmethod
     def _copy_of_other(path: Path, etag: str | None) -> bool:
-        """``path`` is a mirror copy (ETag recorded) of an object other than ``etag``."""
+        """``path`` is a mirror copy (``_is_copy``) of an object other than ``etag``."""
         side = _etag_file(path)
-        return etag is not None and path.exists() and side.is_file() and _recorded_etag(side) != etag
+        return (etag is not None and path.exists() and side.is_file() and _recorded_etag(side) != etag
+                and _is_copy(path))
 
     def _pin(self, rel: str, fp: str) -> str:
         """Record ``fp`` as the fingerprint of ``rel``; a new or different one drops what this store cached, which may
@@ -254,15 +280,23 @@ class FeatureStore:
         set; touched as used. The object read is the one fingerprinted for it (``year_files``) or, without one, the
         one the S3 listing holds (``sync``): a mirror copy of another object is downloaded again first, a mirror copy
         of an object the listing no longer holds is dropped (the year is missing), and a file that still differs
-        from its fingerprint raises ``InputChanged``."""
+        from its fingerprint raises ``InputChanged``. A copy whose download did not finish is never read, listing or
+        not: it is downloaded again (or dropped when S3 no longer holds it); when that fails, ``UnreadableInput``."""
         rel = f"features/{field}/{name}"
         path = self.root / rel
         if self._copy_of_other(path, self._pins.get(rel) or self._listed(field, name)):
             self._drop_copy(path, "S3 holds another object")
         elif self._gone(field, name, path):
             self._drop_copy(path, "its S3 object was deleted")
-        if not path.exists() and self._client is not None:
-            self._client.mirror(f"alphalab/features/{field}/{name.split('.', 1)[0]}.")
+        if self._client is not None and (not path.exists() or _is_pending(path)):
+            from alphalab.lake.client import LakeMirrorIncomplete
+
+            try:
+                self._client.mirror(f"alphalab/features/{field}/{name.split('.', 1)[0]}.")
+            except LakeMirrorIncomplete as e:
+                raise UnreadableInput(f"{rel} could not be brought up to date with S3 ({e})") from e
+        if _is_pending(path):
+            raise _pending_copy(path)
         self._check_pin(rel, path)
         if path.exists():
             _touch(path)

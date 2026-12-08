@@ -5,6 +5,7 @@ from datetime import date
 from pathlib import Path
 from unittest.mock import patch
 
+import hashlib
 import json
 import os
 
@@ -73,14 +74,18 @@ class _FakeS3:
 
 
 @contextmanager
-def file_system(locked=(), default_encoding=None):
+def file_system(locked=(), default_encoding=None, shared=()):
     """The files ``locked`` behave as held open by another process, as on Windows, on any OS: reading, writing,
-    deleting or replacing one raises ``PermissionError`` (WinError 32). With ``default_encoding``, text read without
-    an explicit encoding is decoded with it, as in a locale that uses it (Windows-1252 decodes any byte)."""
+    deleting or replacing one raises ``PermissionError`` (WinError 32). The files ``shared`` behave as held open by a
+    reader that lets others read (Windows' share-read mode): reading works; writing, deleting or replacing one
+    raises. With ``default_encoding``, text read without an explicit encoding is decoded with it, as in a locale that
+    uses it (Windows-1252 decodes any byte)."""
     held = {os.path.normcase(os.path.abspath(p)) for p in locked}
+    readable = {os.path.normcase(os.path.abspath(p)) for p in shared}
 
-    def is_held(p) -> bool:
-        return os.path.normcase(os.path.abspath(p)) in held
+    def is_held(p, reading=False) -> bool:
+        k = os.path.normcase(os.path.abspath(p))
+        return k in held or (not reading and k in readable)
 
     def refuse(p):
         raise PermissionError(13, "the file is being used by another process", str(p))
@@ -89,7 +94,7 @@ def file_system(locked=(), default_encoding=None):
 
     def guarded(name):
         def call(self, *args, **kwargs):
-            if is_held(self):
+            if is_held(self, reading=name.startswith("read")):
                 refuse(self)
             if name == "read_text" and default_encoding and not args and kwargs.get("encoding") is None:
                 kwargs["encoding"] = default_encoding
@@ -109,6 +114,12 @@ def file_system(locked=(), default_encoding=None):
             stack.enter_context(patch.object(Path, name, guarded(name)))
         stack.enter_context(patch.object(os, "replace", replace))
         yield
+
+
+def local_mark(data: bytes) -> str:
+    """The sidecar text ``LakeClient.mirror`` records before it replaces a local-only file holding ``data``
+    (``alphalab.lake.sidecar``), spelled out so these tests also run against code that predates it."""
+    return "download-pending sha1:" + hashlib.sha1(data).hexdigest()
 
 
 class FakeLake(LakeClient):
