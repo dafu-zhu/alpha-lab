@@ -811,14 +811,15 @@ def test_a_resumed_run_compares_every_screen_with_the_pool_it_started_with(snap,
 
 
 @hyp_settings(max_examples=20, deadline=None, suppress_health_check=[HealthCheck.too_slow])
-@given(change=st.sampled_from(("identical", "correlated", "one_value", "sharpe", "one_day_less")),
+@given(change=st.sampled_from(("identical", "correlated", "one_value", "sharpe", "one_day_less", "moved_date")),
        status=st.sampled_from(("pooled", "submitted")), day=st.integers(0, len(DAYS) - 1))
 @example(change="correlated", status="submitted", day=0)  # review 2: another pool's P000001, correlated with P
 @example(change="sharpe", status="pooled", day=0)  # the same PnL, a Sharpe 1e-9 higher
+@example(change="moved_date", status="submitted", day=0)  # review 3: one date moved, rows, values and Sharpe kept
 def test_a_resumed_run_refuses_another_pools_data_under_the_same_ids(snap, change, status, day):
     """A run screened against one pool, resumed against another whose member has the same id: refused before
-    anything is charged unless the member holds the same IS PnL and Sharpe, however small the difference; a screen
-    given that pool with the run's view is refused too."""
+    anything is charged unless the member holds the same IS PnL (dates and values) and Sharpe, however small the
+    difference; a screen given that pool with the run's view is refused too."""
     with tempfile.TemporaryDirectory() as tmp, pytest.MonkeyPatch.context() as mp:
         root = Path(tmp)
         mp.setattr(SearchSnapshot, "simulate", _fake_simulate())
@@ -837,6 +838,13 @@ def test_a_resumed_run_refuses_another_pools_data_under_the_same_ids(snap, chang
             sharpe = 3.0 + (day + 1) * 1e-9
         elif change == "one_day_less":
             member = base.filter(pl.col("date") != DAYS[day])
+        elif change == "moved_date":  # that week's Friday to the Saturday: inside the window, no session, order kept
+            friday = DAYS[day] + timedelta(days=4 - DAYS[day].weekday())
+            moved = friday + timedelta(days=1)
+            member = base.with_columns(pl.when(pl.col("date") == friday).then(pl.lit(moved, dtype=pl.Date))
+                                       .otherwise(pl.col("date")).alias("date"))
+            assert member["pnl"].equals(base["pnl"]) and member["date"].is_sorted()
+            assert date(2014, 1, 1) <= moved <= date(2023, 12, 31) and moved not in DAYS
         second = Pool(root / "second")
         assert add_member(second, member, sharpe=sharpe, status=status) == pid
         state = _run(snap, root)
