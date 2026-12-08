@@ -24,6 +24,7 @@ from hypothesis import strategies as st
 from alphalab.build.features_pv1 import FIELDS as PV1_FIELDS
 from alphalab.build.universe import UniverseRule, rule_meta
 from alphalab.fields.field_map import FieldSpec
+from alphalab.lake.client import mirror_etag
 from alphalab.search.snapshot import (
     HOLDOUT_START, SELECTION_END, SELECTION_START, UNIVERSES, MissingFields, SnapshotError, SnapshotMismatch,
     load_snapshot,
@@ -633,7 +634,7 @@ def test_a_stale_local_returns_copy_does_not_shorten_the_holdout(root):
     stale.write_text("e-old")
     snap = load_snapshot("hist-test", FeatureStore(root, lake), CONV, field_map=FIELD_MAP, exclude=EXCLUDE)
     assert (snap.holdout.last_session, snap.holdout.sessions) == (date(2024, 2, 16), 4)
-    assert stale.read_text() == "e-new"  # replaced before it was read
+    assert mirror_etag(lake.local_path(key)) == "e-new"  # replaced before it was read
     again = load_snapshot("hist-test", FeatureStore(root, lake), CONV, field_map=FIELD_MAP, exclude=EXCLUDE)
     assert again.inputs == snap.inputs and again.holdout == snap.holdout
 
@@ -853,12 +854,18 @@ def test_a_universe_list_loads_only_with_top3000_first(base, names):
     if "full" not in _FULL:
         _FULL["full"] = load(base, universes=PROP_UNIVERSES)
     full = _FULL["full"]
-    store, synced = FeatureStore(base), []
-    real = store.sync
-    store.sync = lambda universes: synced.append(tuple(universes)) or real(universes)
+    synced, real = [], FeatureStore.sync
+
+    def spy(self, universes=("TOP3000",)):  # on the class: load_snapshot syncs its own view of the store
+        synced.append(tuple(universes))
+        return real(self, universes)
+
     wanted = tuple(dict.fromkeys(n.upper() for n in names))
     try:
-        got = load_snapshot("hist-test", store, CONV, universes=names, field_map=FIELD_MAP, exclude=EXCLUDE)
+        with pytest.MonkeyPatch.context() as mp:
+            mp.setattr(FeatureStore, "sync", spy)
+            got = load_snapshot("hist-test", FeatureStore(base), CONV, universes=names, field_map=FIELD_MAP,
+                                exclude=EXCLUDE)
     except SnapshotError as e:
         assert synced == [] and (not wanted or wanted[0] != "TOP3000")
         assert ("no universe given" if not wanted else "TOP3000 must come first") in str(e)
@@ -973,3 +980,153 @@ def test_excluded_pv1_fields_leave_the_search_but_stay_simulator_inputs(base, sn
                 "no returns on a session from 2024-01-01 to the calendar's end 2024-03-04",)
         else:
             assert got.holdout_problems == (f"pv1 field {victim} has no year file for 2024",)
+
+
+@settings(max_examples=32, deadline=None)
+@example(stage="after_windows", target="unused_returns", change=1)
+@example(stage="after_windows", target="discovery_returns", change=1)
+@given(
+    stage=st.sampled_from(("before_windows", "after_windows", "during_universes")),
+    target=st.sampled_from(("returns", "deleted_returns", "unused_returns", "discovery_returns",
+                            "selection_calendar", "holdout_calendar", "later_calendar")),
+    change=st.integers(1, 100),
+)
+def test_a_rebuild_during_load_cannot_change_pinned_inputs(base, stage, target, change):
+    import alphalab.search.snapshot as loader
+
+    with tempfile.TemporaryDirectory() as tmp, pytest.MonkeyPatch.context() as patch:
+        root = shutil.copytree(base, Path(tmp) / "alphalab", copy_function=os.link)
+        caller = FeatureStore(root)
+
+        def snapshot():
+            return load_snapshot("hist-test", caller, CONV, field_map=FIELD_MAP, exclude=EXCLUDE)
+
+        days = list(CAL)
+        if target in ("unused_returns", "discovery_returns"):
+            extra = date(2025, 1, 2)
+            # Only a calendar session makes holdout discovery probe the all-null 2025 file.
+            pl.DataFrame({"date": [extra], "1": pl.Series([None], dtype=pl.Float64)}).write_parquet(
+                root / "features" / "returns" / "year=2025.parquet")
+            if target == "discovery_returns":
+                days.append(extra)
+                (root / "master" / "calendar.parquet").unlink()
+                write_calendar(root, days)
+        before = snapshot()
+
+        def rebuild():
+            if target in ("returns", "deleted_returns", "unused_returns", "discovery_returns"):
+                year = 2025 if target in ("unused_returns", "discovery_returns") else 2024
+                path = root / "features" / "returns" / f"year={year}.parquet"
+                if target == "deleted_returns":
+                    path.unlink()
+                else:
+                    rebuilt = pl.read_parquet(path).with_columns(pl.lit(float(change)).alias("1"))
+                    path.unlink()
+                    rebuilt.write_parquet(path)
+                return
+            if target == "selection_calendar":
+                days.remove(SELECTION[change])
+            elif target == "holdout_calendar":
+                days.append(date(2024, 1, 20))
+            else:
+                days.append(date(2025, 1, 1) + timedelta(days=change))
+            (root / "master" / "calendar.parquet").unlink()
+            write_calendar(root, days)
+
+        name = "_check_universes" if stage == "during_universes" else "_windows"
+        original = getattr(loader, name)
+
+        def with_rebuild(*args):
+            if stage == "before_windows":
+                rebuild()
+            result = original(*args)
+            if stage != "before_windows":
+                rebuild()
+            return result
+
+        patch.setattr(loader, name, with_rebuild)
+        if target in ("returns", "deleted_returns", "discovery_returns"):
+            year = 2025 if target == "discovery_returns" else 2024
+            with pytest.raises(InputChanged, match=f"features/returns/year={year}"):
+                snapshot()
+            return
+
+        loaded = snapshot()
+        patch.undo()
+        fresh = snapshot()
+        assert loaded.selection == before.selection and loaded.holdout == before.holdout
+        assert loaded.inputs == before.inputs and loaded.holdout_inputs == before.holdout_inputs
+        assert loaded.store.sessions(date.min, loaded.holdout.bound).tolist() == DATA
+        assert loaded.simulate("rank(close)").pnl.equals(before.simulate("rank(close)").pnl)
+        assert (fresh.key() != before.key()) == (target == "selection_calendar")
+        assert (fresh.holdout_key() != before.holdout_key()) == (
+            target in ("selection_calendar", "holdout_calendar"))
+
+
+@settings(max_examples=16, deadline=None)
+@given(field=st.sampled_from(("fnd_eps", "returns", "close")),
+       year=st.integers(2017, 2024), warm=st.booleans(), number=st.integers(101, 1000))
+def test_reusing_a_store_keeps_the_first_snapshots_objects(base, field, year, warm, number):
+    with tempfile.TemporaryDirectory() as tmp:
+        root = shutil.copytree(base, Path(tmp) / "alphalab", copy_function=os.link)
+        store = FeatureStore(root)
+        path = root / "features" / field / f"year={year}.parquet"
+        original = pl.read_parquet(path)
+        day = original["date"][0]
+        expected = original["1"][0]
+        first = load_snapshot("one", store, CONV, field_map=FIELD_MAP, exclude=EXCLUDE)
+        if warm:
+            assert first.store.load(field, day, day)["1"][0] == expected
+
+        path.unlink()
+        original.with_columns(pl.lit(float(number)).alias("1")).write_parquet(path)
+        second = load_snapshot("two", store, CONV, field_map=FIELD_MAP, exclude=EXCLUDE)
+        assert first.store is not second.store and first.store is not store and second.store is not store
+        first_inputs = first.holdout_inputs if year == 2024 else first.inputs
+        second_inputs = second.holdout_inputs if year == 2024 else second.inputs
+        assert first_inputs[field] != second_inputs[field]
+        assert second.store.load(field, day, day)["1"][0] == float(number)
+        try:
+            current = first.store.load(field, day, day)["1"][0]
+        except InputChanged as exc:
+            assert not warm
+            assert f"features/{field}/year={year}.parquet" in str(exc)
+        else:
+            assert current == expected
+
+
+@settings(max_examples=12, deadline=None)
+@example(year=2016, delete=True, security=10)
+@given(year=st.sampled_from((2010, 2012, 2016, 2024, 2025)), delete=st.booleans(), security=st.integers(10, 1000))
+def test_universe_rebuild_during_load_matters_only_in_window_years(base, year, delete, security):
+    with tempfile.TemporaryDirectory() as tmp, pytest.MonkeyPatch.context() as patch:
+        root = shutil.copytree(base, Path(tmp) / "alphalab", copy_function=os.link)
+        day = date(year, 1, 2)
+        path = root / "universe" / "top3000" / f"year={year}.parquet"
+        if year == 2016:
+            (root / "master" / "calendar.parquet").unlink()
+            write_calendar(root, [d for d in CAL if d.year != year])
+        elif year != 2024:
+            put_universe(root, "top3000", [(day, 1)])
+        before = load(root)
+        fingerprint = FeatureStore.universe_files
+        updated = False
+
+        def change_once(store, name, *args, **kwargs):
+            nonlocal updated
+            result = fingerprint(store, name, *args, **kwargs)
+            if name == "TOP3000" and not updated:
+                path.unlink()
+                if not delete:
+                    pl.DataFrame({"date": [day], "sec_id": [security]}).write_parquet(path)
+                updated = True
+            return result
+
+        patch.setattr(FeatureStore, "universe_files", change_once)
+        if year == 2024:
+            with pytest.raises(InputChanged, match="universe/top3000/year=2024"):
+                load(root)
+        else:
+            after = load(root)
+            assert after.inputs == before.inputs and after.holdout_inputs == before.holdout_inputs
+        assert updated

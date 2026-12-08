@@ -1,5 +1,6 @@
 import tempfile
 from datetime import date, timedelta
+from io import BytesIO
 from pathlib import Path
 
 import polars as pl
@@ -8,6 +9,7 @@ from hypothesis import HealthCheck, given, settings
 from hypothesis import strategies as st
 
 from alphalab.build.universe import UniverseRule
+from alphalab.lake.client import mirror_etag
 from alphalab.sim.store import FeatureStore, InputChanged
 from tests.unit.sim.conftest import FakeLake
 from tests.unit.sim.conftest import put_field as _put
@@ -491,7 +493,7 @@ def test_year_files_with_client_use_s3_etags_and_replace_stale_copies(tmp_path):
     files = s.year_files("x")
     assert files[2020].startswith("sha1:") and (files[2021], files[2022]) == ("e2021", "e2022")
     assert s._year("x", 2021)[2][0, 0] == 2.0  # the listing dropped the cache; the stale copy is downloaded again
-    assert (feats / "year=2021.parquet.etag").read_text() == "e2021"
+    assert mirror_etag(feats / "year=2021.parquet") == "e2021"
     assert s._year("x", 2022)[2][0, 0] == 2.0 and s._year("x", 2020)[2][0, 0] == 1.0  # current, local-only
     assert lake.mirrored == ["alphalab/features/x/year=2021."]
     s.year_files("x"), s.year_files("y")
@@ -663,3 +665,176 @@ def test_sync_refreshes_calendar_and_universes_from_s3(root, tmp_path):
     lake.remote["alphalab/master/calendar.parquet"] = (cal.read_bytes(), "c2")
     s.sync()
     assert s.sessions(D[0], D[3]).tolist() == D and s.calendar_fingerprint() == "c2"  # the cached calendar is gone
+
+
+@settings(max_examples=18, deadline=None)
+@given(
+    stage=st.sampled_from(("unchanged", "before_list", "after_list")),
+    delete=st.booleans(),
+    value=st.integers(1, 10000),
+)
+def test_lazy_mirror_reads_only_the_listed_object(stage, delete, value):
+    key = "alphalab/features/x/year=2020.parquet"
+    day = D[0]
+    with tempfile.TemporaryDirectory() as tmp, pytest.MonkeyPatch.context() as patch:
+        temp = Path(tmp)
+        root = temp / "alphalab"
+        write_calendar(root, [day])
+        _universe(root, "top3000", [(day, 1)])
+        _put(temp / "original", "x", [(day, 1, float(value))])
+        _put(temp / "rebuilt", "x", [(day, 1, float(-value))])
+        original = (temp / "original" / "features/x/year=2020.parquet").read_bytes()
+        rebuilt = (temp / "rebuilt" / "features/x/year=2020.parquet").read_bytes()
+        lake = FakeLake(temp, {key: (original, "original")})
+        store = FeatureStore(root, lake)
+        assert store.year_files("x") == {2020: "original"}
+        assert "x" in store.fields()
+
+        def change():
+            if delete:
+                del lake.remote[key]
+            else:
+                lake.remote[key] = (rebuilt, "rebuilt")
+
+        if stage == "before_list":
+            change()
+        elif stage == "after_list":
+            list_keys = lake.list_keys
+
+            def list_then_change(prefix):
+                listed = list_keys(prefix)
+                if prefix == key.removesuffix("parquet"):
+                    change()
+                return listed
+
+            patch.setattr(lake, "list_keys", list_then_change)
+
+        path = lake.local_path(key)
+        sidecar = path.with_name(path.name + ".etag")
+        if stage == "unchanged":
+            assert store.load("x", day, day)["1"][0] == float(value)
+            assert path.read_bytes() == original and mirror_etag(path) == "original"
+        else:
+            with pytest.raises(InputChanged, match="features/x/year=2020.parquet"):
+                store.load("x", day, day)
+            if stage == "after_list" or delete:
+                assert not path.exists() and not sidecar.exists()
+            else:
+                assert path.read_bytes() == rebuilt and mirror_etag(path) == "rebuilt"
+
+
+@settings(max_examples=10, deadline=None)
+@given(value=st.integers(1, 10000), schema=st.booleans())
+def test_replacing_a_pinned_feature_during_its_read_raises(value, schema):
+    day = D[0]
+    with tempfile.TemporaryDirectory() as tmp, pytest.MonkeyPatch.context() as patch:
+        root = Path(tmp)
+        write_calendar(root, [day])
+        _universe(root, "top3000", [(day, 1)])
+        _put(root, "x", [(day, 1, float(value))])
+        store = FeatureStore(root)
+        store.year_files("x")
+        if not schema:
+            store.kind("x", day, day)  # Cache the schema so the replacement happens before reading values.
+
+        real_file = store._file
+
+        def file_then_replace(field, name):
+            path = real_file(field, name)
+            _put(root, "x", [(day, 1, float(-value))])
+            return path
+
+        patch.setattr(store, "_file", file_then_replace)
+        with pytest.raises(InputChanged, match="features/x/year=2020.parquet"):
+            store.load("x", day, day)
+
+
+@settings(max_examples=12, deadline=None)
+@given(value=st.integers(1, 10000), schema=st.booleans())
+def test_republishing_the_pinned_etag_cannot_hide_a_different_parquet_read(value, schema):
+    key = "alphalab/features/x/year=2020.parquet"
+    day = D[0]
+    with tempfile.TemporaryDirectory() as tmp, pytest.MonkeyPatch.context() as patch:
+        temp = Path(tmp)
+        root = temp / "alphalab"
+        write_calendar(root, [day])
+        _universe(root, "top3000", [(day, 1)])
+        original = pl.DataFrame({"date": [day], "1": [float(value)]})
+        newer = pl.DataFrame({"date": [day], "1": [[-float(value)]] if schema else [-float(value)]})
+        old_bytes, new_bytes = BytesIO(), BytesIO()
+        original.write_parquet(old_bytes)
+        newer.write_parquet(new_bytes)
+        first = FakeLake(temp, {key: (old_bytes.getvalue(), "original")})
+        second = FakeLake(temp, {key: (new_bytes.getvalue(), "newer")})
+        path = first.local_path(key)
+        first.mirror(key)
+        store = FeatureStore(root, first)
+        store.year_files("x")
+        if not schema:
+            store.kind("x", day, day)
+
+        decoder = "read_parquet_schema" if schema else "read_parquet"
+        decode = getattr(pl, decoder)
+        observed = []
+
+        def publish_around_read(source, **kwargs):
+            if source != path:
+                return decode(source, **kwargs)
+            second.mirror(key)
+            result = decode(source, **kwargs)
+            observed.append(result)
+            first.mirror(key)
+            return result
+
+        patch.setattr(pl, decoder, publish_around_read)
+        with pytest.raises(InputChanged, match="replaced during the read"):
+            store.load("x", day, day)
+        assert mirror_etag(path) == "original"
+        assert len(observed) == 1
+        if schema:
+            assert observed[0]["1"] == pl.List(pl.Float64)
+        else:
+            assert observed[0]["1"][0] == -float(value)
+
+
+@pytest.mark.parametrize("schema", [False, True], ids=["values", "schema"])
+@settings(max_examples=12, deadline=None)
+@given(value=st.integers(1, 10000))
+def test_local_parquet_decodes_the_pinned_bytes_across_a_temporary_rewrite(schema, value):
+    day = D[0]
+    with tempfile.TemporaryDirectory() as tmp, pytest.MonkeyPatch.context() as patch:
+        root = Path(tmp)
+        write_calendar(root, [day])
+        _universe(root, "top3000", [(day, 1)])
+        _put(root, "x", [(day, 1, float(value))])
+        path = root / "features" / "x" / "year=2020.parquet"
+        original = path.read_bytes()
+        replacement = BytesIO()
+        pl.DataFrame({"date": [day], "1": [[-float(value)]] if schema else [-float(value)]}).write_parquet(replacement)
+
+        store = FeatureStore(root)
+        assert store.year_files("x")[2020].startswith("sha1:")
+        store.columns(day, day)
+        if not schema:
+            store.kind("x", day, day)
+
+        decoder = "read_parquet_schema" if schema else "read_parquet"
+        decode = getattr(pl, decoder)
+        reads = 0
+
+        def rewrite_around_decode(source, **kwargs):
+            nonlocal reads
+            reads += 1
+            path.write_bytes(replacement.getvalue())
+            try:
+                return decode(source, **kwargs)
+            finally:
+                path.write_bytes(original)
+
+        patch.setattr(pl, decoder, rewrite_around_decode)
+        if schema:
+            assert store.kind("x", day, day) == "MATRIX"
+        else:
+            assert store.load("x", day, day)["1"][0] == float(value)
+        assert reads == 1
+        assert path.read_bytes() == original
