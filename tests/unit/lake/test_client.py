@@ -1,8 +1,10 @@
 """Unit tests for the S3 lake client (boto3 stubbed)."""
 
+import os
 import tempfile
+from contextlib import contextmanager
 from pathlib import Path
-from unittest.mock import MagicMock
+from unittest.mock import MagicMock, patch
 
 import pytest
 from botocore.exceptions import ClientError
@@ -239,26 +241,56 @@ _S3 = ("absent", "v1", "v2")
 _MIRROR = ("absent", "copy_v1", "copy_v2", "copy_gone", "local_only", "copy_unreadable")  # unreadable: its sidecar
 
 
-_LOCKS = ("none", "none", "none", "file", "sidecar")  # what of a key's copy another process holds open
+_LOCKS = ("none", "none", "none", "file", "sidecar", "evicted")  # what another process does to a key's copy:
+# holds the file or its sidecar open, or evicts the copy right after the mirror reads its sidecar
+_LATER = ("same", "same", "v3", "absent")  # what S3 does to a key before the mirror is run again
+
+
+@contextmanager
+def _evicted_on_sidecar_read(paths):
+    """Another process evicts the copy at each of ``paths`` (the file, then its sidecar, as ``evict`` does) right
+    after a reader reads, or tries to read, its ETag sidecar for the first time."""
+    sides = {os.path.normcase(os.path.abspath(p.with_name(p.name + ".etag"))): p for p in paths}
+    real = Path.read_text
+
+    def read_text(self, *args, **kwargs):
+        try:
+            return real(self, *args, **kwargs)
+        finally:
+            if (p := sides.pop(os.path.normcase(os.path.abspath(self)), None)) is not None:
+                p.unlink(missing_ok=True)
+                p.with_name(p.name + ".etag").unlink(missing_ok=True)
+
+    with patch.object(Path, "read_text", read_text):
+        yield
 
 
 @settings(max_examples=300, deadline=None, suppress_health_check=[HealthCheck.too_slow])
 @given(prefix=st.sampled_from(_PREFIXES), s3=st.tuples(*[st.sampled_from(_S3)] * len(_KEYS)),
        held=st.tuples(*[st.sampled_from(_MIRROR)] * len(_KEYS)),
-       locks=st.tuples(*[st.sampled_from(_LOCKS)] * len(_KEYS)))
+       locks=st.tuples(*[st.sampled_from(_LOCKS)] * len(_KEYS)),
+       later=st.tuples(*[st.sampled_from(_LATER)] * len(_KEYS)))
 @example(prefix="alphalab/u/a/", s3=("v1",) * len(_KEYS), held=("copy_v1",) * len(_KEYS),
-         locks=("sidecar",) + ("none",) * (len(_KEYS) - 1))  # the review of PR #89 (ENG-435)
+         locks=("sidecar",) + ("none",) * (len(_KEYS) - 1), later=("same",) * len(_KEYS))  # review of PR #89 (ENG-435)
 @example(prefix="alphalab/u/a/", s3=("v2",) * len(_KEYS), held=("copy_v1",) * len(_KEYS),
-         locks=("file",) + ("none",) * (len(_KEYS) - 1))
-def test_mirror_leaves_the_copies_s3_holds_whatever_the_mirror_held(prefix, s3, held, locks):
+         locks=("file",) + ("none",) * (len(_KEYS) - 1), later=("same",) * len(_KEYS))
+@example(prefix="alphalab/u/a/", s3=("v2",) * len(_KEYS), held=("copy_v1",) * len(_KEYS),  # its re-review (ENG-444)
+         locks=("file",) + ("none",) * (len(_KEYS) - 1), later=("absent",) + ("same",) * (len(_KEYS) - 1))
+@example(prefix="alphalab/u/a/", s3=("v1",) * len(_KEYS), held=("copy_v1",) * len(_KEYS),
+         locks=("evicted",) + ("none",) * (len(_KEYS) - 1), later=("same",) * len(_KEYS))
+def test_mirror_leaves_the_copies_s3_holds_whatever_the_mirror_held(prefix, s3, held, locks, later):
     """Whatever S3 holds per key (nothing, one object or another), whatever the mirror held (nothing, a copy of
     either object, a copy of an object since deleted, a local-only file, a copy whose ETag sidecar cannot be read),
-    and whichever copies or sidecars another process holds open: after ``mirror(prefix)``, the copies (ETag
-    recorded) of the mirrored keys (under ``prefix`` as S3 matches it, case-sensitively, with a mirrored suffix) are
-    exactly S3's objects, as a fresh mirror's are, except the ones ``LakeMirrorIncomplete`` names, all of them held
-    open; nothing held open: no exception. A copy of a deleted object is gone. Local-only files of keys S3 does not
-    hold and every file outside the mirrored keys stay as they were, also on a case-insensitive file system when
-    ``prefix`` differs from a key only in case (ENG-358, ENG-420, ENG-435)."""
+    whichever copies or sidecars another process holds open, and whichever copies another process evicts while the
+    mirror checks them: after ``mirror(prefix)``, the copies (ETag recorded) of the mirrored keys (under ``prefix`` as
+    S3 matches it, case-sensitively, with a mirrored suffix) are exactly S3's objects, as a fresh mirror's are, except
+    the ones ``LakeMirrorIncomplete`` names, all of them held open; nothing held open: no exception. A copy of a
+    deleted object is gone. Local-only files of keys S3 does not hold and every file outside the mirrored keys stay
+    as they were, also on a case-insensitive file system when ``prefix`` differs from a key only in case.
+
+    Then S3 updates or deletes any keys and the mirror runs again, nothing held open: the mirrored keys' files are
+    exactly a fresh mirror's, so a copy it could not bring up to date is never left as a local-only file. The only
+    other files there are local-only files it never replaced (ENG-358, ENG-420, ENG-435, ENG-444)."""
 
     def body(key, version):
         return f"{key}:{version}".encode()
@@ -281,9 +313,10 @@ def test_mirror_leaves_the_copies_s3_holds_whatever_the_mirror_held(prefix, s3, 
                 side.write_text(f"e-{version}")
         before = {k: (warm.local_path(k).read_bytes() if warm.local_path(k).exists() else None) for k in _KEYS}
         open_ = {k: warm.local_path(k) if lock == "file" else warm.local_path(k).with_name(
-            warm.local_path(k).name + ".etag") for k, lock in zip(_KEYS, locks) if lock != "none"}
+            warm.local_path(k).name + ".etag") for k, lock in zip(_KEYS, locks) if lock in ("file", "sidecar")}
+        evicted = [warm.local_path(k) for k, lock in zip(_KEYS, locks) if lock == "evicted"]
         failed: dict = {}
-        with file_system(open_.values()):
+        with file_system(open_.values()), _evicted_on_sidecar_read(evicted):
             try:
                 warm.mirror(prefix)
             except LakeMirrorIncomplete as e:
@@ -306,9 +339,31 @@ def test_mirror_leaves_the_copies_s3_holds_whatever_the_mirror_held(prefix, s3, 
         assert want == copies(fresh)
         assert {k: v for k, v in copies(warm).items() if k in mirrored - set(failed)} == {
             k: v for k, v in want.items() if k not in failed}
+
+        def unchanged(k, state):
+            return k not in mirrored or (state == "local_only" and k not in remote)
+
         for k, state in zip(_KEYS, held):
             p = warm.local_path(k)
-            if k not in mirrored or (state == "local_only" and k not in remote):
+            if unchanged(k, state):
+                assert (p.read_bytes() if p.exists() else None) == before[k], k
+
+        never = {k for k, state in zip(_KEYS, held) if unchanged(k, state)}  # files the first mirror left alone
+        for k, change in zip(_KEYS, later):
+            if change == "v3":
+                remote[k] = (body(k, "v3"), "e-v3")
+            elif change == "absent":
+                remote.pop(k, None)
+        warm.mirror(prefix)  # nothing held open: no exception
+        again = FakeLake(tmp / "again", remote)
+        again.mirror(prefix)
+        held_now = copies(warm)
+        assert {k: v for k, v in held_now.items() if k in mirrored} == copies(again)
+        for k, state in zip(_KEYS, held):
+            p = warm.local_path(k)
+            if k in mirrored and p.exists() and k not in held_now:  # a file without an ETag: local-only
+                assert state == "local_only" and k in never and k not in remote and p.read_bytes() == before[k], k
+            if k not in mirrored:
                 assert (p.read_bytes() if p.exists() else None) == before[k], k
 
 

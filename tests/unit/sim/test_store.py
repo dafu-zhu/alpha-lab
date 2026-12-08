@@ -666,9 +666,9 @@ def test_sync_refreshes_calendar_and_universes_from_s3(root, tmp_path):
 
 
 def test_the_store_reads_etag_sidecars_in_the_encoding_the_client_writes_them():
-    """The store keeps its own copy of the sidecar encoding (so importing it does not import boto3); the two agree
-    (ENG-435)."""
-    from alphalab.lake.client import ETAG_ENCODING
+    """The store keeps its own copy of the sidecar encoding and of the unfinished-download marker (so importing it
+    does not import boto3); the copies agree (ENG-435, ENG-444)."""
+    from alphalab.lake.client import ETAG_ENCODING, PENDING_ETAG
     from alphalab.sim import store
 
-    assert store._ETAG_ENCODING == ETAG_ENCODING
+    assert store._ETAG_ENCODING == ETAG_ENCODING and store._PENDING_ETAG == PENDING_ETAG

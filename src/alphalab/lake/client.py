@@ -8,8 +8,8 @@ the mirror file itself records the new object's ETag; a builder about to rewrite
 first (``clear_etag``), so an interrupted build is downloaded again rather than trusted.
 
 The mirror is a cache, not a store (user decision 2026-12-05: data lives in S3): a file with an ETag sidecar equals
-an S3 object and may be deleted at any time (``evict``, ``prune``); a file without one may be local-only and is never
-deleted by them. ``prune`` keeps the mirror under ``ALPHALAB_CACHE_GB`` (default 20) by dropping the least recently
+an S3 object (or, its sidecar recording ``PENDING_ETAG``, is a copy ``mirror`` did not finish replacing) and may be
+deleted at any time (``evict``, ``prune``); a file without one may be local-only and is never deleted by them. ``prune`` keeps the mirror under ``ALPHALAB_CACHE_GB`` (default 20) by dropping the least recently
 used files first; ``PINNED`` prefixes (master tables, universes) are never pruned.
 """
 
@@ -48,6 +48,30 @@ def _recorded(sidecar: Path) -> str | None:
         return None
 
 
+PENDING_ETAG = "download-pending"  # a sidecar's text while its copy is being replaced: the ETag of no S3 object
+
+
+def _write_sidecar(sidecar: Path, text: str) -> None:
+    """Replace ``sidecar`` with one recording ``text``, atomically (a new file renamed over it): it records either
+    the old text or ``text``, never part of one, and a file sharing its old one (a hard link) is not written."""
+    part = sidecar.with_name(sidecar.name + ".part")
+    try:
+        part.write_text(text, encoding=ETAG_ENCODING)
+        os.replace(part, sidecar)
+    except OSError:
+        part.unlink(missing_ok=True)
+        raise
+
+
+def _current(dest: Path, info: KeyInfo) -> bool:
+    """``dest`` is a copy of S3's object ``info``: its sidecar records ``info``'s ETag and it has its size. False
+    when either cannot be read, or the copy is gone (another process may evict it meanwhile)."""
+    try:
+        return _recorded(_sidecar(dest)) == info.etag and dest.stat().st_size == info.size
+    except OSError:
+        return False
+
+
 def clear_etag(path: Path) -> None:
     """Drop the ETag sidecar of mirror file ``path`` (call before rewriting it locally)."""
     _sidecar(Path(path)).unlink(missing_ok=True)
@@ -64,8 +88,10 @@ class LakeKeyCollision(Exception):
 
 class LakeMirrorIncomplete(Exception):
     """``mirror`` brought every other key up to date but could not replace or drop the copies of these, e.g. a file
-    another process holds locked. ``failed``: S3 key -> why. Such a copy may be stale or have lost its ETag sidecar,
-    so it must not be read as S3's object (``FeatureStore.sync`` records them as unverified)."""
+    another process holds locked. ``failed``: S3 key -> why. Such a copy may be stale, so it must not be read as S3's
+    object (``FeatureStore.sync`` records them as unverified). It keeps its sidecar (its old ETag, or
+    ``PENDING_ETAG`` once its download began), so the next ``mirror`` still treats it as a copy: it downloads S3's
+    object again, or drops the copy once S3 no longer holds the key."""
 
     def __init__(self, failed: dict[str, str]):
         self.failed = dict(failed)
@@ -277,7 +303,10 @@ class LakeClient:
         that differs from it only in letter case, so the mirror never merges two S3 keys into one folder or file; a
         refused ``prefix`` is not recorded in ``mirrored``, so ``evict_mirrored`` never deletes what it would have
         reached (another prefix's copies). A copy it cannot replace or drop (``OSError``, e.g. a locked file) does
-        not stop the other keys: ``LakeMirrorIncomplete`` names them at the end."""
+        not stop the other keys: ``LakeMirrorIncomplete`` names them at the end. A copy is never left without its
+        sidecar: before its download the sidecar records ``PENDING_ETAG``, so a copy whose download failed or was
+        interrupted is still a copy (never taken for a local-only file). A copy another process deletes meanwhile is
+        downloaded again, or is already dropped."""
         listed = self.list_keys(prefix)
         held = {info.key for info in listed}
         self._check_case([info.key for info in listed if info.key.endswith(suffixes)])  # before any change
@@ -287,7 +316,7 @@ class LakeClient:
             key = f.relative_to(self.mirror_root).as_posix()
             if key.startswith(prefix) and key.endswith(suffixes) and key not in held:
                 try:
-                    f.unlink()
+                    f.unlink(missing_ok=True)  # the data first: a copy that keeps its sidecar is dropped next time
                     _sidecar(f).unlink(missing_ok=True)
                 except OSError as e:
                     failed[key] = f"{type(e).__name__}: {e}"
@@ -295,19 +324,13 @@ class LakeClient:
             if not info.key.endswith(suffixes):
                 continue
             dest = self.local_path(info.key)
-            sidecar = _sidecar(dest)
-            if (
-                dest.exists()
-                and sidecar.exists()
-                and _recorded(sidecar) == info.etag
-                and dest.stat().st_size == info.size
-            ):
+            if _current(dest, info):
                 continue
             try:
                 dest.parent.mkdir(parents=True, exist_ok=True)
-                sidecar.unlink(missing_ok=True)  # first: an interrupted download is downloaded again, not trusted
+                _write_sidecar(_sidecar(dest), PENDING_ETAG)  # first: until the ETag is written, a copy of nothing
                 self._s3.download_file(self.bucket, info.key, str(dest))
-                sidecar.write_text(info.etag, encoding=ETAG_ENCODING)
+                _write_sidecar(_sidecar(dest), info.etag)
             except OSError as e:
                 failed[info.key] = f"{type(e).__name__}: {e}"
         if failed:

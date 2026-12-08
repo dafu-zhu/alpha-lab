@@ -24,6 +24,7 @@ from hypothesis import strategies as st
 from alphalab.build.features_pv1 import FIELDS as PV1_FIELDS
 from alphalab.build.universe import UniverseRule
 from alphalab.fields.field_map import FieldSpec
+from alphalab.lake.client import PENDING_ETAG
 from alphalab.search.snapshot import (
     HOLDOUT_START, SELECTION_END, SELECTION_START, UNIVERSES, MissingFields, SnapshotError, SnapshotMismatch,
     load_snapshot,
@@ -880,31 +881,38 @@ def long_lake(long_base, tmp_path_factory):
 
 def _spoil(path: Path, how: str) -> None:
     """Spoil the year file at ``path`` (a hard link of a base lake, as is its sidecar): ``truncated`` to half;
-    ``sidecar``: an ETag sidecar that is not ASCII text; ``locked``: an ETag sidecar there (its own, else one with
-    some ETag) that another process holds open (``file_system``)."""
+    ``sidecar``: an ETag sidecar that is not ASCII text; ``pending``: the sidecar of a copy whose mirror download did
+    not finish (``PENDING_ETAG``); ``locked``: an ETag sidecar there (its own, else one with some ETag) that another
+    process holds open (``file_system``)."""
     side = path.with_name(path.name + ".etag")
     if how == "truncated":
         body = path.read_bytes()
         path.unlink()
         path.write_bytes(body[: len(body) // 2])
-    elif how == "sidecar":
+    elif how in ("sidecar", "pending"):
         side.unlink(missing_ok=True)
-        side.write_bytes(b"\xff\xfe not text")
+        side.write_bytes(b"\xff\xfe not text" if how == "sidecar" else PENDING_ETAG.encode("ascii"))
     elif not side.exists():
         side.write_text("e-locked")
 
 
+def _one_sidecar_each(bad) -> bool:
+    """No file of ``bad`` is given both a sidecar that is not text and a pending one (the last would win)."""
+    return not any((rel, year, "sidecar") in bad and (rel, year, "pending") in bad for rel, year, _ in bad)
+
+
 _BAD = st.one_of(
     st.tuples(st.sampled_from(_HOLDOUT_INPUTS), st.sampled_from(_HOLDOUT_YEARS),
-              st.sampled_from(("truncated", "sidecar", "locked"))),
+              st.sampled_from(("truncated", "sidecar", "pending", "locked"))),
     # a search field's holdout file is fingerprinted, not opened, at load (hundreds of fields): its sidecar only
-    st.tuples(st.just("features/fnd_eps"), st.sampled_from(_HOLDOUT_YEARS), st.sampled_from(("sidecar", "locked"))),
+    st.tuples(st.just("features/fnd_eps"), st.sampled_from(_HOLDOUT_YEARS),
+              st.sampled_from(("sidecar", "pending", "locked"))),
 )
 _RUNS: dict = {}  # "local" / "client" -> the reference snapshot's selection run
 
 
 @settings(max_examples=40, deadline=None, suppress_health_check=[HealthCheck.too_slow])
-@given(bad=st.sets(_BAD, min_size=1, max_size=3), via=st.sampled_from(("local", "client")),
+@given(bad=st.sets(_BAD, min_size=1, max_size=3).filter(_one_sidecar_each), via=st.sampled_from(("local", "client")),
        encoding=st.sampled_from((None, "cp1252")))
 @example(bad={("features/returns", 2025, "truncated")}, via="local", encoding=None)  # the reported cases (ENG-420)
 @example(bad={("features/close", 2025, "truncated")}, via="local", encoding=None)
@@ -914,18 +922,24 @@ _RUNS: dict = {}  # "local" / "client" -> the reference snapshot's selection run
 @example(bad={("universe/top500", 2025, "locked")}, via="client", encoding=None)  # the review of PR #89 (ENG-435)
 @example(bad={("universe/top500", 2026, "sidecar")}, via="local", encoding="cp1252")
 @example(bad={("features/fnd_eps", 2025, "sidecar")}, via="local", encoding="cp1252")
+@example(bad={("universe/top500", 2026, "pending")}, via="local", encoding=None)  # its re-review (ENG-444)
+@example(bad={("features/close", 2025, "pending")}, via="local", encoding=None)
+@example(bad={("features/fnd_eps", 2025, "pending")}, via="local", encoding=None)
+@example(bad={("features/close", 2025, "pending"), ("features/close", 2025, "truncated")}, via="client",
+         encoding=None)
 def test_an_unreadable_file_of_any_holdout_year_is_reported_and_the_selection_loads(long_base, long_snap, long_lake,
                                                                                       bad, via, encoding):
     """A holdout of three years (2024-2026), loaded from the lake itself or through the lake client from a warm
     mirror of it, in a UTF-8 or a Windows-1252 locale. Any of its year files that every holdout run reads (returns, a
-    simulator input, a universe's member file) truncated, given an ETag sidecar that is not ASCII text, or with a
-    sidecar another process holds locked, in any holdout year: the snapshot loads with the recorded selection
-    identity and the same selection run. A universe copy the mirror can repair (truncated, or a sidecar that is not
-    text) is downloaded again and reports nothing; for every other spoiled file the holdout is not ready (no holdout
-    when returns cannot be read). Every file a problem names as unreadable or not brought up to date is a spoiled
-    one, at least one is named, and a single one is named exactly (a check stops at the first file it cannot read).
-    A search field's spoiled holdout sidecar is a holdout gap of that field; the other holdout runs still run
-    (ENG-420, ENG-435)."""
+    simulator input, a universe's member file) truncated, given an ETag sidecar that is not ASCII text, left with the
+    sidecar of a mirror download that did not finish, or with a sidecar another process holds locked, in any holdout
+    year: the snapshot loads with the recorded selection identity and the same selection run. A copy the lake client
+    can repair is downloaded again and reports nothing: a universe copy unless it is locked, any copy whose download
+    did not finish unless it is locked. For every other spoiled file the holdout is not ready (no holdout when
+    returns cannot be read); an unfinished download is never taken for an object. Every file a problem names as
+    unreadable or not brought up to date is a spoiled one, at least one is named, and a single one is named exactly
+    (a check stops at the first file it cannot read). A search field's spoiled holdout sidecar is a holdout gap of
+    that field; the other holdout runs still run (ENG-420, ENG-435, ENG-444)."""
     with tempfile.TemporaryDirectory() as tmp:
         if via == "local":
             ref, lake = long_snap, None
@@ -941,8 +955,9 @@ def test_an_unreadable_file_of_any_holdout_year_is_reported_and_the_selection_lo
         hows: dict = {}
         for rel, year, how in bad:
             hows.setdefault((rel, year), set()).add(how)
-        unhealed = {f for f, h in hows.items()  # the lake client repairs a universe copy unless it is locked
-                    if not (via == "client" and f[0].startswith("universe/") and "locked" not in h)}
+        unhealed = {f for f, h in hows.items()  # the lake client repairs a universe copy, or an unfinished download,
+                    if not (via == "client" and "locked" not in h  # unless it is locked
+                            and (f[0].startswith("universe/") or "pending" in h))}
         locked = [dst / rel / f"year={year}.parquet.etag" for rel, year, how in bad if how == "locked"]
         with file_system(locked, encoding):
             got = load_snapshot("hist-test", FeatureStore(dst, lake), CONV, field_map=FIELD_MAP, exclude=EXCLUDE,

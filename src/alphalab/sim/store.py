@@ -100,6 +100,7 @@ def _etag_file(path: Path) -> Path:
 
 
 _ETAG_ENCODING = "ascii"  # of the sidecars, as ``LakeClient`` writes them (``alphalab.lake.client.ETAG_ENCODING``)
+_PENDING_ETAG = "download-pending"  # a sidecar's text while ``mirror`` replaces its copy (``...client.PENDING_ETAG``)
 
 
 class InputChanged(RuntimeError):
@@ -127,10 +128,14 @@ def _recorded_etag(side: Path) -> str:
 
 
 def _fingerprint(path: Path) -> str:
-    """The S3 ETag a mirror copy was downloaded with, else ``sha1:<hex>`` of the bytes (a local-only file)."""
+    """The S3 ETag a mirror copy was downloaded with, else ``sha1:<hex>`` of the bytes (a local-only file). A copy
+    whose mirror download did not finish (``_PENDING_ETAG`` recorded) holds no known object: ``UnreadableInput``."""
     etag = _etag_file(path)
     if etag.is_file():
-        return _recorded_etag(etag)
+        if (got := _recorded_etag(etag)) == _PENDING_ETAG:
+            raise UnreadableInput(f"{etag.as_posix()} cannot be read (the mirror's download of this copy did not "
+                                  f"finish; a sync downloads it again)")
+        return got
     return "sha1:" + hashlib.sha1(path.read_bytes()).hexdigest()
 
 
