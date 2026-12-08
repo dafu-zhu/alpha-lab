@@ -363,7 +363,8 @@ def test_cli_sets_the_allocator_option_before_polars_loads(tmp_path, shell, dote
     out = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, check=True, env=env,
                          cwd=tmp_path).stdout.split()
     assert out[0] == "False"
-    if want is None:  # muzzy_decay_ms:0 is what turns off polars' default of keeping freed memory forever
-        assert {"dirty_decay_ms:0", "muzzy_decay_ms:0"} <= set(out[1].split(","))
+    if want is None:  # muzzy_decay_ms:0 turns off polars' default of keeping freed memory forever; a short dirty
+        # decay lets freed pages be reused for about a second instead of faulting in fresh ones (ENG-516)
+        assert {"dirty_decay_ms:1000", "muzzy_decay_ms:0"} <= set(out[1].split(","))
     else:
         assert out[1] == want

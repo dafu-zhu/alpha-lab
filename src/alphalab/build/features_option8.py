@@ -28,7 +28,7 @@ Rules (Quantcha VOL methodology; the ATM implied vols come from OptionMetrics' s
   are dropped; several quotes at one strike are averaged. Per-file bracket partials (``skew_brackets``) carry that quote
   count, so they combine exactly (``combine_brackets``) however the archive splits a strike's quotes across files or
   across the row slices a part is cut into. Memory, for the server's 3 GB cap: ``workers`` parts are read at a time
-  (only the 7 columns used, by ranged reads, the next part's while the current one computes), each part goes through
+  (the next part's in parallel ranged GETs while the current one computes), each part goes through
   ``skew_brackets`` in slices of ``skew_chunk_rows`` rows, and the year's partials are combined in ``skew_buckets``
   secid buckets (``build_features_option8`` arguments and CLI flags). The three settings change memory, not values.
   The cap also needs polars' allocator to hand freed memory back: ``alab`` sets ``_RJEM_MALLOC_CONF`` for that (see
@@ -51,8 +51,6 @@ from pathlib import Path
 
 import numpy as np
 import polars as pl
-import pyarrow as pa
-import pyarrow.parquet as pq
 
 from alphalab.build.features_pv1 import UPLOAD_PREFIX, _write, write_wide
 from alphalab.build.master import _git_commit
@@ -84,8 +82,9 @@ _BKEYS = ["secid", "date", "exdate", "cp_flag", "m", "side"]
 # polars already uses every core inside a slice, so a second worker barely speeds up a year but adds about 0.6 GB.
 SKEW_WORKERS = 1  # archive parts in memory at once
 SKEW_CHUNK_ROWS = 1_000_000  # rows of a part per skew_brackets call
-SKEW_THREADS = 2  # slices of a part, and buckets, computed at once: polars keeps only about 2 of the server's 4 cores
-# busy on one slice; each extra thread holds one more slice or bucket
+SKEW_THREADS = 3  # slices of a part, and buckets, computed at once: polars keeps only about 2 of the server's 4 cores
+# busy on one slice; each extra thread holds one more slice or bucket (2022 on the server: 2 threads 92 s and 1.58 GB
+# peak, 3 threads 84 s and 1.67 GB)
 SKEW_BUCKETS = 64  # secid buckets when combining a year's bracket partials: skew_fields briefly needs about
 # 0.45 GB per million bracket rows, and a 2022 bucket holds 3.5M of them at 16 buckets, 0.9M at 64
 
@@ -368,50 +367,21 @@ def hv_fields(dates: list[dt.date], ret: np.ndarray, high: np.ndarray, low: np.n
     return out
 
 
-_RANGE_GAP = 64 * 1024  # column chunks closer than this are fetched in one ranged GET
-_RANGE_THREADS = 8  # ranged GETs in flight per part
-_FOOTER_READ = 1 << 20  # first guess at a part's footer size
+_FETCH_STREAMS = 4  # ranged GETs per part at once: one S3 stream gives the server about 155 MB/s, four about 400
 
 
-def read_columns(client: LakeClient, key: str, size: int, columns: list[str]) -> pl.DataFrame:
-    """``columns`` of the Parquet object ``key`` (``size`` bytes) without downloading the others: the footer, then the
-    byte ranges of those column chunks in parallel ranged GETs, placed at their offsets in a zero-filled copy of the
-    file that polars reads as usual (it never touches the zeros: they are the skipped columns)."""
-    tail = client.get_range(key, max(size - _FOOTER_READ, 0), size)
-    flen = int.from_bytes(tail[-8:-4], "little")
-    if tail[-4:] != b"PAR1" or flen + 8 > size:
-        raise ValueError(f"{key}: not a Parquet file")
-    if flen + 8 > len(tail):
-        tail = client.get_range(key, size - flen - 8, size)
-    meta = pq.read_metadata(pa.BufferReader(b"PAR1" + tail[-flen - 8:]))
-    want = set(columns)
-    spans = []
-    for r in range(meta.num_row_groups):
-        rg = meta.row_group(r)
-        for c in range(rg.num_columns):
-            col = rg.column(c)
-            if col.path_in_schema in want:
-                start = col.dictionary_page_offset if col.has_dictionary_page else col.data_page_offset
-                spans.append((start, start + col.total_compressed_size))
-    spans.sort()
-    merged: list[list[int]] = []
-    for a, b in spans:
-        if merged and a - merged[-1][1] <= _RANGE_GAP:
-            merged[-1][1] = max(merged[-1][1], b)
-        else:
-            merged.append([a, b])
-    tail_start = size - len(tail)
-    merged = [(a, min(b, tail_start)) for a, b in merged if a < tail_start]
-    with ThreadPoolExecutor(_RANGE_THREADS) as ex:
-        chunks = list(ex.map(lambda ab: client.get_range(key, *ab), merged))
-    pieces, pos = [], 0
-    for (a, b), chunk in zip(merged, chunks):
-        pieces += [bytes(a - pos), chunk]
-        pos = b
-    pieces += [bytes(tail_start - pos), tail]
-    data = b"".join(pieces)
-    del pieces, chunks
-    return pl.read_parquet(io.BytesIO(data), columns=columns)
+def fetch_parallel(client: LakeClient, key: str, size: int, streams: int = _FETCH_STREAMS) -> bytes:
+    """The ``size`` bytes of ``key`` as ``streams`` contiguous ranged GETs in parallel, joined in order."""
+    edges = [size * i // streams for i in range(streams + 1)]
+    spans = [(a, b) for a, b in zip(edges, edges[1:]) if b > a]
+    if len(spans) <= 1:
+        return client.get_bytes(key)
+    with ThreadPoolExecutor(len(spans)) as ex:
+        chunks = list(ex.map(lambda ab: client.get_range(key, *ab), spans))
+    data = b"".join(chunks)
+    if len(data) != size:
+        raise ValueError(f"{key}: read {len(data)} bytes, listed {size} (changed during the read?)")
+    return data
 
 
 def _check_memory_settings(workers: int, chunk_rows: int, buckets: int) -> None:
@@ -451,9 +421,9 @@ def skew_year(client: LakeClient, year: int, id_map: pl.DataFrame, tenors: tuple
                 (Path(tmp) / f"b{k:04d}").mkdir(exist_ok=True)
                 part.write_parquet(Path(tmp) / f"b{k:04d}" / f"{i:05d}.parquet")
 
-        # the next ``workers`` parts download (only the columns used) while the current ones compute
+        # the next ``workers`` parts download while the current ones compute
         def read(k) -> pl.DataFrame:
-            return read_columns(client, k.key, k.size, SLIM_COLUMNS)
+            return pl.read_parquet(io.BytesIO(fetch_parallel(client, k.key, k.size)), columns=SLIM_COLUMNS)
 
         ahead = [fetch.submit(read, k) for k in parts[:workers]]
         with ThreadPoolExecutor(workers) as ex:

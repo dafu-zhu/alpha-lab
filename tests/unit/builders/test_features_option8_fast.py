@@ -1,11 +1,10 @@
-"""The fast option8 skew path (sort-and-count bracket pick, combine and tenor step; column-only ranged reads) against
-the group_by formulation it replaced, which built the published 2009-2025 skew fields. Equality is bit for bit."""
+"""The fast option8 skew path (sort-and-count bracket pick, combine and tenor step) against
+the group_by formulation it replaced, which built the published 2009-2025 skew fields. Equality is bit for bit.
+Also the parallel ranged download of an archive part."""
 from __future__ import annotations
 
 import datetime as dt
-import io
 
-import numpy as np
 import polars as pl
 import pytest
 from hypothesis import HealthCheck, given, settings
@@ -13,7 +12,7 @@ from hypothesis import strategies as st
 from polars.testing import assert_frame_equal
 
 from alphalab.build import features_option8 as m
-from alphalab.build.features_option8 import _BKEYS, combine_brackets, read_columns, skew_brackets, skew_fields
+from alphalab.build.features_option8 import _BKEYS, combine_brackets, fetch_parallel, skew_brackets, skew_fields
 
 D0 = dt.date(2021, 3, 1)
 
@@ -160,27 +159,24 @@ class _Lake:
     def __init__(self, blob: bytes):
         self.blob, self.ranges = blob, []
 
+    def get_bytes(self, key):
+        self.ranges.append((0, len(self.blob)))
+        return self.blob
+
     def get_range(self, key, start, end):
         self.ranges.append((start, end))
         return self.blob[start:end]
 
 
-@pytest.mark.parametrize("footer_read", [16, 8192])
-def test_read_columns_fetches_only_the_used_column_chunks(monkeypatch, footer_read):
-    rng = np.random.default_rng(5)
-    n = 20_000
-    df = pl.DataFrame({"secid": rng.integers(0, 50, n).astype(float), "best_bid": rng.normal(size=n),
-                       "impl_volatility": rng.uniform(0.1, 1, n), "delta": rng.normal(size=n),
-                       "ss_flag": rng.choice(["0", "1"], n)})
-    buf = io.BytesIO()
-    df.write_parquet(buf, row_group_size=3_000)  # several row groups, the used columns not adjacent
-    blob = buf.getvalue()
-    monkeypatch.setattr(m, "_FOOTER_READ", footer_read)  # 16: the footer needs a second read; 8192: one read
-    monkeypatch.setattr(m, "_RANGE_GAP", 1024)  # this file's column chunks are far smaller than the real 64 KB gap
+@settings(max_examples=60, deadline=None)
+@given(st.binary(max_size=64), st.integers(1, 9))
+def test_fetch_parallel_returns_the_whole_object_in_order(blob, streams):
     lake = _Lake(blob)
-    cols = ["secid", "impl_volatility", "ss_flag"]
-    assert_frame_equal(read_columns(lake, "k", len(blob), cols), pl.read_parquet(io.BytesIO(blob), columns=cols))
-    fetched = sum(b - a for a, b in lake.ranges)
-    assert fetched < 0.75 * len(blob)  # best_bid and delta (random floats, most of the bytes) stay behind
-    with pytest.raises(ValueError, match="not a Parquet file"):
-        read_columns(_Lake(b"x" * 100), "k", 100, cols)
+    assert fetch_parallel(lake, "k", len(blob), streams) == blob
+    assert sum(b - a for a, b in lake.ranges) == len(blob)  # every byte read once
+
+
+def test_fetch_parallel_refuses_a_short_read():
+    lake = _Lake(b"x" * 100)
+    with pytest.raises(ValueError, match="changed during the read"):
+        fetch_parallel(lake, "k", 120, 4)

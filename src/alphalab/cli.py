@@ -34,10 +34,13 @@ load_dotenv()  # first, so .env can set _RJEM_MALLOC_CONF below; it never overri
 # Polars configures its bundled jemalloc with dirty_decay_ms:500,muzzy_decay_ms:-1, so freed memory is never fully
 # handed back, and under the server's MemoryMax=3G that retention, not live data, runs a build out of memory (the
 # option8 skew build of 2022 was killed at 3.0 GB; with eager purging a 5M-row part plus a year's spot prices takes
-# 0.48 GB instead of 1.07 GB). Polars appends this variable to its own settings when it loads, so these win; it is
-# read once, so it is set before any polars import (keep polars out of this module's top-level imports). A value
-# from the shell, systemd or .env is kept.
-os.environ.setdefault("_RJEM_MALLOC_CONF", "background_thread:true,dirty_decay_ms:0,muzzy_decay_ms:0")
+# 0.48 GB instead of 1.07 GB). muzzy_decay_ms:0 is the part that fixes that. Freed pages stay reusable for about a
+# second (dirty_decay_ms:1000) before they go back: handing them back at once (dirty_decay_ms:0) made the kernel
+# fault in and zero fresh pages all the time, and the 2022 skew build spent more time in the kernel than in polars
+# (ENG-516: 211 s system time, 143 s wall; with 1000, 82 s and 92 s, peak 1.40 -> 1.58 GB). Polars appends this
+# variable to its own settings when it loads, so these win; it is read once, so it is set before any polars import
+# (keep polars out of this module's top-level imports). A value from the shell, systemd or .env is kept.
+os.environ.setdefault("_RJEM_MALLOC_CONF", "background_thread:true,dirty_decay_ms:1000,muzzy_decay_ms:0")
 
 import requests
 
