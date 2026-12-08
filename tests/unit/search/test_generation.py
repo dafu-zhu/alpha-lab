@@ -50,6 +50,7 @@ from alphalab.search.generation import (
 )
 from alphalab.search.run_state import (
     Hypothesis,
+    ProviderCall,
     RunClosed,
     RunConfig,
     RunState,
@@ -745,8 +746,12 @@ def test_a_failed_answer_saves_nothing_and_a_retry_can_succeed(tmp_path):
 
 def test_save_generation_is_write_once(tmp_path):
     state = RunState.open(_config(), tmp_path)
-    state.save_generation("H1", 0, "fake", {"a": 1})
-    state.save_generation("H1", 0, "fake", {"a": 1})  # the same record again is a no-op
+    assert state.save_generation("H1", 0, "fake", {"a": 1}) is True
+    assert state.save_generation("H1", 0, "fake", {"a": 1}) is False  # the same record again is a no-op
+    # with its call's log entry (an overlapping call that gave the same answer): logged, but not as a second save
+    late = ProviderCall("H1", 0, "fake", "accepted", {"closed_until": None})
+    assert state.save_generation("H1", 0, "fake", {"a": 1}, call=late) is False
+    assert [(c["provider"], c["outcome"]) for c in state.provider_calls()] == [("fake", "duplicate")]
     with pytest.raises(RunStateError, match="another record"):
         state.save_generation("H1", 0, "fake", {"a": 2})
     with pytest.raises(KeyError):

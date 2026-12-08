@@ -376,6 +376,19 @@ One run = a budgeted batch of hypotheses.
 4. **Routing.** Every call records its provider in the card history, so yield per provider is measurable. Both
    providers' outputs pass the same parser, unit check and simulator gates. Nothing an LLM writes is trusted without
    them.
+
+   This lives in `alphalab.search.providers`. Each call runs in a fresh empty folder, with API keys removed from
+   its environment; Claude also runs with `--safe-mode --tools ""` and a short system prompt.
+   - Before a prompt is sent, the CLI's own login check (`claude auth status --json`, `codex login status`) must
+     show the subscription login. Any other login, an API key included, closes that provider for the run. Claude's
+     answer counts only from a session whose stream shows no API key.
+   - A refused answer raises the same error type with a fixed message naming the provider and what was wrong, never
+     the answer. The checks' own messages go, keys removed, only to the private log.
+   - Every call goes to the run's private log: provider, outcome, usage windows, tokens, and the gate after the call.
+     An accepted generation and its log entry are written in one transaction, as are a stop and its reason. If that
+     write fails, the call is still logged as `unsaved`, with its closure, when the log can be written.
+   - When every provider is closed, the router stops the run and logs the stop. A resumed run keeps a closure whose
+     reset time is still ahead.
 5. **Caveat** (from Anthropic's published terms). Subscription limits "assume ordinary, individual usage". A nightly
    personal generator on the user's own machine is not the prohibited third-party case, but it is automated use.
    Keeping volume moderate (the 80% gate does this) is part of the design.
