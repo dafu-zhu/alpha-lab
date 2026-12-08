@@ -121,8 +121,12 @@ def _read(name: str, read):
 
 def _matrix(df: pl.DataFrame):
     """A MATRIX year file's frame as the simulator holds it: its dates, security ids (the column names after
-    ``date``), values as float64 and their dtype. Raises on a frame it cannot decode: a security column whose name is
-    not an integer, values that are not numbers, no ``date`` column."""
+    ``date``), values as float64 and their dtype. Raises on a frame it cannot decode: list or array columns (a VECTOR
+    file; ``load`` refuses a window whose first file is one, and numpy would turn one-value lists in a later file into
+    numbers), a security column whose name is not an integer, values that are not numbers, no ``date`` column."""
+    nested = [c for c, t in df.schema.items() if c != "date" and isinstance(t, (pl.List, pl.Array))]
+    if nested:
+        raise ValueError(f"{len(nested)} list column(s), e.g. {nested[0]!r}: a VECTOR file, not a matrix")
     sec = np.array(df.columns[1:], dtype=np.int64)
     dtype = df.schema[df.columns[1]] if len(sec) else pl.Float64
     vals = df.select(pl.exclude("date")).to_numpy(order="fortran").astype(np.float64, copy=False)
@@ -612,19 +616,17 @@ class FeatureStore:
         return self._pin_years(f"features/{field}", out, years)
 
     def check_years(self, field: str, start: date, end: date) -> None:
-        """Read every year file of ``field`` that a read of [start, end] opens (``session_years``), whole and as pinned,
-        and decode a MATRIX one as the simulator does (``_matrix``), so a file that cannot be read or decoded raises
-        ``UnreadableInput`` naming it here rather than in a run (one that changed since its fingerprint:
-        ``InputChanged``). A VECTOR file (list columns) is read, not decoded. A missing year file is not an error here
-        (``year_files`` shows it)."""
+        """Read every year file of the scalar field ``field`` that a read of [start, end] opens (``session_years``),
+        whole and as pinned, and decode it as a matrix as ``load`` does every year (``_matrix``; the simulator's own
+        inputs, the pv1 fields, are read with ``load``), so a file that cannot be read or decoded, one with list columns
+        included, raises ``UnreadableInput`` naming it here rather than in a run (one that changed since its
+        fingerprint: ``InputChanged``). A missing year file is not an error here (``year_files`` shows it)."""
         for year in self.session_years(start, end):
-            path = self._file(field, f"year={year}.parquet")  # downloaded when missing; a pinned one that is gone raises
+            path = self._file(field, f"year={year}.parquet")  # downloaded when missing; raises if a pinned one is gone
             if not path.exists():
                 continue
             df = self._read_parquet(path)
-            types = [t for c, t in df.schema.items() if c != "date"]
-            if not (types and isinstance(types[0], pl.List)):  # MATRIX, as _year_kind tells it
-                _read(path.relative_to(self.root).as_posix(), lambda: _matrix(df))
+            _read(path.relative_to(self.root).as_posix(), lambda: _matrix(df))
 
     def last_valued(self, field: str, start: date, end: date) -> date | None:
         """The last calendar session in [start, end] on which ``field``'s year files hold a value for any security,

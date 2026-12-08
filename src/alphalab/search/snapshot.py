@@ -18,7 +18,8 @@ and the simulator for one search run, and refuses (``SnapshotError``) a snapshot
   is a holdout problem (no holdout when returns cannot be read), as is an ETag sidecar there that is not text
   (``UnreadableInput`` names the file); the selection still loads, with the same identity. One of a warm-up year
   that selection runs read too refuses the snapshot, whether or not the holdout can run. "Read" means decoded as
-  the simulator decodes it: a valid Parquet file whose security columns it cannot decode cannot be read either.
+  the simulator decodes it: a valid Parquet file whose security columns it cannot decode (lists included: the
+  simulator reads its inputs as matrices) cannot be read either.
   A search field's holdout years are fingerprinted, not opened
   (that would download them all): a sidecar there that is not text is a holdout gap of the field. A sidecar that
   cannot be read never hides a change to another pinned year (``InputChanged``).
