@@ -32,7 +32,7 @@ from typing import Literal
 import numpy as np
 import polars as pl
 
-from alphalab.lake.sidecar import ETAG_ENCODING, PENDING_ETAG, is_copy, is_unverified
+from alphalab.lake.sidecar import ETAG_ENCODING, PENDING_ETAG, has_sidecar, is_copy, is_unverified
 
 # back-adjusted classes: per-share amounts (÷ adjfactor_t × adjfactor_anchor) and share counts
 # (× _cumfacshr_t / _cumfacshr_anchor); every other field (cap, returns, groups, factors) is never adjusted
@@ -127,9 +127,9 @@ def _recorded_etag(side: Path) -> str:
 
 
 def _has_sidecar(path: Path) -> bool:
-    """``path`` has an ETag sidecar (``UnreadableInput`` when that cannot be looked up, e.g. access denied)."""
-    side = _etag_file(path)
-    return _read(side.as_posix(), side.is_file)
+    """``path`` has an ETag sidecar (``alphalab.lake.sidecar.has_sidecar``; ``UnreadableInput`` when that cannot be
+    looked up, e.g. access denied, whatever the Python version's ``Path.exists`` makes of it)."""
+    return _read(_etag_file(path).as_posix(), lambda: has_sidecar(path))
 
 
 def _is_copy(path: Path) -> bool:

@@ -25,6 +25,16 @@ def sidecar(path: Path) -> Path:
     return path.with_name(path.name + ".etag")
 
 
+def has_sidecar(path: Path) -> bool:
+    """``path`` has an ETag sidecar; ``OSError`` when that cannot be looked up (e.g. access denied). An explicit
+    ``stat``: from Python 3.14 ``Path.exists`` and ``is_file`` return False then, taking the file for local-only."""
+    try:
+        sidecar(path).stat()
+    except (FileNotFoundError, NotADirectoryError):
+        return False
+    return True
+
+
 def recorded(side: Path) -> str | None:
     """What the sidecar ``side`` records; None when it cannot be read as ASCII text, or at all."""
     try:
@@ -46,7 +56,7 @@ def is_copy(path: Path) -> bool:
     try:
         if side.stat().st_size != _LOCAL_SIZE:
             return True
-    except FileNotFoundError:
+    except (FileNotFoundError, NotADirectoryError):
         return False
     try:
         text = side.read_bytes().decode(ETAG_ENCODING).strip()
@@ -65,13 +75,12 @@ def is_unverified(path: Path) -> bool:
     sidecar cannot be read (as ASCII text, or at all, or even looked up), or it records the pending mark of a copy
     whose download did not finish, or of a file whose bytes cannot be read to tell. Such a file must not be read as
     any object."""
-    side = sidecar(path)
     try:
-        if not side.exists():
+        if not has_sidecar(path):
             return False
     except OSError:  # cannot even tell whether it has one
         return True
-    text = recorded(side)
+    text = recorded(sidecar(path))
     if text is None:
         return True
     if not text.startswith(PENDING_ETAG):

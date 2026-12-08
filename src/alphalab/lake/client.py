@@ -26,7 +26,7 @@ import boto3
 from dotenv import load_dotenv
 from botocore.exceptions import ClientError
 
-from alphalab.lake.sidecar import ETAG_ENCODING, PENDING_ETAG, is_copy, pending_mark  # noqa: F401 (re-exported)
+from alphalab.lake.sidecar import ETAG_ENCODING, PENDING_ETAG, has_sidecar, is_copy, pending_mark  # noqa: F401
 from alphalab.lake.sidecar import recorded as _recorded
 from alphalab.lake.sidecar import sidecar as _sidecar
 
@@ -60,11 +60,21 @@ def _write_sidecar(sidecar: Path, text: str) -> None:
 
 def _current(dest: Path, info: KeyInfo) -> bool:
     """``dest`` is a copy of S3's object ``info``: its sidecar records ``info``'s ETag and it has its size. False
-    when either cannot be read, or the copy is gone (another process may evict it meanwhile)."""
+    when either cannot be read (or the sidecar looked up), or the copy is gone (another process may evict it
+    meanwhile)."""
     try:
-        return _recorded(_sidecar(dest)) == info.etag and dest.stat().st_size == info.size
+        return has_sidecar(dest) and _recorded(_sidecar(dest)) == info.etag and dest.stat().st_size == info.size
     except OSError:
         return False
+
+
+def _maybe_sidecar(path: Path) -> bool:
+    """``path`` has a sidecar, or one that cannot be looked up: ``mirror`` then names it (``is_copy`` cannot tell
+    whether it is a copy), never taking it for a local-only file."""
+    try:
+        return has_sidecar(path)
+    except OSError:
+        return True
 
 
 def clear_etag(path: Path) -> None:
@@ -157,10 +167,12 @@ class LakeClient:
         elif base.is_dir():
             hits = list(base.rglob("*"))
         elif base.parent.is_dir() and not prefix.endswith("/"):
-            hits = [g for m in base.parent.glob(base.name + "*") for g in ([m] if m.is_file() else m.rglob("*"))]
+            hits = [g for m in base.parent.glob(base.name + "*") if not m.name.endswith(".etag")
+                    for g in ([m] if m.is_file() else m.rglob("*"))]
         else:
             return []
-        return [f for f in hits if f.is_file() and not f.name.endswith(".etag") and _surely_copy(f)]
+        # sidecars are told by name, never looked up here: one whose metadata cannot be read must not stop the rest
+        return [f for f in hits if not f.name.endswith(".etag") and f.is_file() and _surely_copy(f)]
 
     def _copies(self, prefix: str) -> list[Path]:
         """Mirror files with a sidecar (copies, and local-only files a failed replacement marked: ``mirror`` tells
@@ -179,13 +191,13 @@ class LakeClient:
             return []
         hits: list[Path] = []
         for name in os.listdir(base):
-            if not name.startswith(tail):
+            if not name.startswith(tail) or name.endswith(".etag"):  # a sidecar, told by name: never looked up
                 continue
             if (m := base / name).is_dir():
                 hits += [Path(d) / f for d, _, files in os.walk(m) for f in files]
             else:
                 hits.append(m)
-        return [f for f in hits if f.is_file() and not f.name.endswith(".etag") and _sidecar(f).exists()]
+        return [f for f in hits if not f.name.endswith(".etag") and f.is_file() and _maybe_sidecar(f)]
 
     def evict(self, prefix: str) -> tuple[int, int]:
         """Delete the local mirror copies under ``prefix`` (``is_copy``), with their sidecars. Local-only files are
@@ -212,7 +224,7 @@ class LakeClient:
         Returns (files deleted, bytes freed, bytes still held)."""
         cap = int((max_gb if max_gb is not None else float(os.getenv("ALPHALAB_CACHE_GB", DEFAULT_CACHE_GB))) * 1024 ** 3)
         root = self.mirror_root.resolve()
-        files = [f for f in self.mirror_root.rglob("*") if f.is_file() and not f.name.endswith(".etag")]
+        files = [f for f in self.mirror_root.rglob("*") if not f.name.endswith(".etag") and f.is_file()]
         held = sum(f.stat().st_size for f in files)
         pinned = tuple(str(root / p) for p in PINNED)
         victims = sorted((f for f in files if not str(f.resolve()).startswith(pinned) and _surely_copy(f)),
@@ -299,8 +311,9 @@ class LakeClient:
         are kept. ``LakeKeyCollision`` (before any change) when a listed key would land on a path holding another key
         that differs from it only in letter case, so the mirror never merges two S3 keys into one folder or file; a
         refused ``prefix`` is not recorded in ``mirrored``, so ``evict_mirrored`` never deletes what it would have
-        reached (another prefix's copies). A copy it cannot replace or drop (``OSError``, e.g. a locked file) does
-        not stop the other keys: ``LakeMirrorIncomplete`` names them at the end. A copy is never left without its
+        reached (another prefix's copies). A copy it cannot replace or drop (``OSError``, e.g. a locked file, or a
+        sidecar whose metadata cannot be read) does not stop the other keys: ``LakeMirrorIncomplete`` names them at
+        the end. A copy is never left without its
         sidecar: before its download the sidecar records ``PENDING_ETAG``, so a copy whose download failed or was
         interrupted is still a copy (never taken for a local-only file). A local-only file it replaces records the
         pending mark with its own hash (``pending_mark``): when the replacement fails it keeps its bytes and stays

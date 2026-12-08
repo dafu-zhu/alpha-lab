@@ -767,8 +767,9 @@ _UNVOUCHED = {  # what the sidecar of a copy holding old bytes records, vouching
     "garbled": b"\xff",  # not ASCII text
     "garbled_long": b"\xff" * 62,  # not text, as long as a local-only file's mark
 }
-_ACCESS = ("none", "none", "locked", "no_stat")  # the sidecar: readable and replaceable; held by another process (no
-# read, no replacement); its metadata cannot be read (Path.stat fails)
+_ACCESS = ("none", "none", "locked", "no_stat", "no_stat_quiet")  # the sidecar: readable and replaceable; held by
+# another process (no read, no replacement); its metadata cannot be read: Path.stat fails, and Path.exists and
+# is_file raise (Python 3.12) or return False (Python 3.14)
 _REPAIR = ("none", "none", "s3_error", "reader")  # its download: works; S3 fails it (503); a reader holds the file open
 
 
@@ -810,6 +811,10 @@ def _vouched(read, kind, access, repair, in_s3, client, listing, later):
          read="load")
 @example(kind="pending", access="no_stat", repair="none", in_s3=True, client=True, listing="sync", later=False,
          read="year_files")
+@example(kind="pending", access="no_stat_quiet", repair="none", in_s3=True, client=False, listing="none",
+         later=False, read="load")  # its next re-review, on f592f9f (ENG-512)
+@example(kind="pending", access="no_stat_quiet", repair="none", in_s3=True, client=False, listing="none",
+         later=False, read="year_files")
 def test_a_copy_its_sidecar_does_not_vouch_for_is_read_only_once_repaired(kind, access, repair, in_s3, client,
                                                                            listing, later, read):
     """A one-session 2020 field whose mirror copy holds old bytes under a sidecar that vouches for no object (a
@@ -817,12 +822,13 @@ def test_a_copy_its_sidecar_does_not_vouch_for_is_read_only_once_repaired(kind, 
     year or not, and may replace it after the store took its listing (``sync``, another field's ``year_files``) or
     the year's fingerprint (``pin``: ``year_files`` before the copy went bad), or before the read with neither. The
     sidecar may be repairable, held by another process (no read, no replacement) or not even inspectable
-    (``Path.stat`` fails); the download may fail in S3 or on a reader holding the file. ``load`` never returns the
-    old bytes: with a client it downloads the copy again and reads S3's object (still checked against its
-    fingerprint), or no year when S3 no longer holds it, listing or pin taken or not; when that cannot be done it
-    raises ``UnreadableInput`` naming the file, never another error. ``year_files`` downloads nothing: S3's ETag for
-    a copy pending a download, the copy dropped when S3 no longer holds it, else ``UnreadableInput``. A copy whose
-    sidecar cannot be read to tell it from a local-only file is never deleted (ENG-487, ENG-491)."""
+    (``Path.stat`` fails, and ``exists`` raises as on Python 3.12 or answers False as on 3.14); the download may
+    fail in S3 or on a reader holding the file. ``load`` never returns the old bytes: with a client it downloads the
+    copy again and reads S3's object (still checked against its fingerprint), or no year when S3 no longer holds it,
+    listing or pin taken or not; when that cannot be done it raises ``UnreadableInput`` naming the file, never
+    another error. ``year_files`` downloads nothing: S3's ETag for a copy pending a download, the copy dropped when
+    S3 no longer holds it, else ``UnreadableInput``. A copy whose sidecar cannot be read to tell it from a
+    local-only file is never deleted (ENG-487, ENG-491, ENG-512)."""
     with tempfile.TemporaryDirectory() as tmp:
         tmp = Path(tmp)
         day = date(2020, 12, 31)
@@ -846,12 +852,13 @@ def test_a_copy_its_sidecar_does_not_vouch_for_is_read_only_once_repaired(kind, 
             lake.failing.add(key)
         want = _vouched(read, kind, access, repair, in_s3, client, listing, later)
         with file_system([side] if access == "locked" else (), shared=[path] if repair == "reader" else (),
-                         no_stat=[side] if access == "no_stat" else ()):
+                         no_stat=[side] if access == "no_stat" else (),
+                         no_stat_quiet=[side] if access == "no_stat_quiet" else ()):
             run = (lambda: s.load("x", day, day)["1"].to_list()) if read == "load" else (lambda: s.year_files("x"))
             if isinstance(want, type):
                 with pytest.raises(want, match=r"features/x/year=2020\.parquet"):
                     run()
             else:
                 assert run() == ([want] if read == "load" else want)
-        if access == "no_stat" or (access == "locked" and len(_UNVOUCHED[kind]) == 62):
+        if access.startswith("no_stat") or (access == "locked" and len(_UNVOUCHED[kind]) == 62):
             assert path.read_bytes() == old
