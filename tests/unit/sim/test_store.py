@@ -795,3 +795,46 @@ def test_republishing_the_pinned_etag_cannot_hide_a_different_parquet_read(value
             assert observed[0]["1"] == pl.List(pl.Float64)
         else:
             assert observed[0]["1"][0] == -float(value)
+
+
+@pytest.mark.parametrize("schema", [False, True], ids=["values", "schema"])
+@settings(max_examples=12, deadline=None)
+@given(value=st.integers(1, 10000))
+def test_local_parquet_decodes_the_pinned_bytes_across_a_temporary_rewrite(schema, value):
+    day = D[0]
+    with tempfile.TemporaryDirectory() as tmp, pytest.MonkeyPatch.context() as patch:
+        root = Path(tmp)
+        write_calendar(root, [day])
+        _universe(root, "top3000", [(day, 1)])
+        _put(root, "x", [(day, 1, float(value))])
+        path = root / "features" / "x" / "year=2020.parquet"
+        original = path.read_bytes()
+        replacement = BytesIO()
+        pl.DataFrame({"date": [day], "1": [[-float(value)]] if schema else [-float(value)]}).write_parquet(replacement)
+
+        store = FeatureStore(root)
+        assert store.year_files("x")[2020].startswith("sha1:")
+        store.columns(day, day)
+        if not schema:
+            store.kind("x", day, day)
+
+        decoder = "read_parquet_schema" if schema else "read_parquet"
+        decode = getattr(pl, decoder)
+        reads = 0
+
+        def rewrite_around_decode(source, **kwargs):
+            nonlocal reads
+            reads += 1
+            path.write_bytes(replacement.getvalue())
+            try:
+                return decode(source, **kwargs)
+            finally:
+                path.write_bytes(original)
+
+        patch.setattr(pl, decoder, rewrite_around_decode)
+        if schema:
+            assert store.kind("x", day, day) == "MATRIX"
+        else:
+            assert store.load("x", day, day)["1"][0] == float(value)
+        assert reads == 1
+        assert path.read_bytes() == original
