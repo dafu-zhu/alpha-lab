@@ -77,6 +77,15 @@ def _maybe_sidecar(path: Path) -> bool:
         return True
 
 
+def _is_dir(path: Path) -> bool:
+    """``path`` is a folder (a folder's name may end in ``.etag`` too); False when it cannot be looked up, as a
+    sidecar whose metadata is denied: the entry is then told by its name, never stopping the scan."""
+    try:
+        return path.is_dir()
+    except OSError:
+        return False
+
+
 def clear_etag(path: Path) -> None:
     """Drop the ETag sidecar of mirror file ``path`` (call before rewriting it locally)."""
     _sidecar(Path(path)).unlink(missing_ok=True)
@@ -167,11 +176,11 @@ class LakeClient:
         elif base.is_dir():
             hits = list(base.rglob("*"))
         elif base.parent.is_dir() and not prefix.endswith("/"):
-            hits = [g for m in base.parent.glob(base.name + "*") if not m.name.endswith(".etag")
-                    for g in ([m] if m.is_file() else m.rglob("*"))]
+            hits = [g for m in base.parent.glob(base.name + "*") for g in (m.rglob("*") if _is_dir(m) else [m])]
         else:
             return []
-        # sidecars are told by name, never looked up here: one whose metadata cannot be read must not stop the rest
+        # files named like a sidecar are told by name, never looked up: one whose metadata cannot be read must not
+        # stop the rest (folders so named were searched above)
         return [f for f in hits if not f.name.endswith(".etag") and f.is_file() and _surely_copy(f)]
 
     def _copies(self, prefix: str) -> list[Path]:
@@ -191,12 +200,14 @@ class LakeClient:
             return []
         hits: list[Path] = []
         for name in os.listdir(base):
-            if not name.startswith(tail) or name.endswith(".etag"):  # a sidecar, told by name: never looked up
+            if not name.startswith(tail):
                 continue
-            if (m := base / name).is_dir():
+            if _is_dir(m := base / name):  # also a folder named like a sidecar
                 hits += [Path(d) / f for d, _, files in os.walk(m) for f in files]
             else:
                 hits.append(m)
+        # files named like a sidecar are told by name, never looked up (one whose metadata cannot be read must not
+        # stop the scan)
         return [f for f in hits if not f.name.endswith(".etag") and f.is_file() and _maybe_sidecar(f)]
 
     def evict(self, prefix: str) -> tuple[int, int]:

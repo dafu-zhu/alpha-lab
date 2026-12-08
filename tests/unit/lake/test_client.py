@@ -232,8 +232,11 @@ def test_prune_drops_least_recently_used_first_and_keeps_pinned_and_local_only(l
 
 # --- a warm mirror shows what a fresh one would (ENG-350) ---
 _KEYS = ("alphalab/u/a/year=2020.parquet", "alphalab/u/a/year=2020.meta.json", "alphalab/u/a/year=2021.parquet",
-         "alphalab/u/a/note.txt", "alphalab/u/a/sub/year=2020.parquet", "alphalab/u/ab/year=2020.parquet")
+         "alphalab/u/a/note.txt", "alphalab/u/a/sub/year=2020.parquet", "alphalab/u/ab/year=2020.parquet",
+         # in folders whose names end in .etag, like a sidecar's (ENG-536)
+         "alphalab/u/a/sub.etag/year=2020.parquet", "alphalab/u/a.etag/year=2020.parquet")
 _PREFIXES = ("alphalab/u/a/", "alphalab/u/a", "alphalab/u/a/year=2020.", "alphalab/u/a/year=2020.parquet",
+             "alphalab/u/a/sub", "alphalab/u/a.e",
              # the same with another case in a folder or the partial key: S3 matches none of the keys (ENG-358)
              "alphalab/u/A/", "alphalab/U/a/", "alphalab/u/A", "alphalab/u/AB", "alphalab/u/a/YEAR=2020.",
              "alphalab/u/a/Year=2020.parquet", "alphalab/U/a/year=2020.")
@@ -309,6 +312,10 @@ def _hold(lake, key: str, state: str, body: bytes) -> None:
          locks=("no_stat",) + ("none",) * (len(_KEYS) - 1), later=("same",) * len(_KEYS))
 @example(prefix="alphalab/u/a/", s3=("v1",) * len(_KEYS), held=("local_only",) * len(_KEYS),
          locks=("no_stat_quiet",) + ("none",) * (len(_KEYS) - 1), later=("absent",) * len(_KEYS))
+@example(prefix="alphalab/u/a/", s3=("v1",) * len(_KEYS), held=("absent",) * len(_KEYS),  # on 5df3cb8 (ENG-536)
+         locks=("none",) * len(_KEYS), later=("absent",) * len(_KEYS))
+@example(prefix="alphalab/u/a", s3=("v1",) * len(_KEYS), held=("absent",) * len(_KEYS),
+         locks=("none",) * len(_KEYS), later=("absent",) * len(_KEYS))
 def test_mirror_leaves_the_copies_s3_holds_whatever_the_mirror_held(prefix, s3, held, locks, later):
     """Whatever S3 holds per key (nothing, one object or another), whatever the mirror held (nothing, a copy of
     either object, a copy of an object since deleted, a local-only file, a copy whose ETag sidecar cannot be read, a
@@ -320,12 +327,12 @@ def test_mirror_leaves_the_copies_s3_holds_whatever_the_mirror_held(prefix, s3, 
     names, all of them held open or not inspectable; nothing held open: no exception, never another error. A copy of
     a deleted object is gone. Local-only files of keys S3 does not hold, local-only files whose replacement failed,
     and every file outside the mirrored keys stay as they were, also on a case-insensitive file system when
-    ``prefix`` differs from a key only in case.
+    ``prefix`` differs from a key only in case, and in folders whose names end in ``.etag`` like a sidecar's.
 
     Then S3 updates or deletes any keys and the mirror runs again, nothing held open: the mirrored keys' files are
     exactly a fresh mirror's, so a copy it could not bring up to date is never left as a local-only file, except
     the local-only files it never replaced: those keep their bytes, local-only (ENG-358, ENG-420, ENG-435, ENG-444,
-    ENG-446, ENG-512)."""
+    ENG-446, ENG-512, ENG-536)."""
 
     def body(key, version):
         return f"{key}:{version}".encode()
@@ -403,26 +410,35 @@ def test_mirror_leaves_the_copies_s3_holds_whatever_the_mirror_held(prefix, s3, 
 
 
 _EVICT_STATES = ("copy", "local_only", "local_marked", "replaced", "pending", "unreadable")
+_EVICT_DIRS = ("data/t", "data/t/sub.etag", "data/t.etag", "data/v.etag", "data/w")  # a folder's name may end in .etag
+_EVICT_HOWS = {  # what each call reaches: evict reads a folder (data/t/: t and below), else a partial key's matches
+    "evict data/t/": ("data/t", "data/t/sub.etag"), "evict data/t.e": ("data/t.etag",),
+    "evict data/v": ("data/v.etag",), "evict data/": _EVICT_DIRS, "prune": _EVICT_DIRS}
 
 
-@settings(max_examples=100, deadline=None, suppress_health_check=[HealthCheck.too_slow])
-@given(states=st.lists(st.sampled_from(_EVICT_STATES), min_size=1, max_size=6), how=st.sampled_from(("evict", "prune")),
-       denied=st.lists(st.sampled_from(("none", "none", "no_stat", "no_stat_quiet")), min_size=6, max_size=6))
-@example(states=["copy"], how="evict", denied=["no_stat"] * 6)  # the re-review of PR #89 on f592f9f (ENG-512)
-@example(states=["copy"], how="prune", denied=["no_stat"] * 6)
-def test_eviction_and_pruning_never_delete_a_local_only_file(states, how, denied):
+@settings(max_examples=150, deadline=None, suppress_health_check=[HealthCheck.too_slow])
+@given(files=st.lists(st.tuples(st.sampled_from(_EVICT_STATES), st.sampled_from(_EVICT_DIRS),
+                                st.sampled_from(("none", "none", "no_stat", "no_stat_quiet"))), min_size=1, max_size=6),
+       how=st.sampled_from(sorted(_EVICT_HOWS)))
+@example(files=[("copy", "data/t", "no_stat")], how="evict data/t/")  # the re-review of PR #89 on f592f9f (ENG-512)
+@example(files=[("copy", "data/t", "no_stat")], how="prune")
+@example(files=[("copy", "data/v.etag", "none")], how="evict data/v")  # its next re-review, on 5df3cb8 (ENG-536)
+@example(files=[("copy", "data/t.etag", "none")], how="evict data/t.e")
+def test_eviction_and_pruning_never_delete_a_local_only_file(files, how):
     """Whatever the mirror holds (copies; local-only files, also one a failed replacement marked; a marked file the
-    replacement did overwrite; a copy whose download did not finish; a copy whose sidecar is not text), and
-    whichever sidecars' metadata cannot be read (``Path.exists`` raising as on Python 3.12, or answering False as
-    on 3.14): ``evict`` and ``prune`` raise nothing, delete every copy they can tell is one, with its sidecar, and
-    keep every local-only file with its bytes, including one whose replacement failed, and every file whose
-    sidecar cannot be looked up (ENG-446, ENG-512)."""
+    replacement did overwrite; a copy whose download did not finish; a copy whose sidecar is not text), in folders
+    whose names may end in ``.etag`` like a sidecar's, and whichever sidecars' metadata cannot be read
+    (``Path.exists`` raising as on Python 3.12, or answering False as on 3.14): ``evict`` (of a folder, of a partial
+    key matching such a folder, of everything) and ``prune`` raise nothing, delete every copy they reach and can
+    tell is one, with its sidecar, and keep every local-only file with its bytes, including one whose replacement
+    failed, every file whose sidecar cannot be looked up, and every file they do not reach (ENG-446, ENG-512,
+    ENG-536)."""
     with tempfile.TemporaryDirectory() as tmp:
         lake = LakeClient.__new__(LakeClient)
         lake.mirror_root, lake.mirrored = Path(tmp), set()
-        files = {}
-        for i, state in enumerate(states):
-            p = Path(tmp) / "data" / "t" / f"f{i}.parquet"
+        placed = []
+        for i, (state, folder, denied) in enumerate(files):
+            p = Path(tmp) / folder / f"f{i}.parquet"
             p.parent.mkdir(parents=True, exist_ok=True)
             p.write_bytes(f"{i}:{state}".encode())
             side = p.with_name(p.name + ".etag")
@@ -436,24 +452,19 @@ def test_eviction_and_pruning_never_delete_a_local_only_file(states, how, denied
                 side.write_text("download-pending")
             elif state == "unreadable":
                 side.write_bytes(b"\xff\xfe not text")
-            files[p] = state
-        sides = {a: [p.with_name(p.name + ".etag") for p, d in zip(files, denied) if d == a]
+            placed.append((p, state, folder, denied))
+        sides = {a: [p.with_name(p.name + ".etag") for p, _, _, d in placed if d == a]
                  for a in ("no_stat", "no_stat_quiet")}
         with file_system(no_stat=sides["no_stat"], no_stat_quiet=sides["no_stat_quiet"]):
-            if how == "evict":
-                lake.evict("data/t/")
-            else:
+            if how == "prune":
                 lake.prune(max_gb=0)
-        for (p, state), d in zip(files.items(), denied):
-            if d != "none":  # cannot tell whether it is a copy: kept, with its bytes
-                assert p.read_bytes() == f"{p.stem[1:]}:{state}".encode(), (p, state, d)
-                continue
-            local = state in _LOCAL
-            assert p.exists() == local, (p, state)
-            if local:
-                assert p.read_bytes() == f"{p.stem[1:]}:{state}".encode()
             else:
-                assert not p.with_name(p.name + ".etag").exists()
+                lake.evict(how.removeprefix("evict "))
+        for p, state, folder, denied in placed:
+            if folder in _EVICT_HOWS[how] and state not in _LOCAL and denied == "none":  # a copy it reaches: gone
+                assert not p.exists() and not p.with_name(p.name + ".etag").exists(), (p, state, how)
+            else:  # local-only, cannot tell whether it is a copy, or not reached: kept, with its bytes
+                assert p.read_bytes() == f"{p.stem[1:]}:{state}".encode(), (p, state, folder, denied, how)
 
 
 # --- S3 keys that differ only in letter case (ENG-394) ---
