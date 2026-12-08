@@ -8,6 +8,7 @@ VECTOR field whose kind only 2024's meta JSON records (as in ENG-358).
 import hashlib
 import json
 import os
+import re
 import shutil
 import tempfile
 from dataclasses import replace
@@ -21,7 +22,7 @@ from hypothesis import HealthCheck, example, given, settings
 from hypothesis import strategies as st
 
 from alphalab.build.features_pv1 import FIELDS as PV1_FIELDS
-from alphalab.build.universe import UniverseRule
+from alphalab.build.universe import UniverseRule, rule_meta
 from alphalab.fields.field_map import FieldSpec
 from alphalab.lake.client import mirror_etag
 from alphalab.search.snapshot import (
@@ -506,7 +507,7 @@ def test_calendar_without_a_holdout_leaves_the_selection_whole(root, snap):
     assert got.holdout is None and got.holdout_problems == ("the calendar ends 2023-12-16: no session from 2024-01-01",)
     with pytest.raises(SnapshotError, match="the snapshot has no holdout: the calendar ends 2023-12-16"):
         got.settings("holdout")
-    with pytest.raises(ValueError, match="or the holdout \(none: the calendar ends"):
+    with pytest.raises(ValueError, match=r"or the holdout \(none: the calendar ends"):
         got.simulate("rank(close)", SimSettings(startDate="2024-01-01", endDate="2024-02-16"))
     assert got.simulate("rank(close)").weights.equals(snap.simulate("rank(close)").weights)
 
@@ -834,6 +835,151 @@ def test_files_of_a_year_after_the_calendar_do_not_change_the_default_selection(
                              universe_override=universe)
         assert run.dates == short.dates and run.dates[-1] == date(2021, 12, 16)
         assert run.weights.equals(short.weights) and "9" not in run.weights.columns
+
+
+# --- ENG-309 ---
+_NAMES = ("TOP3000", "top3000", "Top3000", "TOP1000", "top1000", "TOP500", "TOPSP500", "topsp500")
+_FULL: dict = {}  # the snapshot of the unchanged lake with every universe
+
+
+@settings(max_examples=30, deadline=None, suppress_health_check=[HealthCheck.too_slow])
+@given(names=st.lists(st.sampled_from(_NAMES), max_size=5))
+@example(names=["TOP1000"])  # the reported case: a list without TOP3000
+@example(names=["top1000", "TOP3000"])
+@example(names=["top3000", "TOP1000", "TOP3000"])
+def test_a_universe_list_loads_only_with_top3000_first(base, names):
+    """Any universe list (any case, repeats, any order): unless TOP3000 comes first, nothing is synced and the snapshot
+    is refused, saying TOP3000 must come first. With it first, the universe every window takes its securities from is
+    synced, checked and fingerprinted: ``inputs`` are the full list's less the universes not given (ENG-309)."""
+    if "full" not in _FULL:
+        _FULL["full"] = load(base, universes=PROP_UNIVERSES)
+    full = _FULL["full"]
+    synced, real = [], FeatureStore.sync
+
+    def spy(self, universes=("TOP3000",)):  # on the class: load_snapshot syncs its own view of the store
+        synced.append(tuple(universes))
+        return real(self, universes)
+
+    wanted = tuple(dict.fromkeys(n.upper() for n in names))
+    try:
+        with pytest.MonkeyPatch.context() as mp:
+            mp.setattr(FeatureStore, "sync", spy)
+            got = load_snapshot("hist-test", FeatureStore(base), CONV, universes=names, field_map=FIELD_MAP,
+                                exclude=EXCLUDE)
+    except SnapshotError as e:
+        assert synced == [] and (not wanted or wanted[0] != "TOP3000")
+        assert ("no universe given" if not wanted else "TOP3000 must come first") in str(e)
+        return
+    assert wanted[0] == "TOP3000" and synced == [wanted]
+    assert got.universes == wanted and got.universe == "TOP3000"
+    assert got.inputs == {k: v for k, v in full.inputs.items()
+                          if not k.startswith("universe:") or k.removeprefix("universe:") in wanted}
+    assert got.fields == full.fields and got.selection == full.selection and got.holdout == full.holdout
+
+
+_OTHER_RULES = (UniverseRule(lookback=99), UniverseRule(metric="cap"), None)  # None: no recorded rule
+_EARLY = [date(y, m, 2) for y in (2010, 2011, 2012) for m in (3, 9)]  # calendar sessions before the warm-up
+
+
+@settings(max_examples=30, deadline=None, suppress_health_check=[HealthCheck.too_slow])
+@given(name=st.sampled_from(("top3000", "top1000", "top500")), year=st.integers(2010, 2025),
+       rule=st.sampled_from(_OTHER_RULES), early_calendar=st.booleans())
+@example(name="top1000", year=2010, rule=UniverseRule(lookback=99), early_calendar=True)  # the reported case
+@example(name="top3000", year=2013, rule=UniverseRule(lookback=99), early_calendar=True)  # the warm-up's year
+def test_the_universe_rule_is_checked_only_on_the_years_a_run_reads(base, snap, name, year, rule, early_calendar):
+    """One universe year file records another ranking rule, or none; the calendar may also start in 2010, before the
+    warm-up (from 2013-03-07). A year before the warm-up's or after the holdout's (2025): the snapshot loads with the
+    same fingerprints (the calendar's aside when it starts earlier), windows and selection run, and no holdout
+    problem. A year from the warm-up's through the selection's (2013-2023) refuses the snapshot; the holdout's (2024)
+    is a holdout problem only (ENG-309)."""
+    with tempfile.TemporaryDirectory() as tmp:
+        dst = shutil.copytree(base, Path(tmp) / "alphalab", copy_function=os.link)  # unlink before rewriting
+        d = dst / "universe" / name
+        meta = d / f"year={year}.meta.json"
+        if (d / f"year={year}.parquet").exists():  # a year the lake holds: only its recorded rule changes
+            meta.unlink(missing_ok=True)
+            if rule is not None:
+                meta.write_text(json.dumps({"rule": rule_meta(rule)}))
+        else:  # a year file the lake did not hold
+            put_universe(dst, name, [(date(year, 6, 1), s) for s in SECS[:2]], rule=rule)
+        if early_calendar:
+            (dst / "master" / "calendar.parquet").unlink()
+            write_calendar(dst, [*_EARLY, *CAL])
+        if 2013 <= year <= 2023:
+            with pytest.raises(ValueError, match=f"universe {name.upper()} year={year} "):
+                load(dst)
+            return
+        got = load(dst)
+        assert got.selection == snap.selection and got.holdout == snap.holdout
+
+        def drop_calendar(inputs):
+            return {k: v for k, v in inputs.items() if k != "calendar" or not early_calendar}
+
+        assert drop_calendar(got.inputs) == drop_calendar(snap.inputs)
+        assert drop_calendar(got.holdout_inputs) == drop_calendar(snap.holdout_inputs)
+        assert early_calendar or got.key() == snap.key()
+        if year == 2024:
+            assert len(got.holdout_problems) == 1 and f"universe {name.upper()} year=2024 " in got.holdout_problems[0]
+            return
+        assert got.holdout_problems == ()
+        assert got.simulate("rank(close)", universe_override="TOP500").weights.equals(
+            snap.simulate("rank(close)", universe_override="TOP500").weights)
+
+
+PUBLIC_PV1 = tuple(sorted(f for f in PV1_FIELDS if not f.startswith("_")))
+_STATUSES = (("replicated",), ("approximated",), ("brain_only",), ("unverified",))
+# field-map entries named like pv1 fields (public or internal): pv1 id -> (dataset, status)
+_PV1_ENTRIES = st.dictionaries(st.sampled_from(sorted(PV1_FIELDS)),
+                               st.tuples(st.sampled_from(("pv1", "fundamental6", "analyst4")),
+                                         st.sampled_from(_STATUSES)), max_size=8)
+
+
+@settings(max_examples=25, deadline=None, suppress_health_check=[HealthCheck.too_slow])
+@given(kept_out=st.sets(st.sampled_from(PUBLIC_PV1), min_size=1), gap=st.sampled_from((None, 2015, 2024)),
+       entries=_PV1_ENTRIES)
+@example(kept_out={"close"}, gap=None, entries={})
+@example(kept_out={"close"}, gap=None, entries={"close": ("pv1", ("brain_only",))})  # the reported case (ENG-439)
+@example(kept_out={"open"}, gap=None, entries={"close": ("pv1", ("replicated",)), "_vwap_all": ("pv1", ("replicated",)),
+                                               "volume": ("analyst4", ("approximated",))})
+@example(kept_out={"returns", "volume"}, gap=2024, entries={})
+@example(kept_out=set(PUBLIC_PV1), gap=2015, entries={})
+def test_excluded_pv1_fields_leave_the_search_but_stay_simulator_inputs(base, snap, kept_out, gap, entries):
+    """Any public pv1 fields excluded, each with its own reason: they leave the search fields, ``excluded`` gives
+    the reason and a candidate reading one is stopped. They stay simulator inputs: the selection fingerprints are as
+    before and so is a run of an expression that does not read them. The first of them losing a selection year (2015)
+    still refuses the snapshot, losing a holdout year (2024) is still a holdout problem. Field-map entries named like
+    pv1 fields, excluded or not, internal or public, of any dataset and status, change none of this: no reason is
+    replaced, no field is listed twice or made a search field (ENG-309, ENG-439)."""
+    exclude = {**EXCLUDE, **{f: f"kept out by hand ({f})" for f in kept_out}}
+    field_map = {**FIELD_MAP, **{f: spec(f, ds, status) for f, (ds, status) in entries.items()}}
+    victim = min(kept_out)
+    with tempfile.TemporaryDirectory() as tmp:
+        dst = shutil.copytree(base, Path(tmp) / "alphalab", copy_function=os.link)
+        for p in (dst / "features" / victim).glob(f"year={gap}.*") if gap else ():
+            p.unlink()
+
+        def reload():
+            return load_snapshot("hist-test", FeatureStore(dst), CONV, field_map=field_map, exclude=exclude)
+
+        if gap == 2015:
+            with pytest.raises(SnapshotError, match=f"pv1 field {victim} has no year file for 2015"):
+                reload()
+            return
+        got = reload()
+        assert got.fields == tuple(f for f in snap.fields if f not in kept_out)
+        assert dict(got.excluded) == {**snap.excluded, **{f: exclude[f] for f in kept_out}}
+        assert got.inputs == snap.inputs and got.key() == snap.key()
+        assert got.missing(f"rank({victim}) + rank(fnd_eps)") == {victim: exclude[victim]}
+        with pytest.raises(MissingFields, match=re.escape(f"{victim}: kept out by hand ({victim})")):
+            got.simulate(f"rank({victim})")
+        assert got.simulate("rank(fnd_eps)").weights.equals(snap.simulate("rank(fnd_eps)").weights)
+        if gap is None:
+            assert got.holdout_inputs == snap.holdout_inputs and got.holdout_problems == ()
+        elif victim == "returns":  # the holdout ends on the last session with returns
+            assert got.holdout is None and got.holdout_problems == (
+                "no returns on a session from 2024-01-01 to the calendar's end 2024-03-04",)
+        else:
+            assert got.holdout_problems == (f"pv1 field {victim} has no year file for 2024",)
 
 
 @settings(max_examples=32, deadline=None)
