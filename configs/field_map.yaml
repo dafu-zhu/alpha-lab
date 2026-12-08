@@ -13158,7 +13158,7 @@ fn_business_acq_ppne_q:
     table: q
     item: capxy
   status:
-  - unvalidated
+  - brain_only
 fn_business_combination_assets_aquired_goodwill_a:
   dataset: fundamental2
   kind: MATRIX
@@ -13188,7 +13188,7 @@ fn_business_combination_purchase_price_q:
     table: q
     item: aqcy
   status:
-  - unvalidated
+  - brain_only
 fn_comp_fair_value_assumptions_weighted_avg_vol_rate_a:
   dataset: fundamental2
   kind: MATRIX
@@ -13313,7 +13313,7 @@ fn_comp_options_exercisable_number_a:
     table: a
     item: optex
   status:
-  - unvalidated
+  - brain_only
 fn_comp_options_exercisable_number_q:
   dataset: fundamental2
   kind: MATRIX
@@ -13709,7 +13709,7 @@ fn_entity_common_stock_shares_out_a:
     table: a
     item: csho
   status:
-  - unvalidated
+  - approximated
 fn_entity_common_stock_shares_out_q:
   dataset: fundamental2
   kind: MATRIX
@@ -13833,7 +13833,7 @@ fn_income_taxes_paid_a:
   params:
     freq: a
   status:
-  - approximated
+  - brain_only
 fn_income_taxes_paid_q:
   dataset: fundamental2
   kind: MATRIX
@@ -13842,7 +13842,7 @@ fn_income_taxes_paid_q:
     table: q
     item: txpdy
   status:
-  - unvalidated
+  - brain_only
 fn_incremental_shares_attributable_to_share_based_payment_a:
   dataset: fundamental2
   kind: MATRIX
@@ -14077,7 +14077,7 @@ fn_op_lease_rent_exp_a:
     table: a
     item: xrent
   status:
-  - unvalidated
+  - brain_only
 fn_oth_comp_fair_value_a:
   dataset: fundamental2
   kind: MATRIX
@@ -14201,7 +14201,7 @@ fn_payments_to_acquire_businesses_net_of_cash_acquired_q:
     table: q
     item: aqcy
   status:
-  - unvalidated
+  - brain_only
 fn_ppne_gross_a:
   dataset: fundamental2
   kind: MATRIX
@@ -14250,7 +14250,7 @@ fn_proceeds_from_issuance_of_common_stock_q:
     table: q
     item: sstky
   status:
-  - unvalidated
+  - brain_only
 fn_proceeds_from_issuance_of_debt_a:
   dataset: fundamental2
   kind: MATRIX
@@ -14268,7 +14268,7 @@ fn_proceeds_from_issuance_of_debt_q:
     table: q
     item: dltisy
   status:
-  - unvalidated
+  - brain_only
 fn_proceeds_from_lt_debt_a:
   dataset: fundamental2
   kind: MATRIX
@@ -14285,7 +14285,7 @@ fn_proceeds_from_lt_debt_q:
     table: q
     item: dltisy
   status:
-  - unvalidated
+  - brain_only
 fn_proceeds_from_stock_options_exercised_a:
   dataset: fundamental2
   kind: MATRIX
@@ -14334,7 +14334,7 @@ fn_repayments_of_debt_q:
     table: q
     item: dltry
   status:
-  - unvalidated
+  - brain_only
 fn_repayments_of_lines_of_credit_a:
   dataset: fundamental2
   kind: MATRIX
@@ -14365,7 +14365,7 @@ fn_repayments_of_lt_debt_q:
     table: q
     item: dltry
   status:
-  - unvalidated
+  - brain_only
 fn_repurchased_shares_a:
   dataset: fundamental2
   kind: MATRIX
@@ -15324,7 +15324,7 @@ fnd2_q_ptoacqbnsesg:
     table: q
     item: aqcy
   status:
-  - unvalidated
+  - brain_only
 fnd2_q_seniornotes:
   dataset: fundamental2
   kind: MATRIX
@@ -25455,7 +25455,7 @@ mean_composite_sentiment_score:
     score: mean
     group: mean_composite_sentiment_score
   status:
-  - unvalidated
+  - brain_only
   - history_only
 mean_corporate_action_sentiment:
   dataset: news18
@@ -25465,7 +25465,7 @@ mean_corporate_action_sentiment:
     score: mean
     group: mean_corporate_action_sentiment
   status:
-  - unvalidated
+  - brain_only
   - history_only
 mean_earnings_evaluation_sentiment:
   dataset: news18
@@ -25475,7 +25475,7 @@ mean_earnings_evaluation_sentiment:
     score: mean
     group: mean_earnings_evaluation_sentiment
   status:
-  - unvalidated
+  - brain_only
   - history_only
 mean_editorial_commentary_sentiment:
   dataset: news18
@@ -25485,7 +25485,7 @@ mean_editorial_commentary_sentiment:
     score: mean
     group: mean_editorial_commentary_sentiment
   status:
-  - unvalidated
+  - brain_only
   - history_only
 mean_entity_relevance_score:
   dataset: news18
@@ -25495,7 +25495,7 @@ mean_entity_relevance_score:
     score: mean
     group: mean_entity_relevance_score
   status:
-  - unvalidated
+  - brain_only
   - history_only
 mean_equity_sentiment_score:
   dataset: news18
@@ -25505,7 +25505,7 @@ mean_equity_sentiment_score:
     score: mean
     group: mean_equity_sentiment_score
   status:
-  - unvalidated
+  - brain_only
   - history_only
 mean_event_novelty_score:
   dataset: news18
@@ -25522,7 +25522,7 @@ mean_event_sentiment_score:
     score: mean
     group: mean_event_sentiment_score
   status:
-  - unvalidated
+  - brain_only
   - history_only
 mean_merger_acquisition_sentiment:
   dataset: news18
@@ -25532,7 +25532,7 @@ mean_merger_acquisition_sentiment:
     score: mean
     group: mean_merger_acquisition_sentiment
   status:
-  - unvalidated
+  - brain_only
   - history_only
 mean_news_impact_projection:
   dataset: news18
@@ -25542,7 +25542,7 @@ mean_news_impact_projection:
     score: mean
     group: mean_news_impact_projection
   status:
-  - unvalidated
+  - brain_only
   - history_only
 merger_acquisition_sentiment:
   dataset: news18
@@ -25776,7 +25776,7 @@ rp_css_assets:
     score: css
     group: assets
   status:
-  - unvalidated
+  - brain_only
   - history_only
 rp_css_business:
   dataset: news18
@@ -25786,7 +25786,7 @@ rp_css_business:
     score: css
     group: business
   status:
-  - unvalidated
+  - brain_only
   - history_only
 rp_css_credit:
   dataset: news18
@@ -25796,7 +25796,7 @@ rp_css_credit:
     score: css
     group: credit
   status:
-  - unvalidated
+  - brain_only
   - history_only
 rp_css_credit_ratings:
   dataset: news18
@@ -25806,7 +25806,7 @@ rp_css_credit_ratings:
     score: css
     group: credit_ratings
   status:
-  - unvalidated
+  - brain_only
   - history_only
 rp_css_dividends:
   dataset: news18
@@ -25816,7 +25816,7 @@ rp_css_dividends:
     score: css
     group: dividends
   status:
-  - unvalidated
+  - brain_only
   - history_only
 rp_css_earnings:
   dataset: news18
@@ -25826,7 +25826,7 @@ rp_css_earnings:
     score: css
     group: earnings
   status:
-  - unvalidated
+  - brain_only
   - history_only
 rp_css_equity:
   dataset: news18
@@ -25836,7 +25836,7 @@ rp_css_equity:
     score: css
     group: equity
   status:
-  - unvalidated
+  - brain_only
   - history_only
 rp_css_insider:
   dataset: news18
@@ -25846,7 +25846,7 @@ rp_css_insider:
     score: css
     group: insider
   status:
-  - unvalidated
+  - brain_only
   - history_only
 rp_css_inverstor:
   dataset: news18
@@ -25856,7 +25856,7 @@ rp_css_inverstor:
     score: css
     group: inverstor
   status:
-  - unvalidated
+  - brain_only
   - history_only
 rp_css_labor:
   dataset: news18
@@ -25866,7 +25866,7 @@ rp_css_labor:
     score: css
     group: labor
   status:
-  - unvalidated
+  - brain_only
   - history_only
 rp_css_legal:
   dataset: news18
@@ -25876,7 +25876,7 @@ rp_css_legal:
     score: css
     group: legal
   status:
-  - unvalidated
+  - brain_only
   - history_only
 rp_css_marketing:
   dataset: news18
@@ -25886,7 +25886,7 @@ rp_css_marketing:
     score: css
     group: marketing
   status:
-  - unvalidated
+  - brain_only
   - history_only
 rp_css_mna:
   dataset: news18
@@ -25896,7 +25896,7 @@ rp_css_mna:
     score: css
     group: mna
   status:
-  - unvalidated
+  - brain_only
   - history_only
 rp_css_partner:
   dataset: news18
@@ -25906,7 +25906,7 @@ rp_css_partner:
     score: css
     group: partner
   status:
-  - unvalidated
+  - brain_only
   - history_only
 rp_css_price:
   dataset: news18
@@ -25916,7 +25916,7 @@ rp_css_price:
     score: css
     group: price
   status:
-  - unvalidated
+  - brain_only
   - history_only
 rp_css_product:
   dataset: news18
@@ -25926,7 +25926,7 @@ rp_css_product:
     score: css
     group: product
   status:
-  - unvalidated
+  - brain_only
   - history_only
 rp_css_ptg:
   dataset: news18
@@ -25936,7 +25936,7 @@ rp_css_ptg:
     score: css
     group: ptg
   status:
-  - unvalidated
+  - brain_only
   - history_only
 rp_css_ratings:
   dataset: news18
@@ -25946,7 +25946,7 @@ rp_css_ratings:
     score: css
     group: ratings
   status:
-  - unvalidated
+  - brain_only
   - history_only
 rp_css_revenue:
   dataset: news18
@@ -25956,7 +25956,7 @@ rp_css_revenue:
     score: css
     group: revenue
   status:
-  - unvalidated
+  - brain_only
   - history_only
 rp_css_society:
   dataset: news18
@@ -25966,7 +25966,7 @@ rp_css_society:
     score: css
     group: society
   status:
-  - unvalidated
+  - brain_only
   - history_only
 rp_css_technical:
   dataset: news18
@@ -25976,7 +25976,7 @@ rp_css_technical:
     score: css
     group: technical
   status:
-  - unvalidated
+  - brain_only
   - history_only
 rp_ess_assets:
   dataset: news18
@@ -25986,7 +25986,7 @@ rp_ess_assets:
     score: ess
     group: assets
   status:
-  - unvalidated
+  - brain_only
   - history_only
 rp_ess_business:
   dataset: news18
@@ -25996,7 +25996,7 @@ rp_ess_business:
     score: ess
     group: business
   status:
-  - unvalidated
+  - brain_only
   - history_only
 rp_ess_credit:
   dataset: news18
@@ -26006,7 +26006,7 @@ rp_ess_credit:
     score: ess
     group: credit
   status:
-  - unvalidated
+  - brain_only
   - history_only
 rp_ess_credit_ratings:
   dataset: news18
@@ -26016,7 +26016,7 @@ rp_ess_credit_ratings:
     score: ess
     group: credit_ratings
   status:
-  - unvalidated
+  - brain_only
   - history_only
 rp_ess_dividends:
   dataset: news18
@@ -26026,7 +26026,7 @@ rp_ess_dividends:
     score: ess
     group: dividends
   status:
-  - unvalidated
+  - brain_only
   - history_only
 rp_ess_earnings:
   dataset: news18
@@ -26036,7 +26036,7 @@ rp_ess_earnings:
     score: ess
     group: earnings
   status:
-  - unvalidated
+  - brain_only
   - history_only
 rp_ess_equity:
   dataset: news18
@@ -26046,7 +26046,7 @@ rp_ess_equity:
     score: ess
     group: equity
   status:
-  - unvalidated
+  - brain_only
   - history_only
 rp_ess_insider:
   dataset: news18
@@ -26056,7 +26056,7 @@ rp_ess_insider:
     score: ess
     group: insider
   status:
-  - unvalidated
+  - brain_only
   - history_only
 rp_ess_labor:
   dataset: news18
@@ -26066,7 +26066,7 @@ rp_ess_labor:
     score: ess
     group: labor
   status:
-  - unvalidated
+  - brain_only
   - history_only
 rp_ess_legal:
   dataset: news18
@@ -26076,7 +26076,7 @@ rp_ess_legal:
     score: ess
     group: legal
   status:
-  - unvalidated
+  - brain_only
   - history_only
 rp_ess_mna:
   dataset: news18
@@ -26086,7 +26086,7 @@ rp_ess_mna:
     score: ess
     group: mna
   status:
-  - unvalidated
+  - brain_only
   - history_only
 rp_ess_partner:
   dataset: news18
@@ -26096,7 +26096,7 @@ rp_ess_partner:
     score: ess
     group: partner
   status:
-  - unvalidated
+  - brain_only
   - history_only
 rp_ess_price:
   dataset: news18
@@ -26106,7 +26106,7 @@ rp_ess_price:
     score: ess
     group: price
   status:
-  - unvalidated
+  - brain_only
   - history_only
 rp_ess_product:
   dataset: news18
@@ -26116,7 +26116,7 @@ rp_ess_product:
     score: ess
     group: product
   status:
-  - unvalidated
+  - brain_only
   - history_only
 rp_ess_ptg:
   dataset: news18
@@ -26126,7 +26126,7 @@ rp_ess_ptg:
     score: ess
     group: ptg
   status:
-  - unvalidated
+  - brain_only
   - history_only
 rp_ess_ratings:
   dataset: news18
@@ -26136,7 +26136,7 @@ rp_ess_ratings:
     score: ess
     group: ratings
   status:
-  - unvalidated
+  - brain_only
   - history_only
 rp_ess_revenue:
   dataset: news18
@@ -26146,7 +26146,7 @@ rp_ess_revenue:
     score: ess
     group: revenue
   status:
-  - unvalidated
+  - brain_only
   - history_only
 rp_ess_society:
   dataset: news18
@@ -26156,7 +26156,7 @@ rp_ess_society:
     score: ess
     group: society
   status:
-  - unvalidated
+  - brain_only
   - history_only
 rp_ess_technical:
   dataset: news18
@@ -26166,7 +26166,7 @@ rp_ess_technical:
     score: ess
     group: technical
   status:
-  - unvalidated
+  - brain_only
   - history_only
 rp_nip_assets:
   dataset: news18
@@ -26176,7 +26176,7 @@ rp_nip_assets:
     score: nip
     group: assets
   status:
-  - unvalidated
+  - brain_only
   - history_only
 rp_nip_business:
   dataset: news18
@@ -26186,7 +26186,7 @@ rp_nip_business:
     score: nip
     group: business
   status:
-  - unvalidated
+  - brain_only
   - history_only
 rp_nip_credit:
   dataset: news18
@@ -26196,7 +26196,7 @@ rp_nip_credit:
     score: nip
     group: credit
   status:
-  - unvalidated
+  - brain_only
   - history_only
 rp_nip_credit_ratings:
   dataset: news18
@@ -26206,7 +26206,7 @@ rp_nip_credit_ratings:
     score: nip
     group: credit_ratings
   status:
-  - unvalidated
+  - brain_only
   - history_only
 rp_nip_dividends:
   dataset: news18
@@ -26216,7 +26216,7 @@ rp_nip_dividends:
     score: nip
     group: dividends
   status:
-  - unvalidated
+  - brain_only
   - history_only
 rp_nip_earnings:
   dataset: news18
@@ -26226,7 +26226,7 @@ rp_nip_earnings:
     score: nip
     group: earnings
   status:
-  - unvalidated
+  - brain_only
   - history_only
 rp_nip_equity:
   dataset: news18
@@ -26236,7 +26236,7 @@ rp_nip_equity:
     score: nip
     group: equity
   status:
-  - unvalidated
+  - brain_only
   - history_only
 rp_nip_insider:
   dataset: news18
@@ -26246,7 +26246,7 @@ rp_nip_insider:
     score: nip
     group: insider
   status:
-  - unvalidated
+  - brain_only
   - history_only
 rp_nip_inverstor:
   dataset: news18
@@ -26256,7 +26256,7 @@ rp_nip_inverstor:
     score: nip
     group: inverstor
   status:
-  - unvalidated
+  - brain_only
   - history_only
 rp_nip_labor:
   dataset: news18
@@ -26266,7 +26266,7 @@ rp_nip_labor:
     score: nip
     group: labor
   status:
-  - unvalidated
+  - brain_only
   - history_only
 rp_nip_legal:
   dataset: news18
@@ -26276,7 +26276,7 @@ rp_nip_legal:
     score: nip
     group: legal
   status:
-  - unvalidated
+  - brain_only
   - history_only
 rp_nip_marketing:
   dataset: news18
@@ -26286,7 +26286,7 @@ rp_nip_marketing:
     score: nip
     group: marketing
   status:
-  - unvalidated
+  - brain_only
   - history_only
 rp_nip_mna:
   dataset: news18
@@ -26296,7 +26296,7 @@ rp_nip_mna:
     score: nip
     group: mna
   status:
-  - unvalidated
+  - brain_only
   - history_only
 rp_nip_partner:
   dataset: news18
@@ -26306,7 +26306,7 @@ rp_nip_partner:
     score: nip
     group: partner
   status:
-  - unvalidated
+  - brain_only
   - history_only
 rp_nip_price:
   dataset: news18
@@ -26316,7 +26316,7 @@ rp_nip_price:
     score: nip
     group: price
   status:
-  - unvalidated
+  - brain_only
   - history_only
 rp_nip_product:
   dataset: news18
@@ -26326,7 +26326,7 @@ rp_nip_product:
     score: nip
     group: product
   status:
-  - unvalidated
+  - brain_only
   - history_only
 rp_nip_ptg:
   dataset: news18
@@ -26336,7 +26336,7 @@ rp_nip_ptg:
     score: nip
     group: ptg
   status:
-  - unvalidated
+  - brain_only
   - history_only
 rp_nip_ratings:
   dataset: news18
@@ -26346,7 +26346,7 @@ rp_nip_ratings:
     score: nip
     group: ratings
   status:
-  - unvalidated
+  - brain_only
   - history_only
 rp_nip_revenue:
   dataset: news18
@@ -26356,7 +26356,7 @@ rp_nip_revenue:
     score: nip
     group: revenue
   status:
-  - unvalidated
+  - brain_only
   - history_only
 rp_nip_society:
   dataset: news18
@@ -26366,7 +26366,7 @@ rp_nip_society:
     score: nip
     group: society
   status:
-  - unvalidated
+  - brain_only
   - history_only
 rp_nip_technical:
   dataset: news18
@@ -26376,7 +26376,7 @@ rp_nip_technical:
     score: nip
     group: technical
   status:
-  - unvalidated
+  - brain_only
   - history_only
 story_event_record_count:
   dataset: news18
@@ -26683,87 +26683,111 @@ implied_volatility_mean_90:
 implied_volatility_mean_skew_10:
   dataset: option8
   kind: MATRIX
-  family: brain_only
-  params: {}
+  family: option_skew
+  params:
+    tenor: 10
   status:
-  - brain_only
+  - unvalidated
+  - history_only
 implied_volatility_mean_skew_1080:
   dataset: option8
   kind: MATRIX
-  family: brain_only
-  params: {}
+  family: option_skew
+  params:
+    tenor: 1080
   status:
-  - brain_only
+  - unvalidated
+  - history_only
 implied_volatility_mean_skew_120:
   dataset: option8
   kind: MATRIX
-  family: brain_only
-  params: {}
+  family: option_skew
+  params:
+    tenor: 120
   status:
-  - brain_only
+  - unvalidated
+  - history_only
 implied_volatility_mean_skew_150:
   dataset: option8
   kind: MATRIX
-  family: brain_only
-  params: {}
+  family: option_skew
+  params:
+    tenor: 150
   status:
-  - brain_only
+  - unvalidated
+  - history_only
 implied_volatility_mean_skew_180:
   dataset: option8
   kind: MATRIX
-  family: brain_only
-  params: {}
+  family: option_skew
+  params:
+    tenor: 180
   status:
-  - brain_only
+  - unvalidated
+  - history_only
 implied_volatility_mean_skew_20:
   dataset: option8
   kind: MATRIX
-  family: brain_only
-  params: {}
+  family: option_skew
+  params:
+    tenor: 20
   status:
-  - brain_only
+  - unvalidated
+  - history_only
 implied_volatility_mean_skew_270:
   dataset: option8
   kind: MATRIX
-  family: brain_only
-  params: {}
+  family: option_skew
+  params:
+    tenor: 270
   status:
-  - brain_only
+  - unvalidated
+  - history_only
 implied_volatility_mean_skew_30:
   dataset: option8
   kind: MATRIX
-  family: brain_only
-  params: {}
+  family: option_skew
+  params:
+    tenor: 30
   status:
-  - brain_only
+  - unvalidated
+  - history_only
 implied_volatility_mean_skew_360:
   dataset: option8
   kind: MATRIX
-  family: brain_only
-  params: {}
+  family: option_skew
+  params:
+    tenor: 360
   status:
-  - brain_only
+  - unvalidated
+  - history_only
 implied_volatility_mean_skew_60:
   dataset: option8
   kind: MATRIX
-  family: brain_only
-  params: {}
+  family: option_skew
+  params:
+    tenor: 60
   status:
-  - brain_only
+  - unvalidated
+  - history_only
 implied_volatility_mean_skew_720:
   dataset: option8
   kind: MATRIX
-  family: brain_only
-  params: {}
+  family: option_skew
+  params:
+    tenor: 720
   status:
-  - brain_only
+  - unvalidated
+  - history_only
 implied_volatility_mean_skew_90:
   dataset: option8
   kind: MATRIX
-  family: brain_only
-  params: {}
+  family: option_skew
+  params:
+    tenor: 90
   status:
-  - brain_only
+  - unvalidated
+  - history_only
 implied_volatility_put_10:
   dataset: option8
   kind: MATRIX
