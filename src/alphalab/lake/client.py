@@ -51,6 +51,13 @@ class InputChanged(RuntimeError):
     """A lake object changed between identifying it and reading it."""
 
 
+def _replaced(exc: ClientError) -> bool:
+    """A conditional GET refused because the object is no longer the version asked for (or is gone)."""
+    code = exc.response.get("Error", {}).get("Code")
+    status = exc.response.get("ResponseMetadata", {}).get("HTTPStatusCode")
+    return code in ("PreconditionFailed", "412", "NoSuchKey", "404") or status in (404, 412)
+
+
 def _read_etag(path: Path) -> bytes | None:
     try:
         return _sidecar(path).read_bytes()
@@ -236,9 +243,17 @@ class LakeClient:
                 return None
             raise
 
-    def get_range(self, key: str, start: int, end: int) -> bytes:
-        """Bytes ``[start, end)`` of ``key``, one ranged GET (to read only some columns of a Parquet file)."""
-        return self._s3.get_object(Bucket=self.bucket, Key=key, Range=f"bytes={start}-{end - 1}")["Body"].read()
+    def get_range(self, key: str, start: int, end: int, etag: str) -> bytes:
+        """Bytes ``[start, end)`` of the version of ``key`` listed with ``etag``: one ranged GET that fails with
+        ``InputChanged`` once the object has been replaced, so ranges read in parallel never mix two versions."""
+        try:
+            obj = self._s3.get_object(Bucket=self.bucket, Key=key, Range=f"bytes={start}-{end - 1}",
+                                      IfMatch=f'"{etag}"')
+        except ClientError as exc:
+            if _replaced(exc):
+                raise InputChanged(f"{key} changed after it was listed with ETag {etag}") from exc
+            raise
+        return obj["Body"].read()
 
     def read_json(self, key: str) -> dict | None:
         data = self.get_bytes(key)
@@ -327,9 +342,7 @@ class LakeClient:
         try:
             obj = self._s3.get_object(Bucket=self.bucket, Key=info.key, IfMatch=f'"{info.etag}"')
         except ClientError as exc:
-            code = exc.response.get("Error", {}).get("Code")
-            status = exc.response.get("ResponseMetadata", {}).get("HTTPStatusCode")
-            if code in ("PreconditionFailed", "412", "NoSuchKey", "404") or status in (404, 412):
+            if _replaced(exc):
                 raise InputChanged(f"{info.key} changed after it was listed with ETag {info.etag}") from exc
             raise
 

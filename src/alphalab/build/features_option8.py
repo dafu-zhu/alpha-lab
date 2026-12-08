@@ -191,9 +191,10 @@ def _strike_rows(opt: pl.DataFrame, spot: pl.DataFrame, gkeys: list[str]) -> tup
                     (k / 1000).alias("strike"), "impl_volatility"))
     x = base.join(spot.lazy(), on=["secid", "date"], how="inner").collect()
     day, dte = pl.col("date").cast(pl.Int64), (pl.col("exdate") - pl.col("date")).dt.total_days()
+    # every key non-null and in range (a null would make the packed column float64 and merge keys above 2^53)
     fits = x.select(((pl.col("secid") >= 0) & (pl.col("secid") < 2 ** 33) & (day >= 0) & (day < 2 ** 16)
-                     & (dte < 2 ** 12) & pl.col("cp_flag").is_in(["C", "P"])).all()).item()
-    if fits:
+                     & (dte < 2 ** 12) & pl.col("cp_flag").is_in(["C", "P"])).all(ignore_nulls=False)).item()
+    if fits is True:
         packed = ((pl.col("secid") * 2 ** 16 + day) * 2 ** 12 + dte) * 2 + (pl.col("cp_flag") == "P").cast(pl.Int64)
         x = x.with_columns(packed.alias("_g")).sort("_g", "strike")
         g, kk = x["_g"].to_numpy(), x["strike"].to_numpy()
@@ -230,26 +231,39 @@ def skew_brackets(opt: pl.DataFrame, spot: pl.DataFrame, moneyness: tuple[float,
     return _pooled(pl.concat(parts))
 
 
+def _pick(lazy: pl.LazyFrame) -> pl.LazyFrame:
+    """The original pooled pick (main before ENG-516): per bracket key the nearest strike, ``iv`` = sum(iv * n) /
+    sum(n) over the rows with that strike. Kept for the keys whose strike sits in several slices: the published
+    values were summed this way, and polars' float sum depends on how the reduction runs, not only on the values."""
+    order = pl.when(pl.col("side") == "lo").then(-pl.col("strike")).otherwise(pl.col("strike"))
+    hit = pl.col("_ord") == pl.col("_ord").min()
+    return (lazy.with_columns(order.alias("_ord")).group_by(_BKEYS)
+            .agg(pl.col("strike").filter(hit).first(),
+                 (pl.col("iv").filter(hit) * pl.col("n").filter(hit)).sum().alias("_sum"),
+                 pl.col("n").filter(hit).sum())
+            .select(*_BKEYS, "strike", (pl.col("_sum") / pl.col("n")).alias("iv"), "n"))
+
+
 def combine_brackets(parts: pl.DataFrame) -> pl.DataFrame:
     """Merge ``skew_brackets`` outputs of several slices (a contract set split across files) into one: per bracket key
     the strike nearest the target (the highest ``lo`` strike, the lowest ``hi`` strike), its quotes pooled by count
     over every slice that has that strike, so a strike's quotes split across slices weigh by count, not by which
-    slice won."""
+    slice won.
+
+    Fast path: a stable sort puts each key's nearest strike first; a key whose nearest strike comes from one slice
+    takes that row. The few keys whose nearest strike sits in several slices go through ``_pick`` with all their
+    rows, in their original order, so their pooled sums are the original ones bit for bit."""
     order = pl.when(pl.col("side") == "lo").then(-pl.col("strike")).otherwise(pl.col("strike"))
-    x, starts, run = _run_starts(parts.lazy().with_columns(order.alias("_ord"))
+    x, starts, run = _run_starts(parts.lazy().with_row_index("_i").with_columns(order.alias("_ord"))
                                  .sort(*_BKEYS, "_ord", maintain_order=True), _BKEYS)
     ordv = x["_ord"].to_numpy()
     hit = ordv == ordv[starts][run] if len(starts) else np.zeros(0, bool)  # the nearest strike, in every slice
-    x = x.drop("_ord")
-    rows, hrun = x.filter(pl.Series(hit)), run[hit]
-    several = np.bincount(hrun, minlength=len(starts))[hrun] > 1  # a strike quoted in several slices: pool them
-    one = _pooled(rows.filter(pl.Series(~several)))
+    several = np.bincount(run[hit], minlength=len(starts))[run] > 1  # every row of a key that needs pooling
+    one = _pooled(x.filter(pl.Series(hit & ~several)).drop("_i", "_ord"))
     if not several.any():
         return one
-    pooled = (rows.filter(pl.Series(several)).group_by(_BKEYS, maintain_order=True)  # in slice order, as before
-              .agg(pl.col("strike").first(), (pl.col("iv") * pl.col("n")).sum().alias("_sum"), pl.col("n").sum())
-              .select(*_BKEYS, "strike", (pl.col("_sum") / pl.col("n")).alias("iv"), "n"))
-    return pl.concat([one, pooled])
+    rows = parts[np.sort(x["_i"].to_numpy()[several])]  # those keys' rows, in the input order
+    return pl.concat([one, _pick(rows.lazy()).collect()])
 
 
 def skew_fields(brackets: pl.DataFrame, spot: pl.DataFrame, tenors: tuple[int, ...] = IV_TENORS,
@@ -370,14 +384,16 @@ def hv_fields(dates: list[dt.date], ret: np.ndarray, high: np.ndarray, low: np.n
 _FETCH_STREAMS = 4  # ranged GETs per part at once: one S3 stream gives the server about 155 MB/s, four about 400
 
 
-def fetch_parallel(client: LakeClient, key: str, size: int, streams: int = _FETCH_STREAMS) -> bytes:
-    """The ``size`` bytes of ``key`` as ``streams`` contiguous ranged GETs in parallel, joined in order."""
+def fetch_parallel(client: LakeClient, key: str, size: int, etag: str, streams: int = _FETCH_STREAMS) -> bytes:
+    """The ``size`` bytes of the version of ``key`` listed with ``etag``, as ``streams`` contiguous ranged GETs in
+    parallel, joined in order. Every GET is pinned to that ETag, so an object replaced mid-read raises
+    ``InputChanged`` instead of joining ranges of two versions (even two of the same size)."""
     edges = [size * i // streams for i in range(streams + 1)]
     spans = [(a, b) for a, b in zip(edges, edges[1:]) if b > a]
-    if len(spans) <= 1:
-        return client.get_bytes(key)
+    if not spans:  # an empty object: nothing to read
+        return b""
     with ThreadPoolExecutor(len(spans)) as ex:
-        chunks = list(ex.map(lambda ab: client.get_range(key, *ab), spans))
+        chunks = list(ex.map(lambda ab: client.get_range(key, *ab, etag), spans))
     data = b"".join(chunks)
     if len(data) != size:
         raise ValueError(f"{key}: read {len(data)} bytes, listed {size} (changed during the read?)")
@@ -423,7 +439,7 @@ def skew_year(client: LakeClient, year: int, id_map: pl.DataFrame, tenors: tuple
 
         # the next ``workers`` parts download while the current ones compute
         def read(k) -> pl.DataFrame:
-            return pl.read_parquet(io.BytesIO(fetch_parallel(client, k.key, k.size)), columns=SLIM_COLUMNS)
+            return pl.read_parquet(io.BytesIO(fetch_parallel(client, k.key, k.size, k.etag)), columns=SLIM_COLUMNS)
 
         ahead = [fetch.submit(read, k) for k in parts[:workers]]
         with ThreadPoolExecutor(workers) as ex:

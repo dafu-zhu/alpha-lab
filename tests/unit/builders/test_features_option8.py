@@ -252,8 +252,8 @@ def test_a_part_cut_into_row_slices_gives_the_whole_part_brackets():
 
 
 class _Key:
-    def __init__(self, key: str, size: int):
-        self.key, self.size = key, size
+    def __init__(self, key: str, size: int, etag: str):
+        self.key, self.size, self.etag = key, size, etag
 
 
 class _BytesLake:
@@ -268,12 +268,13 @@ class _BytesLake:
             self.blobs[k] = buf.getvalue()
 
     def list_keys(self, prefix: str) -> list[_Key]:
-        return [_Key(k, len(self.blobs[k])) for k in sorted(self.blobs) if k.startswith(prefix)]
+        return [_Key(k, len(self.blobs[k]), f"v-{k}") for k in sorted(self.blobs) if k.startswith(prefix)]
 
     def get_bytes(self, key: str) -> bytes:
         return self.blobs[key]
 
-    def get_range(self, key: str, start: int, end: int) -> bytes:
+    def get_range(self, key: str, start: int, end: int, etag: str) -> bytes:
+        assert etag == f"v-{key}"  # every ranged read is pinned to the listed version
         self.ranges.append((key, start, end))
         return self.blobs[key][start:end]
 
