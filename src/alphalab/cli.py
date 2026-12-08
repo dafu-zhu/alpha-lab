@@ -16,6 +16,7 @@ Commands:
     alab build features         Build BRAIN pv1 wide features (--dataset pv1|fundamental6 (+ its VECTOR fields)|fundamental2|analyst4|model51|option8|option9|news18|pv13 [--years 2009-2026]; option8: [--workers 1 --skew-buckets 64 --skew-chunk-rows 1000000]), upload to alphalab/features/
     alab pool add|today|show|record  Private factor pool: evaluate and admit, daily BRAIN-UI export, inspect, record feedback
     alab search run             One budgeted alpha search on the historical snapshot: generate, screen, revise, freeze the shortlist (--run-id R --snapshot S --hypotheses F|--binding F --budget N --trial-cap K, or --run-id R --resume); exit 3 stopped, 130 interrupted
+    alab search report          Private report of a finished run: measure its shortlist on the holdout, write report.md/.json beside its records (--run-id R [--out DIR] [--no-measure])
     alab sim calibrate         Grid-search simulator conventions against BRAIN ([--grid-size smoke] [--dry-run] [--resume]); exit 1 on FAIL
     alab sim alpha101           Simulate the 101 Formulaic Alphas, write/upload alphalab/reports/alpha101_baseline_<date>.parquet ([--smoke]); exit 1 unless all run and trade
 """
@@ -488,6 +489,18 @@ def _cmd_search_run(args) -> int:
     return search_cli.cmd_run(args)
 
 
+def _configure_search_report(parser) -> None:
+    from alphalab.search import cli as search_cli
+
+    search_cli.configure_report(parser)
+
+
+def _cmd_search_report(args) -> int:
+    from alphalab.search import cli as search_cli
+
+    return search_cli.cmd_report(args)
+
+
 def _configure_cache_prune(parser) -> None:
     parser.add_argument("--max-gb", type=float, default=None,
                         help="Cache cap in GB (default ALPHALAB_CACHE_GB or 20)")
@@ -542,6 +555,8 @@ SUBCOMMANDS = {
     "search": {
         "run": ("Run a budgeted alpha search and freeze its shortlist (or resume one)", _cmd_search_run,
                 _configure_search_run),
+        "report": ("Measure a finished run's shortlist on the holdout and write its private report",
+                   _cmd_search_report, _configure_search_report),
     },
 }
 

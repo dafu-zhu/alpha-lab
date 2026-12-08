@@ -21,7 +21,17 @@ A real run loads the TOP3000 snapshot over the selection window (several GB), so
 8: ``systemd-run --user --unit=al-job-search-<run> -p Nice=10 -p MemoryMax=3G --collect ...``), and the provider CLIs
 it calls must be signed in where it runs.
 
-PRIVATE: the output lists expressions and field ids; it goes to the terminal only.
+``alab search report``: the private report of a finished run (``alphalab.search.report``). It first runs the held-out
+step (``holdout.measure``: each frozen shortlist entry on the snapshot's holdout, recorded in the factor pool) for the
+entries not measured yet, unless ``--no-measure``; that needs the run's snapshot (``open_snapshot`` with the inputs
+the run recorded) and the pool (``--pool-root``, default the lake mirror's), so for a real run it is a server job too
+when anything is left to measure. Then it writes ``report.md`` and ``report.json`` to ``--out`` (default: the run's
+records folder), refused inside a git checkout. Exit status: 0 written; 1 refused (no such run, a run not finished,
+a changed snapshot, an output folder in a git checkout, a selection rerun that does not reproduce its frozen screen);
+130 interrupted (the held-out outcomes recorded so far are kept: the same command finishes the report).
+
+PRIVATE: the output lists expressions and field ids; it goes to the terminal only. The report's terminal summary
+lists neither.
 """
 from __future__ import annotations
 
@@ -329,6 +339,17 @@ def _interrupted(args: argparse.Namespace, state: RunState | None, resume: str) 
     return EXIT_INTERRUPTED
 
 
+def configure_report(p: argparse.ArgumentParser) -> None:
+    p.add_argument("--run-id", required=True, help="The finished run to report on")
+    p.add_argument("--runs-root", type=Path, help="Run records folder (default <lake mirror>/alphalab/search/runs)")
+    p.add_argument("--pool-root", type=Path, help="Factor pool folder (default <lake mirror>/alphalab/pool)")
+    p.add_argument("--out", type=Path,
+                   help="PRIVATE folder for report.md and report.json (default: the run's records folder); refused "
+                        "inside a git checkout")
+    p.add_argument("--no-measure", action="store_true",
+                   help="Report what is recorded; leave shortlist entries without a held-out result unmeasured")
+
+
 def cmd_run(args: argparse.Namespace) -> int:
     resume = resume_command(args)
     with _sigterm_as_interrupt():  # from the start: an interruption is reported by what the records hold
@@ -360,4 +381,43 @@ def cmd_run(args: argparse.Namespace) -> int:
         when = f" (a provider is expected back at {outcome.reopens_at.isoformat()})" if outcome.reopens_at else ""
         _out(f"stopped: {outcome.reason}{when}. Resume with: {resume}")
         return EXIT_STOPPED
+    return 0
+
+
+def cmd_report(args: argparse.Namespace) -> int:
+    from alphalab.search import report
+    from alphalab.search.holdout import freeze, measure
+
+    with _sigterm_as_interrupt():
+        try:
+            # read without reopening: reopening a run that is not finished would mark it running
+            status = RunState.recorded_status(args.run_id, args.runs_root)
+            if status != "finished":
+                raise RunStateError(f"run {args.run_id} is {status}; finish it first with alab search run --run-id "
+                                    f"{args.run_id} --resume")
+            state = RunState.resume(args.run_id, args.runs_root)
+            out = report.private_folder(args.out if args.out is not None else state.path.parent)
+            frozen = freeze(state)  # the shortlist the search froze (a run closed without one freezes it now)
+            missing = [k for k in frozen.keys if k not in state.holdout()]
+            pool = None
+            if missing and not args.no_measure:
+                snap = state.config.snapshot
+                snapshot = open_snapshot(snap.snapshot_id, expect=dict(snap.inputs))
+                pool = open_pool(args.pool_root)
+                _out(f"measuring {len(missing)} shortlist entr{'y' if len(missing) == 1 else 'ies'} on the holdout")
+                measure(state, snapshot, pool)
+            elif state.holdout():
+                pool = open_pool(args.pool_root)
+            rec = report.build(state, pool)
+            md, js = report.write(out, rec)
+        except KeyboardInterrupt:
+            _out(f"interrupted: the held-out outcomes recorded so far are kept and none is measured twice; run the "
+                 f"same command again to finish the report of run {args.run_id}")
+            return EXIT_INTERRUPTED
+        except (ValueError, KeyError, FileNotFoundError, RunStateError, SnapshotError) as e:
+            _out(f"refused: {e}")
+            return EXIT_REFUSED
+    for line in report.summary_lines(rec):
+        _out(line)
+    _out(f"report written (PRIVATE): {md} and {js.name}")
     return 0

@@ -437,10 +437,10 @@ class RunState:
         state._init(bodies)
         return state
 
-    @classmethod
-    def resume(cls, run_id: str, root: Path | str | None = None, *, client: Any = None) -> RunState:
-        """Reopen the run ``run_id`` under ``root`` (default as in ``open``) with the configuration it recorded.
-        Raises ``FileNotFoundError`` when the folder holds no run records."""
+    @staticmethod
+    def _recorded(run_id: str, root: Path | str | None, client: Any) -> tuple[Path, sqlite3.Row]:
+        """The runs root and the ``run`` row of run ``run_id``, read without writing anything (default root as in
+        ``open``). Raises ``FileNotFoundError`` when the folder holds no run records."""
         _check_id("run_id", run_id)
         if root is None:
             if client is None:
@@ -451,10 +451,24 @@ class RunState:
         if not db.is_file():
             raise FileNotFoundError(f"no run {run_id} under {root}")
         with closing(sqlite3.connect(f"{db.resolve().as_uri()}?mode=ro", uri=True)) as c:
-            row = c.execute("SELECT config FROM run").fetchone()
+            c.row_factory = sqlite3.Row
+            row = c.execute("SELECT config, status FROM run").fetchone()
         if row is None:
             raise FileNotFoundError(f"run {run_id} under {root} has no configuration")
-        return cls.open(RunConfig.from_dict(json.loads(row[0])), root)
+        return Path(root), row
+
+    @classmethod
+    def resume(cls, run_id: str, root: Path | str | None = None, *, client: Any = None) -> RunState:
+        """Reopen the run ``run_id`` under ``root`` (default as in ``open``) with the configuration it recorded.
+        Raises ``FileNotFoundError`` when the folder holds no run records."""
+        root, row = cls._recorded(run_id, root, client)
+        return cls.open(RunConfig.from_dict(json.loads(row["config"])), root)
+
+    @classmethod
+    def recorded_status(cls, run_id: str, root: Path | str | None = None, *, client: Any = None) -> str:
+        """The status run ``run_id`` under ``root`` recorded, read without reopening it (``resume`` marks a run that
+        is not finished running again). Raises ``FileNotFoundError`` when the folder holds no run records."""
+        return cls._recorded(run_id, root, client)[1]["status"]
 
     # -- storage -----------------------------------------------------------------------------------------------
 
@@ -873,6 +887,17 @@ class RunState:
     @property
     def resumes(self) -> int:
         return self._run_row()["resumes"]
+
+    @property
+    def created_at(self) -> str:
+        """When the run was created (ISO-8601 UTC)."""
+        return self._run_row()["created_at"]
+
+    @property
+    def updated_at(self) -> str:
+        """When its status last changed (ISO-8601 UTC); for a finished run, when it finished (nothing changes the
+        status of a finished run)."""
+        return self._run_row()["updated_at"]
 
     @property
     def spent(self) -> int:

@@ -4,7 +4,8 @@
 sub-universes, OS 2024-01-01..latest session), the consultant checks with correlation against the pool, then stores
 the candidate and runs admission. ``today`` ranks pooled entries; OS is never part of the score. Every pool metric
 is in-window (``metrics(..., extended=False)``): unlike BRAIN's IS totals, the IS numbers do not include the first
-OS session.
+OS session. ``format_entry`` writes a number that is not finite as ``n/a``, and an OS without sessions (an entry whose
+held-out run did not run, ``alphalab.search.holdout``) as ``no held-out run``.
 """
 from __future__ import annotations
 
@@ -17,7 +18,7 @@ from alphalab.brain.pool.admission import DEFAULT_AGAINST, admit, correlation_ch
 from alphalab.brain.pool.registry import Pool, PoolEntry
 from alphalab.sim.engine import simulate
 from alphalab.sim.expr import referenced_fields
-from alphalab.sim.metrics import metrics, pct
+from alphalab.sim.metrics import Metrics, metrics, pct
 from alphalab.sim.settings import SimSettings
 
 IS_START, IS_END, OS_START = "2014-01-01", "2023-12-31", "2024-01-01"
@@ -49,19 +50,36 @@ def today(pool: Pool, n: int = 5) -> list[PoolEntry]:
     return [e for _, e in ranked[:n]]
 
 
+def fmt(x: float | None, spec: str = ".2f") -> str:
+    """``x`` formatted with ``spec``; ``n/a`` when it is None or not finite."""
+    return format(x, spec) if x is not None and math.isfinite(x) else "n/a"
+
+
+def fmt_pct(x: float | None) -> str:
+    """A fraction as a percentage with one decimal; ``n/a`` when it is None or not finite."""
+    return "n/a" if x is None or not math.isfinite(pct(x)) else f"{pct(x):.1f}%"
+
+
+def os_line(o: Metrics) -> str:
+    """The OS line of ``format_entry``: Sharpe, turnover and returns, or ``no held-out run`` without sessions."""
+    if o.days <= 0:
+        return "Local OS 2024–: no held-out run"
+    return f"Local OS 2024–: Sharpe {fmt(o.sharpe)} | Turnover {fmt_pct(o.turnover)} | Returns {fmt_pct(o.returns)}"
+
+
 def format_entry(e: PoolEntry, max_corr_submitted: float | None = None) -> str:
-    i, o = e.is_metrics, e.os_metrics
-    corr = f"{e.max_corr:.2f} ({e.max_corr_id})" if e.max_corr is not None else "n/a"
+    i = e.is_metrics
+    corr = f"{fmt(e.max_corr)} ({e.max_corr_id})" if e.max_corr is not None else "n/a"
     return "\n".join([
-        f"{e.pool_id}  score {score(e, max_corr_submitted):.2f}",
+        f"{e.pool_id}  score {fmt(score(e, max_corr_submitted))}",
         "Expression:",
         e.expression,
         "Settings:",
         e.settings.ui_block(),
         f"Why: {e.rationale}",
-        f"Local IS 2014–2023: Sharpe {i.sharpe:.2f} | Fitness {i.fitness:.2f} | Turnover {pct(i.turnover):.1f}% | "
-        f"Returns {pct(i.returns):.1f}% | Drawdown {pct(i.drawdown):.1f}% | Max corr {corr}",
-        f"Local OS 2024–: Sharpe {o.sharpe:.2f} | Returns {pct(o.returns):.1f}%",
+        f"Local IS 2014–2023: Sharpe {fmt(i.sharpe)} | Fitness {fmt(i.fitness)} | Turnover {fmt_pct(i.turnover)} | "
+        f"Returns {fmt_pct(i.returns)} | Drawdown {fmt_pct(i.drawdown)} | Max corr {corr}",
+        os_line(e.os_metrics),
     ])
 
 
