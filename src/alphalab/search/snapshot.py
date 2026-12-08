@@ -63,6 +63,7 @@ import numpy as np
 
 from alphalab.build.features_pv1 import FIELDS as PV1_FIELDS
 from alphalab.fields.field_map import FieldSpec, load_field_map
+from alphalab.search.run_state import SnapshotRef
 from alphalab.sim.engine import WARMUP_SESSIONS, SimResult, simulate
 from alphalab.sim.expr import variable_names
 from alphalab.sim.settings import Conventions, SimSettings
@@ -183,6 +184,10 @@ class SearchSnapshot:
     def key(self) -> str:
         """Identifies what selection runs read: the id and ``inputs`` (no post-2023 change alters it)."""
         return _sha1(self.to_dict())
+
+    def ref(self) -> SnapshotRef:
+        """The snapshot reference a search run records (``RunConfig.snapshot``): the id and ``inputs``."""
+        return SnapshotRef.from_dict(self.to_dict())
 
     def holdout_key(self) -> str:
         """Identifies what holdout runs read: the id and ``holdout_inputs``."""

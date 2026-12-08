@@ -13,7 +13,7 @@ from dataclasses import replace
 from datetime import date
 
 from alphalab.brain.checks import CheckReport, CorrResult, load_config, run_checks
-from alphalab.brain.pool.admission import DEFAULT_AGAINST, admit, correlation_check
+from alphalab.brain.pool.admission import DEFAULT_AGAINST, admit, correlation_check, pool_pnls
 from alphalab.brain.pool.registry import Pool, PoolEntry
 from alphalab.sim.engine import simulate
 from alphalab.sim.expr import referenced_fields
@@ -25,17 +25,21 @@ SUB_UNIVERSES = ("TOP1000", "TOP500")
 SEPARATOR = "-" * 60
 
 
-def score(e: PoolEntry, max_corr_submitted: float | None) -> float:
-    m = e.is_metrics
-    return ((m.sharpe - 1.58) / 1.58 + (m.fitness - 1.0) - 0.05 * math.log(1 + e.trial_count)
+def score_of(sharpe: float, fitness: float, trial_count: int, max_corr_submitted: float | None) -> float:
+    """The pool score of IS ``sharpe`` and ``fitness``, penalized by the trials made and by the max correlation to
+    submitted alphas (None: nothing to compare with, no penalty)."""
+    return ((sharpe - 1.58) / 1.58 + (fitness - 1.0) - 0.05 * math.log(1 + trial_count)
             - max(0.0, (max_corr_submitted or 0.0) - 0.3))
+
+
+def score(e: PoolEntry, max_corr_submitted: float | None) -> float:
+    return score_of(e.is_metrics.sharpe, e.is_metrics.fitness, e.trial_count, max_corr_submitted)
 
 
 def max_corr_to_submitted(pool: Pool, e: PoolEntry) -> float | None:
     """Max IS-PnL correlation of ``e`` with the submitted alphas (None when there are none to compare with)."""
-    others = {m.pool_id: (pool.pnl(m.pool_id, "IS"), m.is_metrics.sharpe)
-              for m in pool.members({"submitted"}) if m.pool_id != e.pool_id}
-    return correlation_check(pool.pnl(e.pool_id, "IS"), e.is_metrics.sharpe, others).max_corr
+    return correlation_check(pool.pnl(e.pool_id, "IS"), e.is_metrics.sharpe,
+                             pool_pnls(pool, {"submitted"}, e.pool_id)).max_corr
 
 
 def today(pool: Pool, n: int = 5) -> list[PoolEntry]:
@@ -76,8 +80,7 @@ def evaluate_and_add(
     os_res = simulate(expr, os_s, store, conv)
     os_m = metrics(os_res, extended=False)
 
-    others = {m.pool_id: (pool.pnl(m.pool_id, "IS"), m.is_metrics.sharpe) for m in pool.members(set(against))}
-    corr = correlation_check(is_res.pnl, is_m.sharpe, others)
+    corr = correlation_check(is_res.pnl, is_m.sharpe, pool_pnls(pool, against))
     report = run_checks(is_res, is_m, sub, corr, load_config())
 
     fields = sorted(referenced_fields(expr, store.fields()))
