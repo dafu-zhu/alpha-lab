@@ -10,7 +10,19 @@ Layout under ``root`` (default ``LakeClient.from_env().local_path("alphalab/pool
   ``settings`` / ``fields`` / ``is_metrics`` / ``os_metrics`` / ``checks`` / ``feedback`` as JSON text, ``rationale``,
   ``card_id``, ``status``, ``trial_count`` INTEGER, ``max_corr`` REAL, ``max_corr_id`` TEXT (both NULL until
   admission, Task 16, fills them), ``created_at`` ISO-8601 UTC text.
+  Table ``pool_meta``, one row: ``pool_uid`` (the pool's identity, ``Pool.uid``: random, written once by the first
+  open for writing, kept by backups) and ``created_at``. A pool id names an entry only within its pool; a caller
+  that keeps pool ids (a search run's held-out outcomes) keeps the uid with them.
 - ``pnl/<pool_id>_IS.parquet`` and ``pnl/<pool_id>_OS.parquet``: the daily PnL frames, as given.
+
+``Pool(root)`` creates the layout and opens it for writing; ``Pool(root, readonly=True)`` opens an existing pool
+(``FileNotFoundError`` without ``pool.db``) and never writes beside it: it reads a private copy of ``pool.db`` taken
+when it opens, with SQLite's write-ahead log or rollback journal applied in the copy (SQLite's own read-only mode
+would still create the log's side files in a pool kept in WAL mode). The copy goes to the temporary folder, refused
+(``ValueError``, before anything is copied) when that is inside a git checkout or inside the pool. It does not see
+later writes.
+``Pool.write_paths(root)`` lists where a pool at ``root`` writes, so a caller can check those places before anything
+is created.
 
 ``feedback`` holds the latest BRAIN feedback dict (a later ``record_feedback`` overwrites it).
 ``add_candidate`` returns an existing entry unchanged (same expression and settings, other dates or evidence);
@@ -24,8 +36,10 @@ from __future__ import annotations
 import hashlib
 import json
 import re
+import shutil
 import sqlite3
 import tempfile
+import uuid
 from contextlib import closing
 from dataclasses import asdict, dataclass
 from datetime import datetime, timezone
@@ -37,6 +51,7 @@ import polars as pl
 from alphalab.brain.checks import CheckLine, CheckReport
 from alphalab.sim.metrics import Metrics
 from alphalab.sim.settings import SimSettings
+from alphalab.utils.private import refuse_inside_git
 
 _TRANSITIONS = {
     "candidate": {"pooled", "rejected"},
@@ -65,10 +80,72 @@ CREATE TABLE IF NOT EXISTS alphas (
     feedback TEXT,
     created_at TEXT NOT NULL
 )"""
+_META = """
+CREATE TABLE IF NOT EXISTS pool_meta (
+    id INTEGER PRIMARY KEY CHECK (id = 1),
+    pool_uid TEXT NOT NULL,
+    created_at TEXT NOT NULL
+)"""
 
 
 class PoolStateError(Exception):
     """Illegal status transition."""
+
+
+class PoolBusy(Exception):
+    """The pool kept changing while a read-only copy was taken (another process writing it); try again."""
+
+
+_SIDE = ("-journal", "-wal")  # what a reader needs beside the database: an interrupted write's journal, the WAL log
+
+
+def _stamp(db: Path) -> tuple:
+    """Size and modification time of ``db`` and each side file in ``_SIDE`` (None for one that is missing)."""
+    out = []
+    for p in (db, *(db.with_name(db.name + s) for s in _SIDE)):
+        try:
+            st = p.stat()
+        except FileNotFoundError:
+            out.append(None)
+        else:
+            out.append((st.st_size, st.st_mtime_ns))
+    return tuple(out)
+
+
+def _staging_base(pool_root: Path) -> Path:
+    """Where a read-only pool's private copy goes: the temporary folder (``tempfile.gettempdir``), checked before
+    anything is copied. ``ValueError`` when it is inside a git checkout (the copy is private) or inside the pool (the
+    copy is not the pool's to keep), links followed. Writes nothing."""
+    base = Path(tempfile.gettempdir())
+    refuse_inside_git([base], "the read-only copy of the factor pool",
+                      ". Set the temporary folder (TMPDIR or TEMP) to a private folder outside it.")
+    if base.resolve().is_relative_to(pool_root.resolve()):
+        raise ValueError(f"the read-only copy of the factor pool would go inside the pool: the temporary folder {base} "
+                         f"is inside {pool_root}. Set the temporary folder (TMPDIR or TEMP) to a folder outside it.")
+    return base
+
+
+def _snapshot(db: Path, folder: Path, attempts: int = 3) -> Path:
+    """A copy of ``db`` in ``folder`` as a reader of ``db`` sees it: its journal and write-ahead log are copied with it
+    and applied in the copy (committed log data in, an interrupted write rolled back), and the copy is left in
+    rollback mode, so reading it creates nothing. Opens nothing beside ``db``. ``PoolBusy`` when ``db`` or a side file
+    changes during each of ``attempts`` copies."""
+    dst = folder / db.name
+    for _ in range(attempts):
+        before = _stamp(db)
+        try:
+            for suffix, st in zip(("", *_SIDE), before):
+                to = dst.with_name(dst.name + suffix)
+                to.unlink(missing_ok=True)
+                if st is not None:
+                    shutil.copyfile(db.with_name(db.name + suffix), to)
+        except FileNotFoundError:  # a side file went away meanwhile
+            continue
+        if _stamp(db) == before:
+            with closing(sqlite3.connect(dst)) as c:
+                c.execute("PRAGMA journal_mode=DELETE")  # applies the log or journal, here only
+            return dst
+    raise PoolBusy(f"the factor pool at {db.parent} kept changing while it was read; try again")
 
 
 @dataclass(frozen=True)
@@ -100,6 +177,11 @@ def _seq(pool_id: str) -> int:
     return int(pool_id[1:])
 
 
+def dedup_key(expr: str, settings: SimSettings) -> str:
+    """The pool's key of an alpha: its expression without whitespace and its settings without dates."""
+    return hashlib.sha1((re.sub(r"\s+", "", expr) + settings.key(dates=False)).encode()).hexdigest()
+
+
 def _checks_from_json(s: str) -> CheckReport:
     d = json.loads(s)
     return CheckReport(lines=[CheckLine(**ln) for ln in d["lines"]], passed=d["passed"], status=d["status"])
@@ -111,19 +193,58 @@ def _same(a: Any, b: Any) -> bool:
 
 
 class Pool:
-    def __init__(self, root: Path | str | None = None, *, client: Any = None):
+    def __init__(self, root: Path | str | None = None, *, client: Any = None, readonly: bool = False):
         if root is None:
             if client is None:
                 from alphalab.lake.client import LakeClient
                 client = LakeClient.from_env()
             root = client.local_path("alphalab/pool")
         self.root = Path(root)
-        (self.root / "pnl").mkdir(parents=True, exist_ok=True)
         self.db_path = self.root / "pool.db"
+        self.readonly = readonly
+        if readonly:
+            if not self.db_path.is_file():
+                raise FileNotFoundError(f"no factor pool at {self.root}")
+            self._copy = tempfile.TemporaryDirectory(dir=_staging_base(self.root), prefix="alphalab-pool-",
+                                                     ignore_cleanup_errors=True)  # removed with the Pool
+            self._read_path = _snapshot(self.db_path, Path(self._copy.name))
+            return
+        (self.root / "pnl").mkdir(parents=True, exist_ok=True)
         with closing(self._conn()) as c, c:
             c.execute(_SCHEMA)
+            c.execute(_META)
+            c.execute("INSERT OR IGNORE INTO pool_meta (id, pool_uid, created_at) VALUES (1,?,?)",
+                      (uuid.uuid4().hex, datetime.now(timezone.utc).isoformat()))
+
+    @staticmethod
+    def write_paths(root: Path | str) -> list[Path]:
+        """Where a pool at ``root`` writes: the folder, ``pool.db`` with SQLite's side files, the ``pnl`` folder and
+        every entry already in it (a link among them would send a write elsewhere). Reads only."""
+        root = Path(root)
+        pnl = root / "pnl"
+        out = [root, root / "pool.db", root / "pool.db-journal", root / "pool.db-wal", root / "pool.db-shm", pnl]
+        return out + (sorted(pnl.iterdir()) if pnl.is_dir() else [])
+
+    @staticmethod
+    def copy_folder(root: Path | str) -> Path:
+        """Where a read-only pool at ``root`` puts its private copy (the temporary folder), checked as the pool does
+        before copying: ``ValueError`` when it is inside a git checkout or inside the pool. Writes nothing."""
+        return _staging_base(Path(root))
+
+    @property
+    def uid(self) -> str | None:
+        """The pool's identity (``pool_meta``); None only for a pool opened read-only that was not opened for writing
+        since identities were recorded."""
+        with closing(self._conn()) as c:
+            try:
+                row = c.execute("SELECT pool_uid FROM pool_meta").fetchone()
+            except sqlite3.OperationalError:  # no pool_meta table yet
+                return None
+        return None if row is None else row[0]
 
     def _conn(self) -> sqlite3.Connection:
+        if self.readonly:  # the copy taken when the pool was opened (``_snapshot``)
+            return sqlite3.connect(f"{self._read_path.as_uri()}?mode=ro", uri=True)
         return sqlite3.connect(self.db_path)
 
     def _pnl_path(self, pool_id: str, window: str) -> Path:
@@ -136,7 +257,7 @@ class Pool:
         is_pnl: pl.DataFrame, os_pnl: pl.DataFrame, is_m: Metrics, os_m: Metrics, checks: CheckReport,
         trial_count: int,
     ) -> str:
-        key = hashlib.sha1((re.sub(r"\s+", "", expr) + settings.key(dates=False)).encode()).hexdigest()
+        key = dedup_key(expr, settings)
         with closing(self._conn()) as c:
             row = c.execute("SELECT pool_seq FROM alphas WHERE dedup_key=?", (key,)).fetchone()
             if row:

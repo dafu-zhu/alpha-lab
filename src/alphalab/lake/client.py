@@ -111,6 +111,10 @@ class KeyInfo:
     etag: str
 
 
+class LakeNotConfigured(ValueError):
+    """No lake mirror is set up: ``LOCAL_STORAGE_PATH`` is missing."""
+
+
 class LakeClient:
     def __init__(
         self,
@@ -125,7 +129,7 @@ class LakeClient:
         if mirror_root is None:
             base = os.getenv("LOCAL_STORAGE_PATH", "")
             if not base:
-                raise ValueError("LOCAL_STORAGE_PATH environment variable required")
+                raise LakeNotConfigured("LOCAL_STORAGE_PATH environment variable required")
             mirror_root = Path(os.path.expanduser(base)) / "lake"
         self.mirror_root = Path(mirror_root)
         self.mirrored: set[str] = set()  # prefixes mirrored by this process (``evict_mirrored``)

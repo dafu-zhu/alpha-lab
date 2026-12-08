@@ -1,15 +1,19 @@
 from __future__ import annotations
 
 import math
+import re
 from datetime import date, timedelta
 
 import numpy as np
 import polars as pl
 import pytest
+from hypothesis import example, given
+from hypothesis import settings as hyp_settings
+from hypothesis import strategies as st
 
 from alphalab.brain.checks import CheckLine, CheckReport
 from alphalab.brain.pool import export
-from alphalab.brain.pool.registry import Pool
+from alphalab.brain.pool.registry import Pool, PoolEntry
 from alphalab.sim.metrics import Metrics
 from alphalab.sim.settings import Conventions, SimSettings
 from alphalab.sim.store import FeatureStore
@@ -94,10 +98,53 @@ def test_format_entry_exact(tmp_path):
         "Why: reversal",
     ]
     is_line = "Local IS 2014–2023: Sharpe 2.00 | Fitness 1.50 | Turnover 45.6% | Returns 12.3% | Drawdown 7.9% | "
-    os_line = "Local OS 2024–: Sharpe 1.00 | Returns 5.0%"
+    os_line = "Local OS 2024–: Sharpe 1.00 | Turnover 30.0% | Returns 5.0%"
     assert export.format_entry(pool.get(pid)) == "\n".join(head + [is_line + "Max corr 0.42 (P000007)", os_line])
     pool.set_correlation(pid, None, None)
     assert export.format_entry(pool.get(pid)) == "\n".join(head + [is_line + "Max corr n/a", os_line])
+
+
+# -- numbers that are not finite (ENG-259) --------------------------------------------------------------------------
+# A shortlist entry whose held-out run did not run (``search.holdout.measure``) is pooled with NaN OS metrics and no
+# OS sessions; ``format_entry`` printed "Sharpe nan | Returns nan%" for it. The property covers the whole class: no
+# metric, score or correlation, finite or not, ever prints as nan or inf, and an OS without sessions says so.
+
+ANY = st.floats(allow_nan=True, allow_infinity=True)
+NAN = Metrics(*([math.nan] * 8), days=0)  # what measure pools for an entry without a held-out run
+
+
+def _entry(is_m: Metrics, os_m: Metrics, trials: int = 1, corr: float | None = None) -> PoolEntry:
+    return PoolEntry("P000001", "rank(close)", SimSettings(), "why", ["close"], None, "pooled", trials, is_m, os_m,
+                     CheckReport([], True, ""), corr, None if corr is None else "P000002", None,
+                     "2026-12-08T00:00:00+00:00")
+
+
+@st.composite
+def entries(draw) -> PoolEntry:
+    def m(days):
+        return Metrics(*(draw(ANY) for _ in range(8)), days=draw(days))
+
+    return _entry(m(st.integers(1, 5000)), m(st.integers(0, 5000)), draw(st.integers(0, 10 ** 6)),
+                  draw(st.one_of(st.none(), ANY)))
+
+
+@example(e=_entry(_m(), NAN), to_submitted=None)
+@given(e=entries(), to_submitted=st.one_of(st.none(), ANY))
+@hyp_settings(max_examples=200, deadline=None)
+def test_format_entry_never_prints_a_number_that_is_not_finite(e, to_submitted):
+    head, *_, is_line, os_line = export.format_entry(e, to_submitted).splitlines()
+    numbers = " ".join((head, is_line, os_line)).lower()  # the settings block says "NaN Handling"
+    assert not set(re.findall(r"[a-z]+", numbers)) & {"nan", "inf", "infinity"}
+    o, i = e.os_metrics, e.is_metrics
+    if o.days == 0:
+        assert os_line == "Local OS 2024–: no held-out run"
+    else:
+        assert os_line.startswith("Local OS 2024–: Sharpe ") and " | Turnover " in os_line
+        assert ("Sharpe n/a" in os_line) == (not math.isfinite(o.sharpe))
+        assert ("Turnover n/a" in os_line) == (not math.isfinite(100 * o.turnover))
+    assert ("Sharpe n/a" in is_line) == (not math.isfinite(i.sharpe))
+    if math.isfinite(i.sharpe):
+        assert f"Sharpe {i.sharpe:.2f} |" in is_line
 
 
 @pytest.fixture

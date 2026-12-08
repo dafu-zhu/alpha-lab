@@ -21,7 +21,23 @@ A real run loads the TOP3000 snapshot over the selection window (several GB), so
 8: ``systemd-run --user --unit=al-job-search-<run> -p Nice=10 -p MemoryMax=3G --collect ...``), and the provider CLIs
 it calls must be signed in where it runs.
 
-PRIVATE: the output lists expressions and field ids; it goes to the terminal only.
+``alab search report``: the private report of a finished run (``alphalab.search.report``). It first runs the held-out
+step (``holdout.measure``: each frozen shortlist entry on the snapshot's holdout, recorded in the factor pool) for the
+entries not measured yet, unless ``--no-measure``; that needs the run's snapshot (``open_snapshot`` with the inputs
+the run recorded) and the pool (``--pool-root``, default the lake mirror's), so for a real run it is a server job too
+when anything is left to measure. Before anything is read or written, every place the command may write is checked,
+links followed, and refused inside a git checkout: the report's files, the pool's places (``Pool.write_paths``) and
+the run's records (``run_state.run_paths``). A run measured before must name the pool it was measured into
+(``holdout.check_pool``: its identity, and each recorded outcome's alpha under its pool id). A report alone opens the
+pool read-only (``Pool(readonly=True)``: it reads a private copy and creates nothing beside the pool). Then it writes
+``report.md`` and ``report.json`` to ``--out`` (default: the run's records folder), refused inside a git checkout.
+Exit status: 0 written; 1 refused (no such run, a run not finished, a changed snapshot, an output folder or pool in a
+git checkout, another pool than the run's or an older copy of it, a pool that kept changing while it was read, a
+selection rerun that does not reproduce its frozen screen); 130 interrupted (the held-out outcomes recorded so far
+are kept: the same command finishes the report).
+
+PRIVATE: the output lists expressions and field ids; it goes to the terminal only. The report's terminal summary
+lists neither.
 """
 from __future__ import annotations
 
@@ -101,11 +117,43 @@ def make_router(names: Sequence[str]) -> Any:
     return SubscriptionRouter([makers[n]() for n in names])
 
 
-def open_pool(root: Path | None) -> Any:
-    """The factor pool at ``root`` (default: the lake mirror's)."""
+def pool_root(root: Path | None) -> Path:
+    """``root``, or the lake mirror's factor pool folder; resolves the path only, opens nothing."""
+    if root is not None:
+        return Path(root)
+    from alphalab.lake.client import LakeClient
+
+    return Path(LakeClient.from_env().local_path("alphalab/pool"))
+
+
+def known_pool_root(root: Path | None) -> Path | None:
+    """``root``, or the lake mirror's factor pool folder when the lake is set up, else ``None`` (no
+    ``LOCAL_STORAGE_PATH``): a command that may not need the pool checks the one it knows of before anything else,
+    and asks for the lake only once it needs the pool. Any other error finding the pool is raised. Resolves the path
+    only, opens nothing."""
+    from alphalab.lake.client import LakeNotConfigured
+
+    try:
+        return pool_root(root)
+    except LakeNotConfigured:
+        return None
+
+
+def check_pool_places(root: Path) -> None:
+    """Every place a command may write for the pool at ``root``: the pool's own files and the folder a read-only copy
+    of it goes to. ``ValueError`` (links followed) before anything is opened, created or copied."""
+    from alphalab.brain.pool.registry import Pool
+    from alphalab.utils.private import refuse_inside_git
+
+    refuse_inside_git(Pool.write_paths(root), "the pool")
+    Pool.copy_folder(root)
+
+
+def open_pool(root: Path | None, *, readonly: bool = False) -> Any:
+    """The factor pool at ``root`` (default: the lake mirror's); ``readonly``: an existing pool, never written."""
     from alphalab.brain.pool.registry import Pool
 
-    return Pool(root) if root is not None else Pool()
+    return Pool(pool_root(root), readonly=readonly)
 
 
 # -- options --------------------------------------------------------------------------------------------------------
@@ -329,6 +377,17 @@ def _interrupted(args: argparse.Namespace, state: RunState | None, resume: str) 
     return EXIT_INTERRUPTED
 
 
+def configure_report(p: argparse.ArgumentParser) -> None:
+    p.add_argument("--run-id", required=True, help="The finished run to report on")
+    p.add_argument("--runs-root", type=Path, help="Run records folder (default <lake mirror>/alphalab/search/runs)")
+    p.add_argument("--pool-root", type=Path, help="Factor pool folder (default <lake mirror>/alphalab/pool)")
+    p.add_argument("--out", type=Path,
+                   help="PRIVATE folder for report.md and report.json (default: the run's records folder); refused "
+                        "inside a git checkout")
+    p.add_argument("--no-measure", action="store_true",
+                   help="Report what is recorded; leave shortlist entries without a held-out result unmeasured")
+
+
 def cmd_run(args: argparse.Namespace) -> int:
     resume = resume_command(args)
     with _sigterm_as_interrupt():  # from the start: an interruption is reported by what the records hold
@@ -360,4 +419,53 @@ def cmd_run(args: argparse.Namespace) -> int:
         when = f" (a provider is expected back at {outcome.reopens_at.isoformat()})" if outcome.reopens_at else ""
         _out(f"stopped: {outcome.reason}{when}. Resume with: {resume}")
         return EXIT_STOPPED
+    return 0
+
+
+def cmd_report(args: argparse.Namespace) -> int:
+    from alphalab.brain.pool.registry import PoolBusy
+    from alphalab.search import report
+    from alphalab.search.holdout import check_pool, freeze, measure
+
+    with _sigterm_as_interrupt():
+        try:
+            # every place the command may write is checked before anything is read or written: the report's files,
+            # the pool's places and its read-only copy's folder, then the run's records (``recorded_status`` checks
+            # them before opening ``run.db``). Reopening the run below may upgrade an older ``run.db``.
+            run_dir = RunState.folder(args.run_id, args.runs_root)
+            out = report.private_folder(args.out if args.out is not None else run_dir)
+            root = known_pool_root(args.pool_root)  # None: no lake set up, so opening the pool below refuses
+            if root is not None:
+                check_pool_places(root)
+            # read without reopening: reopening a run that is not finished would mark it running
+            status = RunState.recorded_status(args.run_id, args.runs_root)
+            if status != "finished":
+                raise RunStateError(f"run {args.run_id} is {status}; finish it first with alab search run --run-id "
+                                    f"{args.run_id} --resume")
+            state = RunState.resume(args.run_id, args.runs_root)
+            frozen = freeze(state)  # the shortlist the search froze (a run closed without one freezes it now)
+            missing = [k for k in frozen.keys if k not in state.holdout()]
+            measuring = bool(missing) and not args.no_measure
+            pool = None
+            if measuring or state.holdout():
+                if state.holdout_binding() is not None:  # measured before: only into the pool it was bound to
+                    check_pool(state, open_pool(root, readonly=True))
+                pool = open_pool(root, readonly=not measuring)  # a report alone never writes to the pool
+            if measuring:
+                snap = state.config.snapshot
+                snapshot = open_snapshot(snap.snapshot_id, expect=dict(snap.inputs))
+                _out(f"measuring {len(missing)} shortlist entr{'y' if len(missing) == 1 else 'ies'} on the holdout")
+                measure(state, snapshot, pool)
+            rec = report.build(state, pool)
+            md, js = report.write(out, rec)
+        except KeyboardInterrupt:
+            _out(f"interrupted: the held-out outcomes recorded so far are kept and none is measured twice; run the "
+                 f"same command again to finish the report of run {args.run_id}")
+            return EXIT_INTERRUPTED
+        except (ValueError, KeyError, FileNotFoundError, RunStateError, SnapshotError, PoolBusy) as e:
+            _out(f"refused: {e}")
+            return EXIT_REFUSED
+    for line in report.summary_lines(rec):
+        _out(line)
+    _out(f"report written (PRIVATE): {md} and {js.name}")
     return 0

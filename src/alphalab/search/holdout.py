@@ -16,9 +16,12 @@ of the ranking, and ``measure`` reads the saved shortlist, never a caller's rank
 change the selected IDs or their order.
 
 **Measure.** ``measure(state, snapshot, pool)`` needs the frozen shortlist (``RunStateError`` before anything is
-run) and the run's snapshot. It first binds the run to the snapshot's holdout (``SearchSnapshot.holdout_key``,
-``RunState.bind_holdout``), before any pool write; a run bound to one holdout refuses another
-(``IncompatibleCheckpoint``). Then, for each candidate, in the frozen order:
+run) and the run's snapshot. It first binds the run to the snapshot's holdout (``SearchSnapshot.holdout_key``) and
+to the pool (``Pool.uid``) in one record (``RunState.bind_holdout``), before any pool write; a run bound to one
+holdout or pool refuses another (``IncompatibleCheckpoint``), so an outcome's pool id always names an entry of the
+pool it was recorded into (``check_pool``). Before anything is measured, every recorded outcome's entry must be in the
+pool and hold its survivor's alpha, so an older backup of the same pool is refused too. Then, for each candidate, in
+the frozen order:
 
 1. It reruns the candidate on the selection window, which must reproduce the frozen in-sample metrics (else
    ``ValueError``): this is the PnL the pool keeps.
@@ -44,7 +47,8 @@ from the same holdout since the run is bound to it) and admits it only while it 
 measure ends with the records and pool entries of one that was never stopped.
 
 PRIVATE: real candidates and PnL stay in the run's records (``RunState`` refuses a folder in a git checkout) and the
-pool, which ``measure`` refuses inside a git checkout too.
+pool, which ``measure`` refuses when any place it writes (``Pool.write_paths``, links followed) is inside a git
+checkout.
 """
 from __future__ import annotations
 
@@ -58,9 +62,9 @@ import polars as pl
 
 from alphalab.brain.checks import CheckReport
 from alphalab.brain.pool.admission import DEFAULT_AGAINST, admit
-from alphalab.brain.pool.registry import Pool
+from alphalab.brain.pool.registry import Pool, dedup_key
 from alphalab.search.generation import Candidate, Generation
-from alphalab.search.run_state import IncompatibleCheckpoint, RunState, RunStateError, _inside_git_checkout, trial_key
+from alphalab.search.run_state import IncompatibleCheckpoint, RunState, RunStateError, refuse_inside_git, trial_key
 from alphalab.search.screening import Ranked, ScreenResult, rank
 from alphalab.search.snapshot import SearchSnapshot, Window
 from alphalab.sim.engine import SimResult
@@ -321,6 +325,37 @@ def _measure(state: RunState, entry: Shortlisted, snapshot: SearchSnapshot, pool
                          holdout_key)
 
 
+def check_pool(state: RunState, pool: Pool) -> None:
+    """``IncompatibleCheckpoint`` unless ``pool`` is the pool the run is measured into: the one its holdout binding
+    names (a run not bound yet accepts any), holding each recorded outcome's alpha under the outcome's pool id. Pool
+    ids are pool-local, and a backup keeps its pool's identity: an older backup lacks the entries recorded since, so
+    measuring into it would give their ids to other alphas. Reads only."""
+    bound = state.holdout_binding()
+    if bound is None:
+        return
+    run_id, want, got = state.config.run_id, bound.get("pool"), pool.uid
+    if want is None or want != got:
+        raise IncompatibleCheckpoint(
+            f"run {run_id} is measured into the factor pool {(want or 'not recorded')[:12]}, not the one at "
+            f"{pool.root} ({(got or 'without an identity')[:12]}); its pool ids name entries of that pool only. Use "
+            f"the pool it was measured into (--pool-root)")
+    done = state.holdout()
+    for e in shortlist(state).entries if done else ():
+        if (rec := done.get(e.trial_key)) is None:
+            continue
+        c, pid = e.candidate, rec["pool_id"]
+        try:
+            p = pool.get(pid)
+        except KeyError:
+            raise IncompatibleCheckpoint(
+                f"run {run_id}: survivor {e.rank} ({c.hypothesis_id}) was recorded as pool entry {pid}, which the pool "
+                f"at {pool.root} lacks (an older copy of the pool?)") from None
+        if dedup_key(p.expression, p.settings) != dedup_key(c.expression, c.settings):
+            raise IncompatibleCheckpoint(
+                f"run {run_id}: pool entry {pid} at {pool.root} holds another alpha than survivor {e.rank} "
+                f"({c.hypothesis_id}), which was recorded under it (an older copy of the pool?)")
+
+
 def measure(state: RunState, snapshot: SearchSnapshot, pool: Pool, *,
             against: Iterable[str] = DEFAULT_AGAINST) -> list[HoldoutResult]:
     """Run each frozen shortlist entry on the holdout and record it in the pool (see the module docstring), in the
@@ -328,23 +363,26 @@ def measure(state: RunState, snapshot: SearchSnapshot, pool: Pool, *,
     read once).
 
     Raises, before anything runs: ``RunStateError`` without a frozen shortlist; ``IncompatibleCheckpoint`` for a
-    snapshot that is not the run's, or a holdout other than the one the run is bound to; ``ValueError`` for a pool
-    inside a git checkout."""
+    snapshot that is not the run's, a holdout or pool other than the ones the run is bound to, or a pool that lacks a
+    recorded outcome's alpha under its pool id (``check_pool``); ``ValueError`` for a pool opened read-only or one that
+    writes inside a git checkout."""
     against = frozenset(against)
     run_id, ref = state.config.run_id, snapshot.ref()
     if ref.key() != state.config.snapshot.key():
         raise IncompatibleCheckpoint(f"run {run_id} reads snapshot {state.config.snapshot.snapshot_id} "
                                      f"({state.config.snapshot.key()[:12]}), not {ref.snapshot_id} ({ref.key()[:12]})")
-    repo = _inside_git_checkout(pool.root)
-    if repo is not None:
-        raise ValueError(f"the pool is private; {pool.root} is inside the git checkout {repo}")
+    refuse_inside_git(Pool.write_paths(pool.root), "the pool")
+    if pool.readonly:
+        raise ValueError(f"the pool at {pool.root} is open read-only; measuring records entries in it")
     frozen = shortlist(state)
     key = snapshot.holdout_key()
-    bound = state.holdout_binding() or state.bind_holdout({"holdout_key": key})  # before any pool write
+    # bound before any pool write: to the holdout and to this pool
+    bound = state.holdout_binding() or state.bind_holdout({"holdout_key": key, "pool": pool.uid})
     done = {k: HoldoutResult.from_dict(r) for k, r in state.holdout().items()}
     if other := sorted(({bound["holdout_key"]} | {r.holdout_key for r in done.values()}) - {key}):
         raise IncompatibleCheckpoint(f"run {run_id} is measured on another holdout ({', '.join(k[:12] for k in other)}"
                                      f"), not {key[:12]}")
+    check_pool(state, pool)
     out = []
     for entry in frozen.entries:
         r = done.get(entry.trial_key)
