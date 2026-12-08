@@ -35,6 +35,14 @@ not, is appended to the provider log (``record_provider_call``); it charges noth
 log entry of the call that produced it are written in one transaction (``save_generation(..., call=...)``), as are a
 stop and its log entry (``stop(call=...)``), so a saved generation never lacks its entry.
 
+Records: named JSON records of the search loop (``alphalab.search.run``), each written once (``save_record``,
+``save_records`` for several in one transaction): the run's plan (the order its hypotheses get the budget, and what
+decided it), the screening inputs it was set up with, and its report. ``open(..., records=...)`` writes records
+with the run's creation in one transaction, so a run never exists without its plan; ``finish(records=...,
+shortlist=...)`` writes records and the frozen shortlist and closes the run in one transaction, so a search run that
+finished always has its shortlist.
+``RunState.resume`` reopens a run folder under the configuration it recorded.
+
 Layout: ``<root>/<run_id>/run.db`` (SQLite).
 
 - Table ``run``, one row: ``schema_version``, ``run_id``, ``fingerprint``, ``config`` (JSON), ``status``
@@ -50,12 +58,14 @@ Layout: ``<root>/<run_id>/run.db`` (SQLite).
   could answer (``alphalab.search.providers``): who was asked, what came of it, the usage windows the provider
   reported and the gate after the call. Added like ``generations``.
 - Table ``shortlist``, at most one row: ``record`` (JSON, ``alphalab.search.holdout``'s frozen shortlist),
-  ``created_at``. Written once, on a finished run (``save_shortlist``).
+  ``created_at``. Written once: with the close (``finish(shortlist=...)``, as the search does), or on a finished
+  run (``save_shortlist``).
 - Table ``holdout_binding``, at most one row: ``record`` (JSON, the holdout the run is measured on), ``created_at``.
   Written once, after the shortlist and before anything is measured (``bind_holdout``).
 - Table ``holdout``: ``trial_key`` PRIMARY KEY (a trial of the run), ``record`` (JSON, its held-out outcome),
   ``created_at``. Written once per trial, after the binding (``save_holdout``). These three tables were added after
   format 1 shipped, like ``generations``.
+- Table ``records``: ``name`` PRIMARY KEY, ``record`` (JSON), ``created_at``. Added like ``generations``.
 
 Timestamps are ISO-8601 UTC text.
 """
@@ -124,6 +134,11 @@ CREATE TABLE IF NOT EXISTS provider_calls (
     provider TEXT NOT NULL,
     outcome TEXT NOT NULL,
     detail TEXT NOT NULL,
+    created_at TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS records (
+    name TEXT PRIMARY KEY,
+    record TEXT NOT NULL,
     created_at TEXT NOT NULL
 );
 CREATE TABLE IF NOT EXISTS shortlist (
@@ -394,12 +409,19 @@ class RunState:
         self._snapshot_key = config.snapshot.key()
 
     @classmethod
-    def open(cls, config: RunConfig, root: Path | str | None = None, *, client: Any = None) -> RunState:
+    def open(cls, config: RunConfig, root: Path | str | None = None, *, client: Any = None,
+             records: Mapping[str, Mapping[str, Any]] | None = None) -> RunState:
         """Create the run's records under ``root/<run_id>/``, or resume them when the folder exists.
 
         ``root`` defaults to ``alphalab/search/runs`` in the lake mirror of ``client`` (``LakeClient.from_env()``).
-        Raises ``IncompatibleCheckpoint`` when the folder holds a run recorded under another config, and
-        ``ValueError`` when the folder is inside a git checkout (run records are private)."""
+        ``records`` (name -> record, as ``save_record`` takes them) are written with the run's creation in one
+        transaction, so a run never exists without them; a run that exists must hold the same ones (one it lacks is
+        added). Raises ``IncompatibleCheckpoint`` when the folder holds a run recorded under another config or with
+        other ``records``, and ``ValueError`` when the folder is inside a git checkout (run records are private)."""
+        bodies = {}
+        for name, record in (records or {}).items():
+            _check_id("record name", name)
+            bodies[name] = _canon(dict(record))
         if root is None:
             if client is None:
                 from alphalab.lake.client import LakeClient
@@ -412,8 +434,27 @@ class RunState:
                              f"Use the lake mirror ({RUNS_PREFIX}) or another private folder.")
         run_dir.mkdir(parents=True, exist_ok=True)
         state = cls(run_dir / "run.db", config)
-        state._init()
+        state._init(bodies)
         return state
+
+    @classmethod
+    def resume(cls, run_id: str, root: Path | str | None = None, *, client: Any = None) -> RunState:
+        """Reopen the run ``run_id`` under ``root`` (default as in ``open``) with the configuration it recorded.
+        Raises ``FileNotFoundError`` when the folder holds no run records."""
+        _check_id("run_id", run_id)
+        if root is None:
+            if client is None:
+                from alphalab.lake.client import LakeClient
+                client = LakeClient.from_env()
+            root = client.local_path(RUNS_PREFIX)
+        db = Path(root) / run_id / "run.db"
+        if not db.is_file():
+            raise FileNotFoundError(f"no run {run_id} under {root}")
+        with closing(sqlite3.connect(f"{db.resolve().as_uri()}?mode=ro", uri=True)) as c:
+            row = c.execute("SELECT config FROM run").fetchone()
+        if row is None:
+            raise FileNotFoundError(f"run {run_id} under {root} has no configuration")
+        return cls.open(RunConfig.from_dict(json.loads(row[0])), root)
 
     # -- storage -----------------------------------------------------------------------------------------------
 
@@ -433,7 +474,7 @@ class RunState:
                 raise
             c.execute("COMMIT")
 
-    def _init(self) -> None:
+    def _init(self, records: Mapping[str, str]) -> None:
         with closing(self._connect()) as c:
             c.executescript(_SCHEMA)
         now = _now()
@@ -444,6 +485,8 @@ class RunState:
                           " updated_at) VALUES (?,?,?,?,?,?,?,?)",
                           (SCHEMA_VERSION, self.config.run_id, self.config.fingerprint(),
                            _canon(self.config.to_dict()), "running", 0, now, now))
+                for name, body in records.items():
+                    self._put_record(c, self.config.run_id, name, body, now)
                 return
             if row["schema_version"] != SCHEMA_VERSION:
                 raise IncompatibleCheckpoint(f"run {self.config.run_id} at {self.path} has record format "
@@ -451,6 +494,14 @@ class RunState:
             if row["fingerprint"] != self.config.fingerprint():
                 raise IncompatibleCheckpoint(self._describe_change(json.loads(row["config"])))
             self._verify_trials(c)
+            for name, body in records.items():
+                saved = c.execute("SELECT record FROM records WHERE name=?", (name,)).fetchone()
+                if saved is not None and saved["record"] != body:
+                    raise IncompatibleCheckpoint(f"run {self.config.run_id} was set up with another {name}; resume it "
+                                                 f"with the {name} it recorded")
+                if saved is None and row["status"] == "finished":
+                    raise RunClosed(f"run {self.config.run_id} is finished")
+                self._put_record(c, self.config.run_id, name, body, now)
             if row["status"] != "finished":
                 c.execute("UPDATE run SET status='running', resumes=resumes+1, updated_at=?", (now,))
 
@@ -691,6 +742,49 @@ class RunState:
                  "provider": r["provider"], "outcome": r["outcome"], "detail": json.loads(r["detail"]),
                  "created_at": r["created_at"]} for r in rows]
 
+    # -- records ---------------------------------------------------------------------------------------------------
+
+    @staticmethod
+    def _put_record(c: sqlite3.Connection, run_id: str, name: str, body: str, now: str) -> bool:
+        row = c.execute("SELECT record FROM records WHERE name=?", (name,)).fetchone()
+        if row is not None:
+            if row["record"] != body:
+                raise RunStateError(f"run {run_id} already saved record {name!r} with other contents")
+            return False
+        c.execute("INSERT INTO records (name, record, created_at) VALUES (?,?,?)", (name, body, now))
+        return True
+
+    def save_record(self, name: str, record: Mapping[str, Any]) -> bool:
+        """Save the JSON-serializable ``record`` as ``name`` (1-128 letters, digits, '.', '_' or '-'). Written once:
+        the same record again is a no-op, a different one raises ``RunStateError``; a finished run raises
+        ``RunClosed`` for a new one. Returns whether this call saved it."""
+        return self.save_records({name: record})
+
+    def save_records(self, records: Mapping[str, Mapping[str, Any]]) -> bool:
+        """``save_record`` for each of ``records`` (name -> record) in one transaction: all of them or none. Returns
+        whether this call saved any."""
+        bodies = {}
+        for name, record in records.items():
+            _check_id("record name", name)
+            bodies[name] = _canon(dict(record))
+        with self._tx() as c:
+            finished = c.execute("SELECT status FROM run").fetchone()["status"] == "finished"
+            now, saved = _now(), False
+            for name, body in bodies.items():
+                exists = c.execute("SELECT 1 FROM records WHERE name=?", (name,)).fetchone() is not None
+                if not exists and finished:
+                    raise RunClosed(f"run {self.config.run_id} is finished")
+                saved = self._put_record(c, self.config.run_id, name, body, now) or saved
+            if saved:
+                c.execute("UPDATE run SET updated_at=?", (now,))
+        return saved
+
+    def record(self, name: str) -> dict | None:
+        """The saved record ``name``, or None."""
+        with closing(self._connect()) as c:
+            row = c.execute("SELECT record FROM records WHERE name=?", (name,)).fetchone()
+        return None if row is None else json.loads(row["record"])
+
     # -- shortlist and held-out outcomes (alphalab.search.holdout) ------------------------------------------------
 
     def save_shortlist(self, record: Mapping[str, Any]) -> dict:
@@ -801,13 +895,30 @@ class RunState:
                 self._insert_call(c, call, now)
             c.execute("UPDATE run SET status='stopped', updated_at=? WHERE status != 'finished'", (now,))
 
-    def finish(self) -> None:
-        """Close the run: it takes no new trials. Every claimed trial must be done or failed."""
+    def finish(self, records: Mapping[str, Mapping[str, Any]] | None = None,
+               shortlist: Mapping[str, Any] | None = None) -> None:
+        """Close the run: it takes no new trials. Every claimed trial must be done or failed. ``records`` (name ->
+        record, as ``save_record`` takes them) and ``shortlist`` (the frozen shortlist, as ``save_shortlist`` takes
+        it) are written in the same transaction: all of them and the close, or nothing."""
+        bodies = {}
+        for name, record in (records or {}).items():
+            _check_id("record name", name)
+            bodies[name] = _canon(dict(record))
+        frozen = None if shortlist is None else _canon(dict(shortlist))
         with self._tx() as c:
             running = [r[0] for r in c.execute("SELECT seq FROM trials WHERE status='running' ORDER BY seq")]
             if running:
                 raise RunStateError(f"run {self.config.run_id} still has running trials {running}")
-            c.execute("UPDATE run SET status='finished', updated_at=?", (_now(),))
+            now = _now()
+            for name, body in bodies.items():
+                self._put_record(c, self.config.run_id, name, body, now)
+            if frozen is not None:
+                row = c.execute("SELECT record FROM shortlist").fetchone()
+                if row is None:
+                    c.execute("INSERT INTO shortlist (id, record, created_at) VALUES (1,?,?)", (frozen, now))
+                elif row["record"] != frozen:
+                    raise RunStateError(f"run {self.config.run_id} already froze another shortlist")
+            c.execute("UPDATE run SET status='finished', updated_at=?", (now,))
 
     def summary(self) -> dict:
         """Counts for a progress line or report: status, budget use, trials by status, charges per hypothesis,

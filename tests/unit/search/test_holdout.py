@@ -149,8 +149,17 @@ def _generation(snap: SearchSnapshot) -> Generation:
     return gen(template="rank(ts_mean(returns, WINDOW))", snap=snap.ref(), settings=snap.settings())
 
 
-def search(snap: SearchSnapshot, root: Path, sharpe=selection_sharpe, finish: bool = True) -> RunState:
-    """A run under ``root/runs`` that saved the generation and screened its six candidates with the fake."""
+def every_eligible(state: RunState) -> dict:
+    """A frozen shortlist of every eligible candidate, in rank order. The search freezes one per hypothesis
+    (``holdout.select``); this run has one hypothesis with six eligible variants, so the fixture freezes all six to
+    measure several entries (copies among them)."""
+    return ho.frozen_record(state, [r for r in ho.ranked(state) if r.rank is not None])
+
+
+def search(snap: SearchSnapshot, root: Path, sharpe=selection_sharpe, finish: bool = True,
+           shortlist: bool = True) -> RunState:
+    """A run under ``root/runs`` that saved the generation and screened its six candidates with the fake; closed
+    with ``every_eligible`` as its frozen shortlist, or (``shortlist=False``) with none."""
     state = RunState.open(_config(snap), root=root / "runs")
     g = _generation(snap)
     state.save_generation("H1", 0, g.provider, g.to_dict())
@@ -159,7 +168,7 @@ def search(snap: SearchSnapshot, root: Path, sharpe=selection_sharpe, finish: bo
         out = screen_generation(state, g, snap)
     assert out.stopped == "" and len(out.results) == len(g.candidates)
     if finish:
-        state.finish()
+        state.finish(shortlist=every_eligible(state) if shortlist else None)
     return state
 
 
@@ -185,21 +194,32 @@ def expected(state: RunState) -> list:
 # -- freezing -------------------------------------------------------------------------------------------------------
 
 
-def test_freeze_saves_the_eligible_candidates_in_rank_order_with_their_screen_evidence(snap, screened, tmp_path):
+def test_freeze_returns_the_saved_shortlist_with_its_screen_evidence(snap, screened, tmp_path):
     state = copy_run(snap, screened, tmp_path)
     want = expected(state)
     assert len(want) == 6  # every variant clears its checks, gates and neighbours
     sl = freeze(state)
     assert sl.run_id == RUN_ID and sl.snapshot_key == snap.ref().key()
-    assert sl.keys == tuple(x.candidate.trial_key for x in want)
+    assert sl.keys == tuple(x.candidate.trial_key for x in want)  # the six the fixture froze, as saved
     assert [e.rank for e in sl.entries] == list(range(1, 7))
     for e, x in zip(sl.entries, want):
         assert e.candidate == x.candidate and e.candidate.settings == x.candidate.settings
         assert e.screen == x.result and e.score == x.score and e.trial_count == x.trial_count == 6
-        assert e.evidence == json.loads(json.dumps(x.to_dict()))  # lines, gates, neighbours, distance
+        assert e.evidence == json.loads(json.dumps({**x.to_dict(), "pool_rank": x.rank}))  # lines, gates, ...
     assert freeze(state) == sl == shortlist(state)  # freezing again: the saved shortlist
+
+
+def test_a_run_finished_without_a_shortlist_freezes_the_best_candidate_per_hypothesis(snap, tmp_path):
+    """The rule the search freezes with (``holdout.select``), applied by ``freeze`` to a run finished without one:
+    each hypothesis's best-ranked eligible candidate, saved once."""
+    state = search(snap, tmp_path, shortlist=False)
+    want = expected(state)
+    sl = freeze(state)
+    assert sl.keys == (want[0].candidate.trial_key,) and [e.rank for e in sl.entries] == [1]
+    assert sl.entries[0].evidence["pool_rank"] == want[0].rank == 1
+    assert state.shortlist() is not None and freeze(state) == sl == shortlist(state)
     with pytest.raises(RunStateError, match="another shortlist"):
-        state.save_shortlist({**state.shortlist(), "candidates": state.shortlist()["candidates"][::-1]})
+        state.save_shortlist({**state.shortlist(), "candidates": []})  # written once: another one is refused
 
 
 def test_freeze_needs_a_finished_run_and_measure_a_frozen_shortlist(snap, tmp_path, monkeypatch):
@@ -229,8 +249,8 @@ def test_freeze_needs_a_finished_run_and_measure_a_frozen_shortlist(snap, tmp_pa
     assert pool.members({"candidate", "pooled", "rejected"}) == [] and state.holdout() == {}
 
 
-def test_a_candidate_that_no_longer_matches_its_trial_key_is_refused(snap, screened, tmp_path):
-    state = copy_run(snap, screened, tmp_path)
+def test_a_candidate_that_no_longer_matches_its_trial_key_is_refused(snap, tmp_path):
+    state = search(snap, tmp_path, shortlist=False)
     with closing(sqlite3.connect(state.path)) as c, c:  # a saved generation edited: another expression, same key
         rec = json.loads(c.execute("SELECT record FROM generations").fetchone()[0])
         rec["candidates"][0]["expression"] = "rank(ts_mean(returns, 21))"
