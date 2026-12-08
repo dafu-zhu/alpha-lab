@@ -675,13 +675,12 @@ _EVICT_PREFIXES = (*_CASE_PREFIXES, "alphalab/u/", "alphalab/", "alphalab/v/")
 
 
 def _tree(root: Path) -> dict[str, bytes]:
-    """Every file under ``root``, by its path as named on disk -> its bytes; an ETag sidecar's ETag only (without the
-    publication ID each download records)."""
+    """Cache files by exact path and bytes, comparing an ETag sidecar without its publication ID."""
     import os
 
     return {Path(d, f).relative_to(root).as_posix():
             Path(d, f).read_bytes().split(b"\n")[0] if f.endswith(".etag") else Path(d, f).read_bytes()
-            for d, _, fs in os.walk(root) for f in fs}
+            for d, _, fs in os.walk(root) for f in fs if Path(d, f) != root / ".mirror.lock"}
 
 
 def _mirror_then_evict(root: Path, remote: dict, theirs: list[str], mine: list[str]) -> tuple[list[str], list[str]]:
