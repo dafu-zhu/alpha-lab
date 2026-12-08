@@ -105,12 +105,44 @@ def test_universe_preflight_includes_failed_keys_without_local_files(offset, suf
         store.sync(())
         with pytest.raises(UnreadableInput, match="open in another process"):
             store.universe_files("TOP3000")
+        with pytest.raises(UnreadableInput, match="open in another process"):
+            store.universe_files("TOP3000", rule=UniverseRule(), fingerprint_years={older.year})
         (root / f"universe/top3000/year={older.year}.meta.json").write_text("invalid JSON")
         with pytest.raises(UnreadableInput, match="open in another process"):
             store.universe("TOP3000", older, newer, rule=UniverseRule())
         patch.undo()
         store.sync()
         assert set(store.universe_files("TOP3000")) == {older.year, newer.year}
+
+
+@settings(max_examples=12, deadline=None)
+@given(year=st.integers(min_value=1980, max_value=2050), remove=st.booleans(),
+       years=st.sampled_from(("default", "explicit", "fingerprint")))
+def test_pinned_membership_change_takes_precedence_over_unreadable_metadata(year, remove, years):
+    with tempfile.TemporaryDirectory() as tmp, pytest.MonkeyPatch.context() as patch:
+        root = Path(tmp)
+        day = date(year, 1, 2)
+        _universe(root, "top3000", [(day, 1)])
+        data = root / f"universe/top3000/year={year}.parquet"
+        sidecar = data.with_suffix(".meta.json.etag")
+        store = FeatureStore(root)
+        store.universe_files("TOP3000")
+        if remove:
+            data.unlink()
+        else:
+            _universe(root, "top3000", [(day, 2)])
+        sidecar.write_text("etag")
+        stat = Path.stat
+
+        def deny(path, *args, **kwargs):
+            if path == sidecar:
+                raise PermissionError("unreadable metadata sidecar")
+            return stat(path, *args, **kwargs)
+
+        patch.setattr(Path, "stat", deny)
+        kwargs = {"default": {}, "explicit": {"years": [year]}, "fingerprint": {"fingerprint_years": {year}}}[years]
+        with pytest.raises(InputChanged, match=data.name):
+            store.universe_files("TOP3000", rule=UniverseRule(), **kwargs)
 
 
 def test_load_spans_years(root):

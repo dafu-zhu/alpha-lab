@@ -19,10 +19,10 @@ from __future__ import annotations
 import json
 import os
 import shutil
-from contextlib import closing
+from contextlib import closing, suppress
 from dataclasses import dataclass
 from pathlib import Path
-from stat import S_ISREG
+from stat import S_ISDIR, S_ISREG
 from tempfile import NamedTemporaryFile
 from uuid import uuid4
 
@@ -65,7 +65,7 @@ def _replaced(exc: ClientError) -> bool:
 def _read_etag(path: Path) -> bytes | None:
     sidecar = _sidecar(path)
     try:
-        if S_ISREG(sidecar.stat().st_mode):
+        if S_ISREG(sidecar.stat(follow_symlinks=False).st_mode):
             return sidecar.read_bytes()
     except FileNotFoundError:
         pass
@@ -178,45 +178,84 @@ class LakeClient:
     def _mirror_lock(self) -> FileLock:
         return FileLock(self.mirror_root / _LOCK_NAME)
 
-    def _files(self, prefix: str) -> list[Path]:
+    def _entries(self, directory: Path, failed: dict[str, OSError]) -> list[os.DirEntry]:
+        try:
+            with os.scandir(directory) as entries:
+                return list(entries)
+        except FileNotFoundError:
+            return []
+        except OSError as e:
+            name = directory.relative_to(self.mirror_root).as_posix()
+            failed[f"{name}/" if name != "." else "/"] = e
+            return []
+
+    def _files(self, prefix: str, failed: dict[str, OSError], *, exact: bool = False) -> list[Path]:
         """Mirror data files whose keys start with ``prefix``, using the exact names on disk as S3 does."""
         head, _, tail = prefix.rpartition("/")
-        self.local_path(prefix)  # refuses a key escaping the mirror root
+        try:
+            self.local_path(prefix)  # refuses a key escaping the mirror root
+        except OSError as e:
+            failed[prefix or "/"] = e
+            return []
         base = self.mirror_root
         for part in head.split("/") if head else ():
-            if not base.is_dir() or part not in os.listdir(base):  # exact name: Windows paths ignore case
+            entry = next((e for e in self._entries(base, failed) if e.name == part), None)
+            if entry is None:
                 return []
             base = base / part
-        if not base.is_dir():
-            return []
+            try:
+                if not entry.is_dir(follow_symlinks=False) or base.is_junction():
+                    return []
+            except OSError as e:
+                failed[base.relative_to(self.mirror_root).as_posix() + "/"] = e
+                return []
         hits: list[Path] = []
-        with os.scandir(base) as entries:
-            for entry in entries:
-                if not entry.name.startswith(tail):
+        pending = [(base, tail)]
+        while pending:
+            directory, start = pending.pop()
+            for entry in self._entries(directory, failed):
+                if not (entry.name == start if exact else entry.name.startswith(start)):
                     continue
                 path = Path(entry.path)
-                if entry.is_dir():
-                    hits.extend(Path(d) / f for d, _, files in os.walk(path) for f in files)
-                else:
-                    hits.append(path)
-        return [f for f in hits if f != self.mirror_root / _LOCK_NAME and not f.name.endswith(".etag")]
+                try:
+                    if entry.is_dir(follow_symlinks=False):
+                        if not exact and not path.is_junction():
+                            pending.append((path, ""))
+                    elif (path != self.mirror_root / _LOCK_NAME and not path.name.endswith(".etag")
+                          and entry.is_file(follow_symlinks=False)):
+                        hits.append(path)
+                except OSError as e:
+                    failed[path.relative_to(self.mirror_root).as_posix()] = e
+        return hits
 
     @staticmethod
     def _discard_copy(path: Path) -> int | None:
         """With the mirror locked, remove a data file and its sidecar if the bytes are safe to discard."""
-        if _read_etag(path) in (None, _PENDING_ETAG):
+        record = _read_etag(path)
+        if record in (None, _PENDING_ETAG):
             return None
-        size = path.stat().st_size
-        path.unlink()
-        _sidecar(path).unlink(missing_ok=True)
-        return size
+        original = path.stat()
+        # Clear the trusted ETag before the filename becomes available for reuse.
+        _sidecar(path).unlink()
+        try:
+            path.unlink()
+        except FileNotFoundError:
+            return None
+        except OSError:
+            with suppress(FileNotFoundError):
+                if os.path.samestat(original, path.stat()):
+                    _write_etag(path, record)
+            raise
+        return original.st_size
 
     def discard_copy(self, key: str) -> bool:
         """Drop one exact cached key. Local-only data and bytes of uncertain ownership are kept."""
         with self._mirror_lock():
-            path = self.local_path(key)
-            return (path.is_file() and self._case_alias(key, {}) is None
-                    and self._discard_copy(path) is not None)
+            failed = {}
+            paths = self._files(key, failed, exact=True)
+            if failed:
+                raise LakeMirrorIncomplete(failed)
+            return bool(paths) and self._discard_copy(paths[0]) is not None
 
     def evict(self, prefix: str) -> tuple[int, int]:
         """Delete cached copies and their sidecars under the case-exact S3 ``prefix``.
@@ -224,7 +263,7 @@ class LakeClient:
         n = freed = 0
         failed = {}
         with self._mirror_lock():
-            for path in self._files(prefix):
+            for path in self._files(prefix, failed):
                 try:
                     size = self._discard_copy(path)
                 except OSError as e:
@@ -240,9 +279,16 @@ class LakeClient:
     def evict_mirrored(self, under: str = "data/") -> tuple[int, int]:
         """``evict`` every prefix below ``under`` that this process mirrored (another process's inputs stay)."""
         n = freed = 0
+        failed = {}
         for prefix in sorted(p for p in self.mirrored if p.startswith(under)):
-            a, b = self.evict(prefix)
+            try:
+                a, b = self.evict(prefix)
+            except LakeMirrorIncomplete as e:
+                failed.update(e.failed)
+                continue
             n, freed = n + a, freed + b
+        if failed:
+            raise LakeMirrorIncomplete(failed)
         return n, freed
 
     def prune(self, max_gb: float | None = None) -> tuple[int, int, int]:
@@ -254,7 +300,7 @@ class LakeClient:
         failed = {}
         with self._mirror_lock():
             entries = []
-            for path in self._files(""):
+            for path in self._files("", failed):
                 try:
                     info = path.stat()
                 except FileNotFoundError:
@@ -320,7 +366,10 @@ class LakeClient:
         has exactly its name. ``names`` caches folder listings."""
         base, parts = self.mirror_root, key.split("/")
         for i, part in enumerate(parts):
-            if not base.is_dir():
+            try:
+                if not S_ISDIR(base.stat().st_mode):
+                    return None
+            except (FileNotFoundError, NotADirectoryError):
                 return None
             if base not in names:
                 names[base] = os.listdir(base)
@@ -339,7 +388,7 @@ class LakeClient:
         root = str(self.mirror_root.resolve())
         return root != root.swapcase() and os.path.exists(root.swapcase())
 
-    def _check_case(self, keys: list[str]) -> None:
+    def _check_case(self, keys: list[str], failed: dict[str, OSError] | None = None) -> None:
         """``LakeKeyCollision`` unless the mirror can hold each of ``keys`` at exactly its path: none reaches an
         existing folder or file named with other letter case, and no two of them have folders or names that differ
         only in case, when the file system ignores case."""
@@ -347,7 +396,14 @@ class LakeClient:
         seen: dict[str, str] = {}  # lower-cased folder or key -> as listed
         blind: bool | None = None
         for key in keys:
-            if (other := self._case_alias(key, names)) is not None:
+            try:
+                other = self._case_alias(key, names)
+            except OSError as e:
+                if failed is None:
+                    raise
+                failed[key] = e
+                other = None
+            if other is not None:
                 raise LakeKeyCollision(f"S3 key {key} would land on the mirror's {other}: this file system ignores "
                                        f"letter case, so the mirror cannot hold both")
             parts = key.split("/")
@@ -374,9 +430,9 @@ class LakeClient:
             listed = self.list_keys(prefix)
             held = {info.key for info in listed}
             wanted = [info for info in listed if info.key.endswith(suffixes)]
-            self._check_case([info.key for info in wanted])  # before any change
+            self._check_case([info.key for info in wanted], failed)  # before any change
             self.mirrored.add(prefix)
-            for path in self._files(prefix):
+            for path in self._files(prefix, failed):
                 key = path.relative_to(self.mirror_root).as_posix()
                 if key.endswith(suffixes) and key not in held:
                     try:
@@ -384,7 +440,13 @@ class LakeClient:
                     except OSError as e:
                         failed[key] = e
             for info in wanted:
-                dest = self.local_path(info.key)
+                if info.key in failed:
+                    continue
+                try:
+                    dest = self.local_path(info.key)
+                except OSError as e:
+                    failed[info.key] = e
+                    continue
                 try:
                     if mirror_etag(dest) == info.etag and dest.stat().st_size == info.size:
                         continue

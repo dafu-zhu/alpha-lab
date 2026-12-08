@@ -558,7 +558,11 @@ class FeatureStore:
             try:
                 self._client.mirror(f"alphalab/{prefix}")
             except LakeMirrorIncomplete as e:
-                failed = {name.removeprefix("alphalab/"): str(error) for name, error in e.failed.items()}
+                for name, error in e.failed.items():
+                    if name == "/" or (name.endswith("/") and f"alphalab/{prefix}".startswith(name)):
+                        failed[prefix] = str(error)
+                    else:
+                        failed[name.removeprefix("alphalab/")] = str(error)
                 log.warning("universe %s: %s", key, e)
             for rel in list(self._unverified):
                 if rel.startswith(prefix):
@@ -583,12 +587,20 @@ class FeatureStore:
 
     def _check_universe_inputs(self, key: str, years: Iterable[int]) -> None:
         """Refuse incomplete member files and metadata before using any of the requested years."""
+        prefix = f"universe/{key.lower()}/"
+        if error := self._unverified.get(prefix):
+            raise UnreadableInput(f"{prefix} could not be refreshed from S3: {error}")
         for year in sorted(set(years)):
-            for suffix in ("parquet", "meta.json"):
-                rel = f"universe/{key.lower()}/year={year}.{suffix}"
-                _version(self.root / rel)
-                if (error := self._unverified.get(rel)) is not None:
-                    raise UnreadableInput(f"{rel} could not be refreshed from S3: {error}")
+            member = f"{prefix}year={year}.parquet"
+            meta = f"{prefix}year={year}.meta.json"
+            try:
+                for rel in (member, meta):
+                    _version(self.root / rel)
+                    if (error := self._unverified.get(rel)) is not None:
+                        raise UnreadableInput(f"{rel} could not be refreshed from S3: {error}")
+            except UnreadableInput:
+                self._check_pin(member, self.root / member)
+                raise
 
     def universe_files(self, name: str, rule=None, years: Collection[int] | None = None, *,
                        fingerprint_years: Collection[int] | None = None) -> dict[int, str]:
@@ -602,23 +614,27 @@ class FeatureStore:
             raise KeyError(f"unknown universe {name!r}; valid: {', '.join(UNIVERSES)}")
         prefix = f"universe/{key.lower()}/"
         directory = self.root / prefix
+        self._check_universe_inputs(key, ())
         paths = _local_years(directory)
-        if fingerprint_years is None:
+        rule_applies = rule is not None and key in RANKED_UNIVERSES
+        default_rule_years = rule_applies and years is None
+        available = set(paths)
+        if fingerprint_years is None or default_rule_years:
             pending = (p.name for p in directory.glob("year=*.etag"))
             failed = (rel.removeprefix(prefix) for rel in self._unverified if rel.startswith(prefix))
-            covered = set(paths)
             for name in (*pending, *failed):
                 if m := _UNIVERSE_YEAR_INPUT.fullmatch(name):
-                    covered.add(int(m[1]))
-        else:
-            covered = set(fingerprint_years)
-        covered.update(years or ())
+                    available.add(int(m[1]))
+        span = years
+        if default_rule_years and available:
+            span = range(min(available), max(available) + 1)
+        covered = set(available if fingerprint_years is None else fingerprint_years)
+        covered.update(span or ())
         self._check_universe_inputs(key, covered)
         fingerprints = {year: _fingerprint(path) for year, path in paths.items()
                         if fingerprint_years is None or year in fingerprint_years}
         out = self._pin_years(f"universe/{key.lower()}", fingerprints, fingerprint_years)
-        span = years if years is not None else range(min(paths), max(paths) + 1) if paths else range(0)
-        if len(span) and rule is not None and key in RANKED_UNIVERSES:
+        if span and rule_applies:
             self._check_rule(key, span, rule)
         return out
 

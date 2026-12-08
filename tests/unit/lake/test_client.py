@@ -1,5 +1,7 @@
 """Unit tests for the S3 lake client (boto3 stubbed)."""
 
+import os
+import subprocess
 import tempfile
 from concurrent.futures import ThreadPoolExecutor
 from io import BytesIO
@@ -255,6 +257,128 @@ def test_sidecar_directory_does_not_turn_a_local_file_into_a_copy(operation, nam
         else:
             assert lake.prune(0) == (1, 4, 5)
         assert local.read_bytes() == b"local" and not nested.exists()
+
+
+@pytest.mark.parametrize("operation", ("mirror", "evict", "prune"))
+@pytest.mark.parametrize("link_kind", ("symlink", "junction"))
+@settings(max_examples=4, deadline=None)
+@given(parent=st.sampled_from(("", "data/", "data/nested/")), payload=st.binary(min_size=1, max_size=6))
+def test_cleanup_stays_in_real_mirror_directories(operation, link_kind, parent, payload):
+    with tempfile.TemporaryDirectory() as tmp, pytest.MonkeyPatch.context() as patch:
+        root = Path(tmp) / "lake"
+        unrelated = Path(tmp) / "unrelated"
+        outside = _put(unrelated, "copy.parquet", payload)
+        peer = _put(root, parent + "keep.parquet")
+        link = root / (parent + "linked")
+        if link_kind == "junction":
+            if os.name != "nt":
+                pytest.skip("Windows junctions")
+            result = subprocess.run(["cmd.exe", "/d", "/c", "mklink", "/J", str(link), str(unrelated)],
+                                    capture_output=True)
+            if result.returncode:
+                pytest.skip("Cannot create a temporary directory junction")
+        else:
+            try:
+                link.symlink_to(unrelated, target_is_directory=True)
+            except (NotImplementedError, OSError):
+                pytest.skip("Cannot create a temporary directory symlink")
+        lake = FakeLake(root, {})
+        unlink = Path.unlink
+
+        def refuse_outside_mirror(path, *args, **kwargs):
+            assert path.resolve().is_relative_to(root.resolve()), "cleanup escaped the mirror"
+            return unlink(path, *args, **kwargs)
+
+        patch.setattr(Path, "unlink", refuse_outside_mirror)
+        if operation == "mirror":
+            lake.mirror(parent)
+        elif operation == "evict":
+            lake.evict(parent)
+        else:
+            lake.prune(0)
+        assert outside.read_bytes() == payload
+        assert not peer.exists()
+
+
+@settings(max_examples=16, deadline=None)
+@given(operation=st.sampled_from(("mirror", "evict", "prune")),
+       denied=st.sampled_from(("etag", "data", "data_reused")), payload=st.binary(min_size=1, max_size=8))
+def test_interrupted_cleanup_keeps_the_file_and_its_provenance(operation, denied, payload):
+    with tempfile.TemporaryDirectory() as tmp, pytest.MonkeyPatch.context() as patch:
+        root = Path(tmp)
+        key = "data/example/copy.parquet"
+        path = _put(root, key, payload)
+        tag = path.with_suffix(".parquet.etag")
+        lake = FakeLake(root, {})
+        operations = {"mirror": lambda: lake.mirror("data/"), "evict": lambda: lake.evict("data/"),
+                      "prune": lambda: lake.prune(0)}
+        unlink = Path.unlink
+
+        def deny(path_to_unlink, *args, **kwargs):
+            if path_to_unlink == (tag if denied == "etag" else path):
+                if denied == "data_reused":
+                    local = path.with_suffix(".local")
+                    local.write_bytes(b"local")
+                    local.replace(path)
+                raise PermissionError("open in another process")
+            return unlink(path_to_unlink, *args, **kwargs)
+
+        patch.setattr(Path, "unlink", deny)
+        with pytest.raises(LakeMirrorIncomplete) as err:
+            operations[operation]()
+        assert set(err.value.failed) == {key}
+        patch.undo()
+        if denied == "data_reused":
+            assert (path.read_bytes(), mirror_etag(path)) == (b"local", None)
+            assert lake.evict(key) == (0, 0)
+            return
+        assert (path.read_bytes(), mirror_etag(path)) == (payload, "e")
+        operations[operation]()
+        assert not path.exists() and not tag.exists()
+        path.write_bytes(b"local")
+        assert lake.evict(key) == (0, 0)
+        assert path.read_bytes() == b"local"
+
+
+@pytest.mark.parametrize("operation", ("mirror", "evict", "prune", "evict_mirrored"))
+@settings(max_examples=6, deadline=None)
+@given(level=st.integers(min_value=0, max_value=4), payload=st.binary(min_size=1, max_size=6))
+def test_inaccessible_subtrees_leave_other_prefixes_usable(operation, level, payload):
+    with tempfile.TemporaryDirectory() as tmp, pytest.MonkeyPatch.context() as patch:
+        root = Path(tmp)
+        blocked = "data/a/" + "branch/" * level + "locked/"
+        bad = _put(root, blocked + "copy.parquet")
+        sibling = "data/z/copy.parquet"
+        lake = FakeLake(root, {bad.relative_to(root).as_posix(): (b"updated", "new"),
+                               sibling: (payload, "z")} if operation == "mirror" else {})
+        if operation != "mirror":
+            _put(root, sibling)
+        lake.mirrored.add("data/a/")
+        lake.mirrored.add("data/z/")
+        scandir, listdir = os.scandir, os.listdir
+
+        def deny_scan(path):
+            if Path(path) == bad.parent:
+                raise PermissionError("cannot list this subtree")
+            return scandir(path)
+
+        def deny_list(path):
+            if Path(path) == bad.parent:
+                raise PermissionError("cannot list this subtree")
+            return listdir(path)
+
+        patch.setattr(os, "scandir", deny_scan)
+        patch.setattr(os, "listdir", deny_list)
+        operations = {"mirror": lambda: lake.mirror("data/"), "evict": lambda: lake.evict("data/"),
+                      "prune": lambda: lake.prune(0), "evict_mirrored": lake.evict_mirrored}
+        with pytest.raises(LakeMirrorIncomplete) as err:
+            operations[operation]()
+        assert blocked in err.value.failed
+        assert bad.read_bytes() == b"x"
+        if operation == "mirror":
+            assert (root / sibling).read_bytes() == payload
+        else:
+            assert not (root / sibling).exists()
 
 
 @pytest.mark.parametrize("operation", ("evict", "prune", "drop"))
