@@ -835,10 +835,13 @@ def test_files_of_a_year_after_the_calendar_do_not_change_the_default_selection(
         assert run.weights.equals(short.weights) and "9" not in run.weights.columns
 
 
-@settings(max_examples=24, deadline=None)
+@settings(max_examples=32, deadline=None)
+@example(stage="after_windows", target="unused_returns", change=1)
+@example(stage="after_windows", target="discovery_returns", change=1)
 @given(
     stage=st.sampled_from(("before_windows", "after_windows", "during_universes")),
-    target=st.sampled_from(("returns", "deleted_returns", "selection_calendar", "holdout_calendar", "later_calendar")),
+    target=st.sampled_from(("returns", "deleted_returns", "unused_returns", "discovery_returns",
+                            "selection_calendar", "holdout_calendar", "later_calendar")),
     change=st.integers(1, 100),
 )
 def test_a_rebuild_during_load_cannot_change_pinned_inputs(base, stage, target, change):
@@ -851,12 +854,22 @@ def test_a_rebuild_during_load_cannot_change_pinned_inputs(base, stage, target, 
         def snapshot():
             return load_snapshot("hist-test", caller, CONV, field_map=FIELD_MAP, exclude=EXCLUDE)
 
-        before = snapshot()
         days = list(CAL)
+        if target in ("unused_returns", "discovery_returns"):
+            extra = date(2025, 1, 2)
+            # Only a calendar session makes holdout discovery probe the all-null 2025 file.
+            pl.DataFrame({"date": [extra], "1": pl.Series([None], dtype=pl.Float64)}).write_parquet(
+                root / "features" / "returns" / "year=2025.parquet")
+            if target == "discovery_returns":
+                days.append(extra)
+                (root / "master" / "calendar.parquet").unlink()
+                write_calendar(root, days)
+        before = snapshot()
 
         def rebuild():
-            if target in ("returns", "deleted_returns"):
-                path = root / "features" / "returns" / "year=2024.parquet"
+            if target in ("returns", "deleted_returns", "unused_returns", "discovery_returns"):
+                year = 2025 if target in ("unused_returns", "discovery_returns") else 2024
+                path = root / "features" / "returns" / f"year={year}.parquet"
                 if target == "deleted_returns":
                     path.unlink()
                 else:
@@ -885,8 +898,9 @@ def test_a_rebuild_during_load_cannot_change_pinned_inputs(base, stage, target, 
             return result
 
         patch.setattr(loader, name, with_rebuild)
-        if target in ("returns", "deleted_returns"):
-            with pytest.raises(InputChanged, match="features/returns/year=2024"):
+        if target in ("returns", "deleted_returns", "discovery_returns"):
+            year = 2025 if target == "discovery_returns" else 2024
+            with pytest.raises(InputChanged, match=f"features/returns/year={year}"):
                 snapshot()
             return
 
@@ -898,7 +912,8 @@ def test_a_rebuild_during_load_cannot_change_pinned_inputs(base, stage, target, 
         assert loaded.store.sessions(date.min, loaded.holdout.bound).tolist() == DATA
         assert loaded.simulate("rank(close)").pnl.equals(before.simulate("rank(close)").pnl)
         assert (fresh.key() != before.key()) == (target == "selection_calendar")
-        assert (fresh.holdout_key() != before.holdout_key()) == (target != "later_calendar")
+        assert (fresh.holdout_key() != before.holdout_key()) == (
+            target in ("selection_calendar", "holdout_calendar"))
 
 
 @settings(max_examples=16, deadline=None)

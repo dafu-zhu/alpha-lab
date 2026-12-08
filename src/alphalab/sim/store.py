@@ -24,7 +24,8 @@ import logging
 import os
 import re
 from collections import OrderedDict
-from collections.abc import Iterable
+from collections.abc import Collection, Iterable
+from contextlib import contextmanager
 from datetime import date
 from pathlib import Path
 from typing import Literal
@@ -32,7 +33,7 @@ from typing import Literal
 import numpy as np
 import polars as pl
 
-from alphalab.lake.client import InputChanged
+from alphalab.lake.client import InputChanged, mirror_etag
 
 # back-adjusted classes: per-share amounts (÷ adjfactor_t × adjfactor_anchor) and share counts
 # (× _cumfacshr_t / _cumfacshr_anchor); every other field (cap, returns, groups, factors) is never adjusted
@@ -103,9 +104,8 @@ def _etag_file(path: Path) -> Path:
 
 def _fingerprint(path: Path) -> str:
     """The S3 ETag a mirror copy was downloaded with, else ``sha1:<hex>`` of the bytes (a local-only file)."""
-    etag = _etag_file(path)
-    if etag.is_file():
-        return etag.read_text().strip()
+    if (etag := mirror_etag(path)) is not None:
+        return etag
     with path.open("rb") as source:
         return "sha1:" + hashlib.file_digest(source, "sha1").hexdigest()
 
@@ -210,10 +210,13 @@ class FeatureStore:
             raise InputChanged(f"{rel} was fingerprinted as {want} but now holds {fp}: load the snapshot again")
         return fp
 
-    def _pin_years(self, directory: str, fingerprints: dict[int, str]) -> dict[int, str]:
+    def _pin_years(self, directory: str, fingerprints: dict[int, str],
+                   years: Collection[int] | None = None) -> dict[int, str]:
         paths = {f"{directory}/year={year}.parquet" for year in fingerprints}
-        for rel in self._pins:
-            if rel.startswith(f"{directory}/") and rel not in paths:
+        previous = (self._pins.keys() if years is None
+                    else {f"{directory}/year={year}.parquet" for year in years} & self._pins.keys())
+        for rel in previous - paths:
+            if rel.startswith(f"{directory}/"):
                 raise InputChanged(f"{rel} is gone after it was fingerprinted: load the snapshot again")
         return {year: self._pin(f"{directory}/year={year}.parquet", fp)
                 for year, fp in sorted(fingerprints.items())}
@@ -239,18 +242,29 @@ class FeatureStore:
             raise InputChanged(f"{rel} was fingerprinted as {want} but {now}: its source changed after the "
                                f"fingerprint was taken; load the snapshot again")
 
-    def _read_parquet(self, path: Path, *, columns: list[str] | None = None) -> pl.DataFrame:
+    @contextmanager
+    def _verify_read(self, path: Path):
+        rel = path.relative_to(self.root).as_posix()
+        if rel not in self._pins:
+            yield
+            return
         try:
-            return pl.read_parquet(path, columns=columns)
+            before = path.stat()
+            yield
         finally:
-            # Builders can replace the file after the initial check, including during the read.
-            self._check_pin(path.relative_to(self.root).as_posix(), path)
+            self._check_pin(rel, path)
+        # A competing download could restore the pinned ETag after a read of a different file.
+        after = path.stat()
+        if (before.st_dev, before.st_ino) != (after.st_dev, after.st_ino):
+            raise InputChanged(f"{rel} was replaced during the read: load the snapshot again")
+
+    def _read_parquet(self, path: Path, *, columns: list[str] | None = None) -> pl.DataFrame:
+        with self._verify_read(path):
+            return pl.read_parquet(path, columns=columns)
 
     def _read_parquet_schema(self, path: Path) -> dict[str, pl.DataType]:
-        try:
+        with self._verify_read(path):
             return pl.read_parquet_schema(path) if path.exists() else {}
-        finally:
-            self._check_pin(path.relative_to(self.root).as_posix(), path)
 
     def _file(self, field: str, name: str) -> Path:
         """Local path of ``features/<field>/<name>``, downloaded (with its year meta) when missing and a client is
@@ -286,7 +300,7 @@ class FeatureStore:
         c = self._cal()
         return c[(c >= _d64(start)) & (c <= _d64(end))]
 
-    def _session_years(self, start: date, end: date) -> list[int]:
+    def session_years(self, start: date, end: date) -> list[int]:
         """The years holding a session of [start, end], ascending: the only years a read of the window opens (a year
         of the window without a session, before or after the calendar, is never read)."""
         days = self._sessions(start, end)
@@ -392,7 +406,7 @@ class FeatureStore:
         def make():
             sessions = self._sessions(start, end)
             ids = [np.empty(0, np.int64)]
-            for y in self._session_years(start, end):
+            for y in self.session_years(start, end):
                 u = self._uyear("TOP3000", y)
                 if u is not None:
                     ids.append(u[1][np.isin(u[0], sessions)])  # members on a session of the window
@@ -406,7 +420,7 @@ class FeatureStore:
         def make():
             out = np.full((len(sessions), len(cols)), np.nan)
             dtype = None
-            for y in self._session_years(start, end):
+            for y in self.session_years(start, end):
                 yr = self._year(field, y)
                 if yr is None:
                     continue
@@ -507,8 +521,10 @@ class FeatureStore:
                 cache.clear()
         return self._s3_years
 
-    def year_files(self, field: str) -> dict[int, str]:
+    def year_files(self, field: str, years: Collection[int] | None = None) -> dict[int, str]:
         """``field``'s year files, as ``load`` reads them: year -> fingerprint, ascending.
+
+        When ``years`` is given, only fingerprint and check those years.
 
         Without a lake client, the local files: a mirror copy is fingerprinted by the S3 ETag it was downloaded with,
         a local-only file (no ETag recorded) by a hash of its bytes. With a client (S3 listing taken on first use),
@@ -522,13 +538,16 @@ class FeatureStore:
         remote = self._s3_year_etags().get(field, {}) if self._client is not None else {}
         out: dict[int, str] = {}
         for year, path in _local_years(self.root / "features" / field).items():
+            if years is not None and year not in years:
+                continue
             if self._gone(field, path.name, path):
                 self._drop_copy(path, "its S3 object was deleted")
                 continue
             out[year] = remote[year] if self._copy_of_other(path, remote.get(year)) else _fingerprint(path)
         for year, etag in remote.items():
-            out.setdefault(year, etag)
-        return self._pin_years(f"features/{field}", out)
+            if years is None or year in years:
+                out.setdefault(year, etag)
+        return self._pin_years(f"features/{field}", out, years)
 
     def last_valued(self, field: str, start: date, end: date) -> date | None:
         """The last calendar session in [start, end] on which ``field``'s year files hold a value for any security,
@@ -537,7 +556,7 @@ class FeatureStore:
         days = self._sessions(start, end)
         if not len(days):
             return None
-        for year in reversed(self._session_years(start, end)):  # latest year first: one file each
+        for year in reversed(self.session_years(start, end)):  # latest year first: one file each
             yr = self._year(field, year)
             if yr is None:
                 continue
@@ -554,7 +573,7 @@ class FeatureStore:
         Without a window: the ``kind`` recorded in the field's year meta JSON (first year file found); MATRIX when
         absent."""
         if start is not None and end is not None:
-            for year in self._session_years(start, end):
+            for year in self.session_years(start, end):
                 if (got := self._year_kind(field, year)) is not None:
                     return got  # type: ignore[return-value]
             return "MATRIX"
@@ -591,7 +610,7 @@ class FeatureStore:
         names = [str(c) for c in cols]
         lst = pl.List(pl.Float64)
         parts = []
-        for y in self._session_years(start, end):
+        for y in self.session_years(start, end):
             path = self._file(field, f"year={y}.parquet")
             have = self._read_parquet_schema(path)
             if not have:
@@ -688,12 +707,12 @@ class FeatureStore:
             if len(days := self._sessions(start, end)):
                 self._check_coverage(key, days[-1].item())
         elif key not in self._memory and rule is not None:
-            self._check_rule(key, self._session_years(start, end), rule)
+            self._check_rule(key, self.session_years(start, end), rule)
 
         def make():
             sessions, cols = self._window(start, end)
             mask = np.zeros((len(sessions), len(cols)), dtype=bool)
-            for y in self._session_years(start, end):
+            for y in self.session_years(start, end):
                 u = self._uyear_or_previous(key, y) if fallback else self._uyear(key, y)
                 if u is None:
                     continue

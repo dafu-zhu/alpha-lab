@@ -372,7 +372,8 @@ def load_snapshot(
     store.sync(names)
 
     store.pin_calendar_sessions()
-    store.year_files("returns")  # _windows reads it; fingerprinted with the pv1 fields below
+    discovery_years = set(store.session_years(HOLDOUT_START, date.max))
+    store.year_files("returns", discovery_years)
     selection, holdout, problems = _windows(store, conv)
 
     def calendar_digest(end: date) -> str:
@@ -388,8 +389,11 @@ def load_snapshot(
     hold_inputs.update(hold_found)
     problems += upro
 
+    window_years = set(sel_years) | set(hold_years)
+
     def gaps(field: str) -> tuple[list[int], list[int], dict[int, str]]:
-        files = store.year_files(field)
+        years = window_years | discovery_years if field == "returns" else window_years
+        files = store.year_files(field, years)
         return [y for y in sel_years if y not in files], [y for y in hold_years if y not in files], files
 
     pv1 = sorted(PV1_FIELDS)
