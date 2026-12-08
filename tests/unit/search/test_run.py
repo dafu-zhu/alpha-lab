@@ -11,6 +11,7 @@ import functools
 import json
 import re
 import shlex
+import shutil
 import signal
 import sqlite3
 import tempfile
@@ -27,6 +28,7 @@ from alphalab.search import cli as search_cli
 from alphalab.brain.checks import load_config
 from alphalab.brain.pool.registry import Pool
 from alphalab.search import holdout as ho
+from alphalab.search import run as search_run
 from alphalab.search.generation import VariantGrid
 from alphalab.search.providers import ProviderError, ProviderLimit, SubscriptionRouter
 from alphalab.search.run import (
@@ -58,7 +60,8 @@ from alphalab.search.run_state import (
 from alphalab.search.snapshot import SearchSnapshot
 from alphalab.sim.settings import SimSettings
 from tests.unit.search.test_screening import add_member, sim
-from tests.unit.search.test_snapshot import build, load
+from tests.unit.search.test_snapshot import DATA, SECS, build, load
+from tests.unit.sim.conftest import put_field
 
 SMALL = VariantGrid(windows=(5, 20, 60), decays=(0,), neutralizations=("MARKET", "INDUSTRY"))  # short dry runs
 # Sharpe of the fake simulation by what the expression contains (first match), else WEAK
@@ -848,6 +851,112 @@ def test_the_cli_refuses_to_resume_a_run_on_other_pool_data(cli_env, tmp_path, c
     assert cli("--run-id", "cli-pool", "--resume", "--pool-root", str(tmp_path / "other")) == search_cli.EXIT_REFUSED
     assert "was set up against other pool data" in capsys.readouterr().out
     assert cli("--run-id", "cli-pool", "--resume", "--pool-root", str(tmp_path / "pool")) == 0
+
+
+@pytest.fixture(scope="module")
+def lakes(tmp_path_factory):
+    """The synthetic lake as ``open_snapshot`` reads it for real: as built, with a selection-window input rebuilt
+    (``changed``: a run recorded on the first no longer matches), and with an input gone (``unavailable``)."""
+    base = tmp_path_factory.mktemp("lake")
+    build(base)
+    changed = shutil.copytree(base, base.parent / f"{base.name}-changed")
+    put_field(changed, "returns", [(d, s, 0.002 * s) for d in DATA if d.year == 2023 for s in SECS])
+    gone = shutil.copytree(base, base.parent / f"{base.name}-gone")
+    for p in (gone / "features" / "split").glob("year=2015.*"):
+        p.unlink()
+    return {"base": base, "changed": changed, "unavailable": gone}
+
+
+# how one ``alab search run`` ends: it finishes, Ctrl-C on a simulation, the providers close, a snapshot input changed
+# or gone, other pool data, another consultant-test config, no router, an unexpected error loading the snapshot, or
+# SIGTERM while it loads
+ENDINGS = ("finish", "ctrl-c", "limit", "changed", "unavailable", "other-pool", "config", "router", "error",
+           "sigterm")
+_RUN_IDS = iter(range(10 ** 6))
+
+
+@hyp_settings(PROPERTY, max_examples=15)
+@given(steps=st.lists(st.tuples(st.sampled_from(ENDINGS), st.booleans(), st.integers(1, 63)), min_size=1,
+                      max_size=3))
+# Ctrl-C before the first screen completed, then a resume refused: a selection-window input rebuilt, or one gone
+@example(steps=[("ctrl-c", False, 1), ("changed", True, 1)])
+@example(steps=[("ctrl-c", False, 1), ("unavailable", True, 1)])
+@example(steps=[("router", False, 1)])  # a new run whose router cannot be built: refused after the run was created
+@example(steps=[("ctrl-c", False, 30), ("error", True, 1)])  # a resume failing while it loads the snapshot
+def test_however_the_cli_ends_it_never_leaves_a_run_marked_running(lakes, tmp_path, steps):
+    """Whatever ends a ``alab search run`` (new or ``--resume``), the run it opened is recorded ``finished`` (exactly
+    when it exits 0 with the run done) or ``stopped``: never ``running``, which only a process at work may claim. A
+    refused or failed command asks no provider and charges nothing, and the run resumes to the end afterwards."""
+    runs, rid = tmp_path / "runs", f"cli-ends-{next(_RUN_IDS)}"
+    pools = {"base": tmp_path / "pool", "other": tmp_path / "pool-other"}
+    if not pools["base"].exists():
+        _pool(pools["base"])
+        _pool(pools["other"], base_seed=7)
+    cards_file, catalog = tmp_path / "cards.json", tmp_path / "fields.csv"
+    cards_file.write_text(json.dumps([{k: v for k, v in c.to_dict().items() if k != "trial_cap"} for c in CARDS]),
+                          encoding="utf-8")
+    catalog.write_text("id,description,type,alphaCount\nreturns,Daily returns,MATRIX,600\n", encoding="utf-8")
+    db, setup = runs / rid / "run.db", None
+    changed_cfg = {**load_config(), "synthetic_change": 1}
+
+    def cli(ending: str, resume: bool, at: int) -> tuple[int | None, FakeProvider]:
+        lake, pool, cfg = setup_of(ending)
+        provider = FakeProvider(fail_from=1 + at % 7 if ending == "limit" else None)
+        sim_ = Sim(stop_at=at if ending == "ctrl-c" else None)
+        argv = ["search", "run", "--runs-root", str(runs), "--run-id", rid, "--pool-root", str(pool)]
+        argv += ["--resume"] if resume else ["--snapshot", "hist-test", "--hypotheses", str(cards_file), "--catalog",
+                                             str(catalog), "--budget", "60", "--trial-cap", "12", "--variants", "3"]
+        with pytest.MonkeyPatch.context() as mp:
+            mp.setattr(SearchSnapshot, "simulate", lambda self, *a, **k: sim_(self, *a, **k))
+            mp.setattr(search_cli, "VariantGrid", lambda: SMALL)
+            mp.setattr(search_run, "load_config", lambda: cfg if cfg is not None else load_config())
+            if ending == "router":
+                def no_router(names):
+                    raise ValueError("synthetic: the provider CLIs cannot be started")
+                mp.setattr(search_cli, "make_router", no_router)
+            else:
+                mp.setattr(search_cli, "make_router", lambda names: router(provider))
+            if ending in ("error", "sigterm"):
+                def failing(sid, expect=None):
+                    if ending == "sigterm":
+                        _sigterm()
+                    raise OSError("synthetic: the lake mirror cannot be read")
+                mp.setattr(search_cli, "open_snapshot", failing)
+            else:
+                mp.setattr(search_cli, "open_snapshot", lambda sid, expect=None: load(lake, sid, expect=expect))
+            try:
+                return alab._run_subcommand(argv), provider
+            except OSError:
+                if ending != "error":
+                    raise
+                return None, provider
+
+    def setup_of(ending: str):
+        lake = lakes[ending] if ending in ("changed", "unavailable") else lakes["base"]
+        return lake, pools["other" if ending == "other-pool" else "base"], changed_cfg if ending == "config" else None
+
+    for ending, resume, at in steps:
+        existed = db.is_file()
+        before = _status(runs, rid) if existed else None
+        spent = _row(runs, rid, "SELECT COUNT(*) FROM trials") if existed else 0
+        code, provider = cli(ending, resume, at)
+        if not db.is_file():
+            assert code != 0
+            continue
+        if not existed:
+            setup = ending  # the run was created here, with this step's snapshot, pool and config
+        after = _status(runs, rid)
+        assert after != "running", f"{ending} (resume={resume}) left the run running"
+        if code == 0 or before == "finished":
+            assert after == "finished"
+        else:
+            assert after == "stopped"
+        if code in (None, search_cli.EXIT_REFUSED):
+            assert not provider.requests and _row(runs, rid, "SELECT COUNT(*) FROM trials") == spent
+    # following up with the run's own inputs ends it
+    end = setup or "finish"
+    assert cli("finish" if end in ("ctrl-c", "limit", "router", "error", "sigterm") else end, db.is_file(), 1)[0] == 0
+    assert _status(runs, rid) == "finished" and _frozen(runs, rid)["spent"] <= 60
 
 
 def test_the_cli_reports_zero_survivors_clearly(cli_env, tmp_path, capsys, monkeypatch, fake_sim):

@@ -14,7 +14,8 @@ BRAIN simulation, nothing here calls BRAIN. Exit status: 0 finished (the shortli
 run was refused (bad options, another configuration or plan under the run id, a changed snapshot, other pool data);
 3 stopped (no provider answered: resume later); 130 interrupted (Ctrl-C or SIGTERM): once the run and its plan are
 saved, the run is checkpointed and marked stopped (the message gives the resume command); before that nothing was
-saved (start it again). The message follows what the records hold, not where the interruption came.
+saved (start it again). The message follows what the records hold, not where the interruption came. However the
+command ends (refused, stopped, interrupted or failed), a run it opened is left stopped or finished, never running.
 
 A real run loads the TOP3000 snapshot over the selection window (several GB), so it is a server job (CLAUDE.md rule
 8: ``systemd-run --user --unit=al-job-search-<run> -p Nice=10 -p MemoryMax=3G --collect ...``), and the provider CLIs
@@ -222,14 +223,15 @@ def _new_run(args: argparse.Namespace) -> tuple[RunState, SearchPlan, Any, Any]:
     return RunState.open(config, args.runs_root, records=setup_records(plan, pool)), plan, snapshot, pool
 
 
-def _resumed_run(args: argparse.Namespace) -> tuple[RunState, SearchPlan, Any, Any]:
-    state = RunState.resume(args.run_id, args.runs_root)
+def _resumed_inputs(args: argparse.Namespace, state: RunState) -> tuple[SearchPlan, Any, Any]:
+    """What resuming ``state`` reads: the plan it saved, its snapshot (``SnapshotMismatch`` when the inputs it
+    recorded changed) and, when the plan uses one, the pool."""
     plan = saved_plan(state)
     if state.status == "finished":  # nothing left to read: the frozen shortlist is in the records
-        return state, plan, None, open_pool(args.pool_root) if plan.pool else None
+        return plan, None, open_pool(args.pool_root) if plan.pool else None
     snap = state.config.snapshot
     snapshot = open_snapshot(snap.snapshot_id, expect=dict(snap.inputs))
-    return state, plan, snapshot, open_pool(args.pool_root) if plan.pool else None
+    return plan, snapshot, open_pool(args.pool_root) if plan.pool else None
 
 
 @contextlib.contextmanager
@@ -330,10 +332,14 @@ def _interrupted(args: argparse.Namespace, state: RunState | None, resume: str) 
 def cmd_run(args: argparse.Namespace) -> int:
     resume = resume_command(args)
     with _sigterm_as_interrupt():  # from the start: an interruption is reported by what the records hold
-        state = None
+        state = None  # the run once this command opened it (opening marks it running)
         try:
             try:
-                state, plan, snapshot, pool = _resumed_run(args) if args.resume else _new_run(args)
+                if args.resume:
+                    state = RunState.resume(args.run_id, args.runs_root)
+                    plan, snapshot, pool = _resumed_inputs(args, state)
+                else:
+                    state, plan, snapshot, pool = _new_run(args)
             except (ValueError, KeyError, FileNotFoundError, RunStateError, SnapshotError, yaml.YAMLError) as e:
                 _out(f"refused: {e}")
                 return EXIT_REFUSED
@@ -345,6 +351,10 @@ def cmd_run(args: argparse.Namespace) -> int:
                 return EXIT_REFUSED
         except KeyboardInterrupt:
             return _interrupted(args, state, resume)
+        finally:  # however the command ends (refused, failed, interrupted), a run it opened is not left running
+            if state is not None:
+                with contextlib.suppress(Exception):  # never hide why it ended
+                    state.stop()  # a no-op once the run is finished
     print_report(outcome)
     if outcome.status != "finished":
         when = f" (a provider is expected back at {outcome.reopens_at.isoformat()})" if outcome.reopens_at else ""
