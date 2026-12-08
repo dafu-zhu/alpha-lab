@@ -129,10 +129,13 @@ def pool_root(root: Path | None) -> Path:
 def known_pool_root(root: Path | None) -> Path | None:
     """``root``, or the lake mirror's factor pool folder when the lake is set up, else ``None`` (no
     ``LOCAL_STORAGE_PATH``): a command that may not need the pool checks the one it knows of before anything else,
-    and asks for the lake only once it needs the pool. Resolves the path only, opens nothing."""
+    and asks for the lake only once it needs the pool. Any other error finding the pool is raised. Resolves the path
+    only, opens nothing."""
+    from alphalab.lake.client import LakeNotConfigured
+
     try:
         return pool_root(root)
-    except ValueError:  # the lake is not set up
+    except LakeNotConfigured:
         return None
 
 

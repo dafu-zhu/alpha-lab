@@ -678,6 +678,45 @@ def test_a_report_that_needs_no_pool_runs_without_the_lake(env, capsys, monkeypa
     assert files(env.runs / "bare") == before and env.sim.calls == calls and env.opened == []
 
 
+@pytest.mark.parametrize("mode", [(), ("--no-measure",)], ids=["measure", "report only"])
+@pytest.mark.parametrize("error", ["pool linked out of the mirror", "another lookup error"])
+def test_a_lake_pool_that_cannot_be_found_is_refused_before_the_run_is_opened(env, tmp_path, capsys, monkeypatch,
+                                                                             error, mode):
+    """Review 5: only a missing ``LOCAL_STORAGE_PATH`` means "no pool known". With the lake set up and no
+    ``--pool-root``, any other error finding its pool (its folder a link to a private folder outside the mirror, or
+    any other lookup error) refuses the report, measuring or not, before the run is read: an older ``run.db`` in WAL
+    mode stays as it was and no report is written."""
+    import alphalab.lake.client as lake
+
+    store = tmp_path / "store"
+    monkeypatch.setenv("LOCAL_STORAGE_PATH", str(store))
+    monkeypatch.setattr(lake, "load_dotenv", lambda *a, **k: False)  # no .env changes the setting
+    monkeypatch.setattr(lake.boto3, "Session", lambda **k: SimpleNamespace(client=lambda *a, **kw: None))
+    if error == "pool linked out of the mirror":
+        elsewhere = tmp_path / "elsewhere"
+        elsewhere.mkdir()
+        (store / "lake" / "alphalab").mkdir(parents=True)
+        link(store / "lake" / "alphalab" / "pool", elsewhere)
+        expected = "escapes mirror root"
+    else:
+        def lookup(self, key):
+            raise ValueError("the pool's folder cannot be found")
+
+        monkeypatch.setattr(lake.LakeClient, "local_path", lookup)
+        expected = "cannot be found"
+    assert env.search("lost") == 0
+    run = env.runs / "lost"
+    make_legacy_wal(run / "run.db")
+    seen, calls = tree(run), env.sim.calls
+    env.opened.clear()
+    capsys.readouterr()
+    code = alab._run_subcommand(["search", "report", "--runs-root", str(env.runs), "--run-id", "lost", *mode])
+    out = capsys.readouterr().out
+    assert code == search_cli.EXIT_REFUSED and expected in out, out
+    assert tree(run) == seen and env.sim.calls == calls and env.opened == []
+    assert not (run / report.MARKDOWN).exists() and not (run / report.JSON).exists()
+
+
 def test_the_report_is_staged_in_new_files(env, tmp_path, monkeypatch):
     """Finding 2: the report goes through staging files created new, never through a file or link already there,
     and a failed write leaves the previous report whole and no staging file behind."""
