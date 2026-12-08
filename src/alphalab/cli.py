@@ -17,6 +17,8 @@ Commands:
     alab pool add|today|show|record  Private factor pool: evaluate and admit, daily BRAIN-UI export, inspect, record feedback
     alab search run             One budgeted alpha search on the historical snapshot: generate, screen, revise, freeze the shortlist (--run-id R --snapshot S --hypotheses F|--binding F --budget N --trial-cap K, or --run-id R --resume); exit 3 stopped, 130 interrupted
     alab search report          Private report of a finished run: measure its shortlist on the holdout, write report.md/.json beside its records (--run-id R [--out DIR] [--no-measure])
+    alab search nightly         One scheduled date: run or resume its one checkpoint, write and check its report, publish report.md/.json and status.md/.json to the private alphalab/reports/date=D/ ([--date D] [--run-id R] + the search run options); exit 3 stopped, 130 interrupted
+    alab search brief           The Reporter's input for a date: its state, picks, stage and next action, last complete date, expiring signed links ([--date D] [--link-hours H] [--out FILE])
     alab sim calibrate         Grid-search simulator conventions against BRAIN ([--grid-size smoke] [--dry-run] [--resume]); exit 1 on FAIL
     alab sim alpha101           Simulate the 101 Formulaic Alphas, write/upload alphalab/reports/alpha101_baseline_<date>.parquet ([--smoke]); exit 1 unless all run and trade
 """
@@ -501,6 +503,30 @@ def _cmd_search_report(args) -> int:
     return search_cli.cmd_report(args)
 
 
+def _configure_search_nightly(parser) -> None:
+    from alphalab.search import nightly
+
+    nightly.configure_nightly(parser)
+
+
+def _cmd_search_nightly(args) -> int:
+    from alphalab.search import nightly
+
+    return nightly.cmd_nightly(args)
+
+
+def _configure_search_brief(parser) -> None:
+    from alphalab.search import nightly
+
+    nightly.configure_brief(parser)
+
+
+def _cmd_search_brief(args) -> int:
+    from alphalab.search import nightly
+
+    return nightly.cmd_brief(args)
+
+
 def _configure_cache_prune(parser) -> None:
     parser.add_argument("--max-gb", type=float, default=None,
                         help="Cache cap in GB (default ALPHALAB_CACHE_GB or 20)")
@@ -557,6 +583,10 @@ SUBCOMMANDS = {
                 _configure_search_run),
         "report": ("Measure a finished run's shortlist on the holdout and write its private report",
                    _cmd_search_report, _configure_search_report),
+        "nightly": ("Run one scheduled date's search and publish its private dated report and status",
+                    _cmd_search_nightly, _configure_search_nightly),
+        "brief": ("Print the Reporter's input for a date, with expiring signed links", _cmd_search_brief,
+                  _configure_search_brief),
     },
 }
 

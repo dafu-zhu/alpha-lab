@@ -1,6 +1,7 @@
 """Thin boto3 client for the Hetzner S3 data lake.
 
-Reads are allowed everywhere; writes are restricted to the ``alphalab/`` prefix.
+Reads are allowed everywhere; writes are restricted to the ``alphalab/`` prefix, as are the expiring signed links
+``presign`` makes to private objects.
 Raw lake files are mirrored byte-for-byte to ``$LOCAL_STORAGE_PATH/lake/<key>``; ``<file>.etag`` next to a mirror
 file records the S3 ETag it matches. Downloads also record a unique publication ID. ``mirror`` skips files whose
 ETag and size match the listing and drops copies of objects S3 no longer holds. Uploading
@@ -22,9 +23,11 @@ from contextlib import closing
 from dataclasses import dataclass
 from pathlib import Path
 from tempfile import NamedTemporaryFile
+from typing import Any
 from uuid import uuid4
 
 import boto3
+from botocore.config import Config
 from botocore.exceptions import ClientError
 from dotenv import load_dotenv
 from filelock import FileLock
@@ -36,6 +39,7 @@ WRITE_PREFIX = "alphalab/"
 PINNED = ("alphalab/master/", "alphalab/universe/")
 DEFAULT_CACHE_GB = 20.0
 _PENDING_ETAG = b"mirror publication in progress"
+MAX_LINK_SECONDS = 7 * 24 * 3600  # the longest a Signature Version 4 link may last
 
 
 def _sidecar(path: Path) -> Path:
@@ -133,6 +137,7 @@ class LakeClient:
             mirror_root = Path(os.path.expanduser(base)) / "lake"
         self.mirror_root = Path(mirror_root)
         self.mirrored: set[str] = set()  # prefixes mirrored by this process (``evict_mirrored``)
+        self._signer: Any = None  # the client ``presign`` signs links with, made on first use
         self._s3 = boto3.Session(profile_name=self.profile).client(
             "s3", endpoint_url=self.endpoint
         )
@@ -400,6 +405,25 @@ class LakeClient:
         self._s3.upload_file(str(local), self.bucket, key)
         if Path(local).resolve() == self.local_path(key).resolve():
             self._record_etag(key)
+
+    def presign(self, key: str, seconds: int, content_type: str | None = None) -> str:
+        """A signed link (S3 Signature Version 4) that opens the object ``key`` under ``alphalab/`` with a plain GET
+        until it expires after ``seconds`` (1 to ``MAX_LINK_SECONDS``, the signature's limit), served as
+        ``content_type`` when given (``text/plain`` shows a Markdown file in any browser). Anyone holding the link
+        reads that one object until then, so it goes only to its intended reader; the bucket refuses the same address
+        without a valid signature. The link carries the access key id and a signature, never the secret key. Signs
+        locally: nothing is sent."""
+        if not key.startswith(WRITE_PREFIX) or "//" in key or ".." in key.split("/") or key.endswith("/"):
+            raise ValueError(f"links open objects under {WRITE_PREFIX!r} only, got {key!r}")
+        if isinstance(seconds, bool) or not isinstance(seconds, int) or not 1 <= seconds <= MAX_LINK_SECONDS:
+            raise ValueError(f"a link expires after 1 to {MAX_LINK_SECONDS} seconds, got {seconds!r}")
+        if self._signer is None:
+            self._signer = boto3.Session(profile_name=self.profile).client(
+                "s3", endpoint_url=self.endpoint, config=Config(signature_version="s3v4"))
+        params = {"Bucket": self.bucket, "Key": key}
+        if content_type:
+            params["ResponseContentType"] = content_type
+        return self._signer.generate_presigned_url("get_object", Params=params, ExpiresIn=seconds)
 
     def put_bytes(self, data: bytes, key: str) -> None:
         """Upload ``data`` to ``key``. A mirror file of ``key`` holding exactly ``data`` gets the new ETag in its
