@@ -126,6 +126,26 @@ def pool_root(root: Path | None) -> Path:
     return Path(LakeClient.from_env().local_path("alphalab/pool"))
 
 
+def known_pool_root(root: Path | None) -> Path | None:
+    """``root``, or the lake mirror's factor pool folder when the lake is set up, else ``None`` (no
+    ``LOCAL_STORAGE_PATH``): a command that may not need the pool checks the one it knows of before anything else,
+    and asks for the lake only once it needs the pool. Resolves the path only, opens nothing."""
+    try:
+        return pool_root(root)
+    except ValueError:  # the lake is not set up
+        return None
+
+
+def check_pool_places(root: Path) -> None:
+    """Every place a command may write for the pool at ``root``: the pool's own files and the folder a read-only copy
+    of it goes to. ``ValueError`` (links followed) before anything is opened, created or copied."""
+    from alphalab.brain.pool.registry import Pool
+    from alphalab.utils.private import refuse_inside_git
+
+    refuse_inside_git(Pool.write_paths(root), "the pool")
+    Pool.copy_folder(root)
+
+
 def open_pool(root: Path | None, *, readonly: bool = False) -> Any:
     """The factor pool at ``root`` (default: the lake mirror's); ``readonly``: an existing pool, never written."""
     from alphalab.brain.pool.registry import Pool
@@ -400,19 +420,20 @@ def cmd_run(args: argparse.Namespace) -> int:
 
 
 def cmd_report(args: argparse.Namespace) -> int:
-    from alphalab.brain.pool.registry import Pool, PoolBusy
+    from alphalab.brain.pool.registry import PoolBusy
     from alphalab.search import report
     from alphalab.search.holdout import check_pool, freeze, measure
-    from alphalab.search.run_state import refuse_inside_git
 
     with _sigterm_as_interrupt():
         try:
             # every place the command may write is checked before anything is read or written: the report's files,
-            # the pool's places, then the run's records (``recorded_status`` checks them before opening ``run.db``)
+            # the pool's places and its read-only copy's folder, then the run's records (``recorded_status`` checks
+            # them before opening ``run.db``). Reopening the run below may upgrade an older ``run.db``.
             run_dir = RunState.folder(args.run_id, args.runs_root)
             out = report.private_folder(args.out if args.out is not None else run_dir)
-            root = pool_root(args.pool_root)
-            refuse_inside_git(Pool.write_paths(root), "the pool")  # before anything opens or creates it
+            root = known_pool_root(args.pool_root)  # None: no lake set up, so opening the pool below refuses
+            if root is not None:
+                check_pool_places(root)
             # read without reopening: reopening a run that is not finished would mark it running
             status = RunState.recorded_status(args.run_id, args.runs_root)
             if status != "finished":

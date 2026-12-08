@@ -225,6 +225,12 @@ class Pool:
         out = [root, root / "pool.db", root / "pool.db-journal", root / "pool.db-wal", root / "pool.db-shm", pnl]
         return out + (sorted(pnl.iterdir()) if pnl.is_dir() else [])
 
+    @staticmethod
+    def copy_folder(root: Path | str) -> Path:
+        """Where a read-only pool at ``root`` puts its private copy (the temporary folder), checked as the pool does
+        before copying: ``ValueError`` when it is inside a git checkout or inside the pool. Writes nothing."""
+        return _staging_base(Path(root))
+
     @property
     def uid(self) -> str | None:
         """The pool's identity (``pool_meta``); None only for a pool opened read-only that was not opened for writing

@@ -548,6 +548,14 @@ def tree(root: Path) -> dict:
     return out
 
 
+def make_legacy_wal(db: Path) -> None:
+    """``run.db`` as written before ``finished_at`` existed, kept in WAL mode: opening it at all shows (reading gives
+    it side files, reopening upgrades it)."""
+    with closing(sqlite3.connect(db)) as c:
+        c.execute("ALTER TABLE run DROP COLUMN finished_at")
+        assert c.execute("PRAGMA journal_mode=WAL").fetchone()[0] == "wal"
+
+
 RUN_FILES = ("run.db", "run.db-journal", "run.db-wal", "run.db-shm")
 WRITE_PLACES = ("pool.db", "pool.db-journal", "pool.db-wal", "pool.db-shm", "pnl", "pnl/P000001_IS.parquet",
                 "pnl/P000002_OS.parquet", "report.md", "report.json", *RUN_FILES)
@@ -569,9 +577,7 @@ def test_every_place_the_command_writes_is_refused_when_it_leads_into_a_git_chec
     if mode == "report only":
         assert env.report("w") == 0  # everything measured: what follows only reads
     run = env.runs / "w"
-    with closing(sqlite3.connect(run / "run.db")) as c:  # as written before finished_at existed, in WAL mode
-        c.execute("ALTER TABLE run DROP COLUMN finished_at")
-        assert c.execute("PRAGMA journal_mode=WAL").fetchone()[0] == "wal"
+    make_legacy_wal(run / "run.db")
     path = (run if place.startswith(("report", "run.db")) else env.pool) / place
     target = repo / place.replace("/", "-")
     if path.exists():
@@ -600,9 +606,7 @@ def test_the_run_records_are_checked_before_run_db_is_opened(base, screened, tmp
     as it was."""
     state = copy_run(base, screened, tmp_path)
     run_id, runs, run = state.config.run_id, tmp_path / "runs", state.path.parent
-    with closing(sqlite3.connect(state.path)) as c:
-        c.execute("ALTER TABLE run DROP COLUMN finished_at")
-        assert c.execute("PRAGMA journal_mode=WAL").fetchone()[0] == "wal"
+    make_legacy_wal(state.path)
     repo = tmp_path / "repo"
     (repo / ".git").mkdir(parents=True)
     path, target = run / place, repo / place
@@ -624,7 +628,8 @@ def test_the_read_only_pool_copy_never_goes_into_a_git_checkout_or_the_pool(env,
     """Review 3: with the temporary folder set to a git checkout or to the pool, a command that reads the pool (a
     report alone, or continuing an interrupted measure, which first checks the pool it was measured into) is
     refused before anything is copied, measured or written: nothing appears in the checkout or the pool, and the
-    run's records stay as they were."""
+    run's records stay as they were. Review 4: the run's ``run.db`` is an older one in WAL mode, so the folder is
+    checked before the run is read or reopened (which would upgrade it)."""
     repo = tmp_path / "repo"
     (repo / ".git").mkdir(parents=True)
     assert env.search("t") == 0
@@ -635,6 +640,7 @@ def test_the_read_only_pool_copy_never_goes_into_a_git_checkout_or_the_pool(env,
         assert env.report("t") == search_cli.EXIT_INTERRUPTED
         env.sim.stop_at = None
     run = env.runs / "t"
+    make_legacy_wal(run / "run.db")
     monkeypatch.setattr(tempfile, "tempdir", str(repo if where == "git checkout" else env.pool))
     seen, calls = (tree(repo), tree(env.pool), tree(run)), env.sim.calls
     capsys.readouterr()
@@ -643,6 +649,33 @@ def test_the_read_only_pool_copy_never_goes_into_a_git_checkout_or_the_pool(env,
         out = capsys.readouterr().out
         assert ("is private" if where == "git checkout" else "would go inside the pool") in out
     assert (tree(repo), tree(env.pool), tree(run)) == seen and env.sim.calls == calls
+
+
+def test_a_report_that_needs_no_pool_runs_without_the_lake(env, capsys, monkeypatch):
+    """Review 4: without ``--pool-root`` and with no lake set up (no ``LOCAL_STORAGE_PATH``), a report that needs
+    no pool (nothing measured yet and ``--no-measure``, or no survivor to measure) is written, and one that needs
+    the pool is refused for it before anything is measured, its records kept."""
+    import alphalab.lake.client as lake
+
+    def report_without_lake(run_id, *extra):
+        return alab._run_subcommand(["search", "report", "--runs-root", str(env.runs), "--run-id", run_id, *extra])
+
+    assert env.search("bare") == 0
+    env.sim.selection.sharpe = lambda expr: WEAK  # every candidate fails the ladder
+    assert env.search("none") == 0
+    monkeypatch.delenv("LOCAL_STORAGE_PATH", raising=False)
+    monkeypatch.setattr(lake, "load_dotenv", lambda *a, **k: False)  # no .env supplies it either
+    calls = env.sim.calls
+    capsys.readouterr()
+    for run_id, extra in (("bare", ("--no-measure",)), ("none", ())):
+        assert report_without_lake(run_id, *extra) == 0, capsys.readouterr().out
+        rep = report.load(env.runs / run_id)
+        assert rep["holdout"] is None and rep["empty"] == (run_id == "none")
+    before = files(env.runs / "bare")
+    capsys.readouterr()
+    assert report_without_lake("bare") == search_cli.EXIT_REFUSED  # measuring needs the pool
+    assert "LOCAL_STORAGE_PATH" in capsys.readouterr().out
+    assert files(env.runs / "bare") == before and env.sim.calls == calls and env.opened == []
 
 
 def test_the_report_is_staged_in_new_files(env, tmp_path, monkeypatch):
