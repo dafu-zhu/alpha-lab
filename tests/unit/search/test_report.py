@@ -500,14 +500,36 @@ def test_a_link_from_the_pool_into_a_git_checkout_is_refused(env, tmp_path, caps
     assert "refused: the pool is private" in capsys.readouterr().out and not (repo / "x.parquet").exists()
 
 
-def test_a_report_alone_never_writes_to_the_pool(env):
-    """Finding 2: with everything measured, a report (with or without ``--no-measure``) opens the pool read-only:
-    its files, their times and the folder's listing stay as they were."""
+def test_a_report_alone_never_writes_to_the_pool(env, monkeypatch):
+    """Finding 2: a report that measures nothing (everything measured, with or without ``--no-measure``, or
+    ``--no-measure`` with entries left) opens the pool read-only only: its files, their times and the folder's
+    listing stay as they were. Reopening a pool for writing changes no bytes when it has nothing to add, so every
+    open's mode is recorded too."""
+    modes: list[bool] = []
+    init = Pool.__init__
+
+    def spy(self, *a, readonly=False, **k):
+        modes.append(readonly)
+        init(self, *a, readonly=readonly, **k)
+
+    monkeypatch.setattr(Pool, "__init__", spy)
+    state = lambda: (files(env.pool), sorted(p.relative_to(env.pool) for p in env.pool.rglob("*")))  # noqa: E731
     assert env.search("ro") == 0 and env.report("ro") == 0
-    before = files(env.pool), sorted(p.relative_to(env.pool) for p in env.pool.rglob("*"))
+    assert False in modes  # measuring opens it for writing
+    before = state()
     for extra in (("--no-measure",), ()):
+        modes.clear()
         assert env.report("ro", *extra) == 0
-        assert (files(env.pool), sorted(p.relative_to(env.pool) for p in env.pool.rglob("*"))) == before
+        assert modes and all(modes) and state() == before
+    # measured in part (interrupted after the first entry), then reported without measuring the rest
+    assert env.search("part") == 0
+    env.sim.stop_at = env.sim.calls + 3  # the second entry's selection rerun
+    assert env.report("part") == search_cli.EXIT_INTERRUPTED
+    env.sim.stop_at, before, calls = None, state(), env.sim.calls
+    modes.clear()
+    assert env.report("part", "--no-measure") == 0
+    assert modes and all(modes) and state() == before and env.sim.calls == calls
+    assert report.load(env.runs / "part")["counts"]["not_measured"] > 0
     with pytest.raises(ValueError, match="open read-only"):
         measure(RunState.resume("ro", env.runs), env.snapshot, Pool(env.pool, readonly=True))
 
