@@ -18,6 +18,7 @@ import json
 import math
 import os
 import re
+import shutil
 import sqlite3
 import tempfile
 from collections import Counter
@@ -36,7 +37,7 @@ from alphalab.brain.pool.registry import Pool, dedup_key
 from alphalab.search import cli as search_cli
 from alphalab.search import report
 from alphalab.search import run_state as rs
-from alphalab.search.holdout import MIN_SESSIONS, freeze, measure
+from alphalab.search.holdout import MIN_SESSIONS, check_pool, freeze, measure
 from alphalab.search.run_state import IncompatibleCheckpoint, RunState, RunStateError
 from alphalab.search.snapshot import HOLDOUT_START, SearchSnapshot
 from tests.unit.search.test_holdout import (
@@ -516,6 +517,8 @@ def test_a_report_alone_never_writes_to_the_pool(env, monkeypatch):
     state = lambda: (files(env.pool), sorted(p.relative_to(env.pool) for p in env.pool.rglob("*")))  # noqa: E731
     assert env.search("ro") == 0 and env.report("ro") == 0
     assert False in modes  # measuring opens it for writing
+    with closing(sqlite3.connect(env.pool / "pool.db")) as c:  # review 2: a pool kept in WAL mode
+        assert c.execute("PRAGMA journal_mode=WAL").fetchone()[0] == "wal"
     before = state()
     for extra in (("--no-measure",), ()):
         modes.clear()
@@ -532,6 +535,56 @@ def test_a_report_alone_never_writes_to_the_pool(env, monkeypatch):
     assert report.load(env.runs / "part")["counts"]["not_measured"] > 0
     with pytest.raises(ValueError, match="open read-only"):
         measure(RunState.resume("ro", env.runs), env.snapshot, Pool(env.pool, readonly=True))
+
+
+def tree(root: Path) -> dict:
+    """Every path under ``root``, links not followed: a file's bytes or a link's target, and its modification time."""
+    out = {}
+    for d, dirs, names in os.walk(root):
+        for n in dirs + names:
+            p = Path(d) / n
+            body = os.readlink(p) if p.is_symlink() else p.read_bytes() if p.is_file() else None
+            out[p.relative_to(root).as_posix()] = (body, p.lstat().st_mtime_ns)
+    return out
+
+
+WRITE_PLACES = ("pool.db", "pool.db-journal", "pool.db-wal", "pool.db-shm", "pnl", "pnl/P000001_IS.parquet",
+                "pnl/P000002_OS.parquet", "report.md", "report.json")
+
+
+@pytest.mark.parametrize("mode", ["measure", "report only"])
+@pytest.mark.parametrize("place", WRITE_PLACES)
+def test_every_place_the_command_writes_is_refused_when_it_leads_into_a_git_checkout(env, tmp_path, capsys,
+                                                                                    monkeypatch, place, mode):
+    """Review 2, every case: each place the pool or the report writes (the database, each SQLite side file, the PnL
+    folder and files, both report files), made a link into a git checkout (to what was there, moved into the
+    checkout, or to nothing yet), for a report that measures and one that only reads: refused before the pool is
+    opened, a snapshot opened or anything simulated, and nothing in the checkout, the pool or the run's folder
+    changes."""
+    repo = tmp_path / "repo"
+    (repo / ".git").mkdir(parents=True)
+    assert env.search("w") == 0
+    if mode == "report only":
+        assert env.report("w") == 0  # everything measured: what follows only reads
+    run = env.runs / "w"
+    path = (run if place.startswith("report") else env.pool) / place
+    target = repo / place.replace("/", "-")
+    if path.exists():
+        path.rename(target)  # what was there now lives in the checkout
+    path.parent.mkdir(parents=True, exist_ok=True)
+    link(path, target)
+    opens: list[bool] = []
+    init = Pool.__init__
+    monkeypatch.setattr(Pool, "__init__", lambda self, *a, **k: opens.append(True) or init(self, *a, **k))
+    seen, calls = (tree(repo), tree(env.pool), tree(run)), env.sim.calls
+    env.opened.clear()
+    capsys.readouterr()
+    for extra in ((), ("--no-measure",)) if mode == "report only" else ((),):
+        assert env.report("w", *extra) == search_cli.EXIT_REFUSED
+        out = capsys.readouterr().out
+        assert "refused: the " in out and "is private" in out
+    assert opens == [] and env.opened == [] and env.sim.calls == calls
+    assert (tree(repo), tree(env.pool), tree(run)) == seen
 
 
 def test_the_report_is_staged_in_new_files(env, tmp_path, monkeypatch):
@@ -601,17 +654,23 @@ def test_the_report_agrees_with_the_records_whatever_the_held_out_outcomes(base,
 
 
 @PROPERTY
-@given(stop=st.integers(0, 6), foreign=st.integers(1, 6), draws=OUTCOMES)
-@example(stop=6, foreign=1, draws=[(1.0, 0)] * 6)  # finding 1: measured, then reported with a colliding pool
-@example(stop=1, foreign=3, draws=[(1.0, 0)] * 6)  # interrupted after the first entry, continued elsewhere
-@example(stop=0, foreign=1, draws=[(1.0, 0)] * 6)  # bound, the first pool write done, nothing recorded
+@given(stop=st.integers(0, 6), foreign=st.integers(1, 6), older=st.integers(0, 6), draws=OUTCOMES)
+@example(stop=6, foreign=1, older=6, draws=[(1.0, 0)] * 6)  # review 1: measured, then reported with a colliding pool
+@example(stop=1, foreign=3, older=1, draws=[(1.0, 0)] * 6)  # interrupted after the first entry, continued elsewhere
+@example(stop=0, foreign=1, older=0, draws=[(1.0, 0)] * 6)  # bound, the first pool write done, nothing recorded
+@example(stop=1, foreign=1, older=0, draws=[(1.0, 0)] * 6)  # review 2: a backup from before the first entry
+@example(stop=3, foreign=1, older=2, draws=[(1.0, 0)] * 6)  # a backup one recorded entry short
+@example(stop=3, foreign=1, older=4, draws=[(1.0, 0)] * 6)  # a backup holding the unrecorded entry too
 def test_pool_ids_are_read_and_written_only_in_the_pool_the_run_was_measured_into(base, screened, stop, foreign,
-                                                                                 draws):
+                                                                                 older, draws):
     """Measured into one pool up to any point (``stop`` outcomes recorded, the next entry written to the pool but
-    not recorded), beside another pool holding ``foreign`` other alphas under colliding ids: continuing the measure
-    or building the report with the other pool is refused before anything in it is read or written; continuing
-    with the run's own pool ends with the outcomes of a measure never stopped, and the report pairs each survivor
-    with its own alpha's entry, status and copy-paste block, whether the pool is open read-only or not."""
+    not recorded), beside another pool holding ``foreign`` other alphas under colliding ids, and a backup of the
+    run's pool (same identity) taken at any point of the measure: continuing the measure or building the report
+    with the other pool, or with a backup that lacks a recorded entry, is refused before anything in it is read or
+    written, and the run's records and both pools stay as they were; a backup holding every recorded entry gives
+    the same report as the pool. Continuing with the run's own pool ends with the outcomes of a measure never
+    stopped, and the report pairs each survivor with its own alpha's entry, status and copy-paste block, whether
+    the pool is open read-only or not."""
     with tempfile.TemporaryDirectory() as tmp, pytest.MonkeyPatch.context() as mp:
         root, hold = Path(tmp), long_holdout(base)
         ref = copy_run(base, screened, root / "ref")
@@ -622,10 +681,16 @@ def test_pool_ids_are_read_and_written_only_in_the_pool_the_run_was_measured_int
         state = copy_run(base, screened, root / "run")
         freeze(state)
         mine = Pool(root / "run" / "pool")
-        recorded = [0]
+        recorded, copies = [0], []
+
+        def backup() -> None:  # copy ``i`` holds the first ``i`` entries (and the pool's identity)
+            copies.append(shutil.copytree(mine.root, root / "backups" / str(len(copies))))
+
+        backup()
 
         def save(real):
             def wrapped(self, *a, **k):
+                backup()  # the entry is in the pool, its outcome not recorded yet
                 if recorded[0] == stop:
                     raise RuntimeError("interrupted")
                 recorded[0] += 1
@@ -653,6 +718,22 @@ def test_pool_ids_are_read_and_written_only_in_the_pool_the_run_was_measured_int
             with pytest.raises(IncompatibleCheckpoint, match="is measured into the factor pool"):
                 measure(resumed, hold, other)
         assert files(other.root) == before and resumed.holdout() == saved and _pool_rows(mine) == rows
+
+        held = older % len(copies)  # the backup holds the first ``held`` entries
+        old = copies[held]
+        before = files(old)
+        if held < stop:  # it lacks a recorded entry: measuring into it would give that id to another alpha
+            with pytest.MonkeyPatch.context() as cut:
+                cut.setattr(SearchSnapshot, "simulate", no_sim)
+                with pytest.raises(IncompatibleCheckpoint, match="an older copy of the pool"):
+                    measure(resumed, hold, Pool(old))
+                with pytest.raises(IncompatibleCheckpoint, match="an older copy of the pool"):
+                    report.build(resumed, Pool(old, readonly=True))
+        else:
+            check_pool(resumed, Pool(old, readonly=True))
+            assert (report.build(resumed, Pool(old, readonly=True), written_at="t")
+                    == report.build(resumed, Pool(mine.root, readonly=True), written_at="t"))
+        assert files(old) == before and resumed.holdout() == saved and _pool_rows(mine) == rows
 
         assert [r.to_dict() for r in measure(resumed, hold, mine)] == want
         rep = report.build(resumed, Pool(mine.root, readonly=True), written_at="t")

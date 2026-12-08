@@ -19,7 +19,9 @@ change the selected IDs or their order.
 run) and the run's snapshot. It first binds the run to the snapshot's holdout (``SearchSnapshot.holdout_key``) and
 to the pool (``Pool.uid``) in one record (``RunState.bind_holdout``), before any pool write; a run bound to one
 holdout or pool refuses another (``IncompatibleCheckpoint``), so an outcome's pool id always names an entry of the
-pool it was recorded into (``check_pool``). Then, for each candidate, in the frozen order:
+pool it was recorded into (``check_pool``). Before anything is measured, every recorded outcome's entry must be in the
+pool and hold its survivor's alpha, so an older backup of the same pool is refused too. Then, for each candidate, in
+the frozen order:
 
 1. It reruns the candidate on the selection window, which must reproduce the frozen in-sample metrics (else
    ``ValueError``): this is the PnL the pool keeps.
@@ -60,7 +62,7 @@ import polars as pl
 
 from alphalab.brain.checks import CheckReport
 from alphalab.brain.pool.admission import DEFAULT_AGAINST, admit
-from alphalab.brain.pool.registry import Pool
+from alphalab.brain.pool.registry import Pool, dedup_key
 from alphalab.search.generation import Candidate, Generation
 from alphalab.search.run_state import IncompatibleCheckpoint, RunState, RunStateError, refuse_inside_git, trial_key
 from alphalab.search.screening import Ranked, ScreenResult, rank
@@ -324,17 +326,34 @@ def _measure(state: RunState, entry: Shortlisted, snapshot: SearchSnapshot, pool
 
 
 def check_pool(state: RunState, pool: Pool) -> None:
-    """``IncompatibleCheckpoint`` unless ``pool`` is the pool the run is measured into (its holdout binding; a run
-    not bound yet accepts any). Pool ids are pool-local: another pool may hold another alpha under the same id."""
+    """``IncompatibleCheckpoint`` unless ``pool`` is the pool the run is measured into: the one its holdout binding
+    names (a run not bound yet accepts any), holding each recorded outcome's alpha under the outcome's pool id. Pool
+    ids are pool-local, and a backup keeps its pool's identity: an older backup lacks the entries recorded since, so
+    measuring into it would give their ids to other alphas. Reads only."""
     bound = state.holdout_binding()
     if bound is None:
         return
-    want, got = bound.get("pool"), pool.uid
+    run_id, want, got = state.config.run_id, bound.get("pool"), pool.uid
     if want is None or want != got:
         raise IncompatibleCheckpoint(
-            f"run {state.config.run_id} is measured into the factor pool {(want or 'not recorded')[:12]}, not the one "
-            f"at {pool.root} ({(got or 'without an identity')[:12]}); its pool ids name entries of that pool only. "
-            f"Use the pool it was measured into (--pool-root)")
+            f"run {run_id} is measured into the factor pool {(want or 'not recorded')[:12]}, not the one at "
+            f"{pool.root} ({(got or 'without an identity')[:12]}); its pool ids name entries of that pool only. Use "
+            f"the pool it was measured into (--pool-root)")
+    done = state.holdout()
+    for e in shortlist(state).entries if done else ():
+        if (rec := done.get(e.trial_key)) is None:
+            continue
+        c, pid = e.candidate, rec["pool_id"]
+        try:
+            p = pool.get(pid)
+        except KeyError:
+            raise IncompatibleCheckpoint(
+                f"run {run_id}: survivor {e.rank} ({c.hypothesis_id}) was recorded as pool entry {pid}, which the pool "
+                f"at {pool.root} lacks (an older copy of the pool?)") from None
+        if dedup_key(p.expression, p.settings) != dedup_key(c.expression, c.settings):
+            raise IncompatibleCheckpoint(
+                f"run {run_id}: pool entry {pid} at {pool.root} holds another alpha than survivor {e.rank} "
+                f"({c.hypothesis_id}), which was recorded under it (an older copy of the pool?)")
 
 
 def measure(state: RunState, snapshot: SearchSnapshot, pool: Pool, *,
@@ -344,8 +363,9 @@ def measure(state: RunState, snapshot: SearchSnapshot, pool: Pool, *,
     read once).
 
     Raises, before anything runs: ``RunStateError`` without a frozen shortlist; ``IncompatibleCheckpoint`` for a
-    snapshot that is not the run's, or a holdout or pool other than the ones the run is bound to; ``ValueError`` for a
-    pool opened read-only or one that writes inside a git checkout."""
+    snapshot that is not the run's, a holdout or pool other than the ones the run is bound to, or a pool that lacks a
+    recorded outcome's alpha under its pool id (``check_pool``); ``ValueError`` for a pool opened read-only or one that
+    writes inside a git checkout."""
     against = frozenset(against)
     run_id, ref = state.config.run_id, snapshot.ref()
     if ref.key() != state.config.snapshot.key():

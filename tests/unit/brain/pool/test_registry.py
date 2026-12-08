@@ -1,9 +1,14 @@
 from __future__ import annotations
 
+import gc
+import os
+import shutil
 import sqlite3
 import tempfile
+from contextlib import closing
 from dataclasses import replace
 from datetime import date
+from pathlib import Path
 
 import polars as pl
 import pytest
@@ -12,7 +17,8 @@ from hypothesis import settings as hyp_settings
 from hypothesis import strategies as st
 
 from alphalab.brain.checks import CheckLine, CheckReport
-from alphalab.brain.pool.registry import Pool, PoolEntry, PoolStateError
+from alphalab.brain.pool import registry
+from alphalab.brain.pool.registry import Pool, PoolBusy, PoolEntry, PoolStateError
 from alphalab.sim.metrics import Metrics
 from alphalab.sim.settings import SimSettings
 
@@ -216,3 +222,82 @@ def test_holds_is_true_only_for_the_exact_evidence_an_entry_was_written_with(wha
         if what != "decay":  # the same dedup key: returned as it is, so only ``holds`` tells them apart
             assert pool.add_candidate(*other) == pid
         assert pool.holds(pid, *args)
+
+
+# -- a read-only pool (ENG-259 review 2 on PR #94) ------------------------------------------------------------------
+
+STATUSES = {"candidate", "pooled", "handed_off", "brain_checked", "submitted", "rejected"}
+
+
+def _listing(root: Path) -> dict:
+    """Every path under ``root`` with its bytes (files) and modification time: what a reader leaves as it was."""
+    return {p.relative_to(root).as_posix(): (p.read_bytes() if p.is_file() else None, p.stat().st_mtime_ns)
+            for p in sorted(root.rglob("*"))}
+
+
+@hyp_settings(max_examples=30, deadline=None)
+@given(before=st.integers(0, 3), after=st.integers(0, 3), mode=st.sampled_from(("rollback", "wal", "wal with log")))
+@example(before=1, after=0, mode="wal")  # review 2: SQLite's own read-only mode created -wal and -shm here
+@example(before=0, after=2, mode="wal with log")  # entries committed to the log only
+def test_a_read_only_pool_reads_every_committed_entry_and_leaves_the_pool_as_it_was(before, after, mode):
+    """A pool in rollback mode, in WAL mode, or in WAL mode while another connection holds it (committed entries
+    still in the log): a read-only Pool reads every committed entry, status and the pool's identity, as a writer
+    does, and leaves the pool folder as it was, side files included. It refuses to write, and its private copy
+    goes with it."""
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp) / "pool"
+        pool = Pool(root)
+        ids = [_add(pool, f"rank(ts_delta(close, {i + 1}))") for i in range(before)]
+        holder = None
+        try:
+            if mode != "rollback":
+                with closing(sqlite3.connect(pool.db_path)) as c:
+                    assert c.execute("PRAGMA journal_mode=WAL").fetchone()[0] == "wal"
+            if mode == "wal with log":  # another process holding the pool: nothing is checkpointed on close
+                holder = sqlite3.connect(pool.db_path)
+                holder.execute("SELECT count(*) FROM alphas").fetchone()
+            ids += [_add(pool, f"rank(ts_delta(close, {i + 1}))") for i in range(before, before + after)]
+            if ids:
+                pool.set_status(ids[0], "pooled")
+            if mode == "wal with log" and ids:
+                assert (root / "pool.db-wal").stat().st_size > 0
+            want = [(e.pool_id, e.expression, e.status) for e in pool.members(STATUSES)], pool.uid
+            seen = _listing(root)
+            ro = Pool(root, readonly=True)
+            assert ([(e.pool_id, e.expression, e.status) for e in ro.members(STATUSES)], ro.uid) == want
+            for pid in ids:
+                assert ro.get(pid) == pool.get(pid) and ro.pnl(pid, "IS").equals(pool.pnl(pid, "IS"))
+                with pytest.raises(sqlite3.OperationalError, match="readonly"):
+                    ro.set_correlation(pid, 0.5, None)
+            assert _listing(root) == seen
+            copy = Path(ro._copy.name)
+            assert copy.is_dir() and not copy.is_relative_to(root)
+            del ro
+            gc.collect()
+            assert not copy.exists()
+        finally:
+            if holder is not None:
+                holder.close()
+
+
+def test_a_pool_that_keeps_changing_while_it_is_copied_is_refused(tmp_path, monkeypatch):
+    """The read-only copy is taken again when the pool changed during it, and refused (``PoolBusy``) when it changes
+    during every attempt; the pool is left as it was."""
+    pool = Pool(tmp_path)
+    pid = _add(pool)
+    real, changes = shutil.copyfile, [1]
+
+    def busy(src, dst):  # another process writes the pool while it is copied
+        if changes[0] > 0:
+            changes[0] -= 1
+            st = pool.db_path.stat()
+            os.utime(pool.db_path, ns=(st.st_atime_ns, st.st_mtime_ns + 1_000_000))
+        return real(src, dst)
+
+    monkeypatch.setattr(registry.shutil, "copyfile", busy)
+    assert Pool(tmp_path, readonly=True).get(pid) == pool.get(pid) and changes == [0]  # one change: copied again
+    changes[0] = 10**6
+    seen = _listing(tmp_path)
+    with pytest.raises(PoolBusy, match="kept changing while it was read"):
+        Pool(tmp_path, readonly=True)
+    assert {k: v[0] for k, v in _listing(tmp_path).items()} == {k: v[0] for k, v in seen.items()}

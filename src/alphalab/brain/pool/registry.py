@@ -16,8 +16,11 @@ Layout under ``root`` (default ``LakeClient.from_env().local_path("alphalab/pool
 - ``pnl/<pool_id>_IS.parquet`` and ``pnl/<pool_id>_OS.parquet``: the daily PnL frames, as given.
 
 ``Pool(root)`` creates the layout and opens it for writing; ``Pool(root, readonly=True)`` opens an existing pool
-(``FileNotFoundError`` without ``pool.db``) and never writes. ``Pool.write_paths(root)`` lists where a pool at
-``root`` writes, so a caller can check those places before anything is created.
+(``FileNotFoundError`` without ``pool.db``) and never writes beside it: it reads a private copy of ``pool.db`` taken
+when it opens, with SQLite's write-ahead log or rollback journal applied in the copy (SQLite's own read-only mode
+would still create the log's side files in a pool kept in WAL mode). It does not see later writes.
+``Pool.write_paths(root)`` lists where a pool at ``root`` writes, so a caller can check those places before anything
+is created.
 
 ``feedback`` holds the latest BRAIN feedback dict (a later ``record_feedback`` overwrites it).
 ``add_candidate`` returns an existing entry unchanged (same expression and settings, other dates or evidence);
@@ -31,6 +34,7 @@ from __future__ import annotations
 import hashlib
 import json
 import re
+import shutil
 import sqlite3
 import tempfile
 import uuid
@@ -83,6 +87,49 @@ CREATE TABLE IF NOT EXISTS pool_meta (
 
 class PoolStateError(Exception):
     """Illegal status transition."""
+
+
+class PoolBusy(Exception):
+    """The pool kept changing while a read-only copy was taken (another process writing it); try again."""
+
+
+_SIDE = ("-journal", "-wal")  # what a reader needs beside the database: an interrupted write's journal, the WAL log
+
+
+def _stamp(db: Path) -> tuple:
+    """Size and modification time of ``db`` and each side file in ``_SIDE`` (None for one that is missing)."""
+    out = []
+    for p in (db, *(db.with_name(db.name + s) for s in _SIDE)):
+        try:
+            st = p.stat()
+        except FileNotFoundError:
+            out.append(None)
+        else:
+            out.append((st.st_size, st.st_mtime_ns))
+    return tuple(out)
+
+
+def _snapshot(db: Path, folder: Path, attempts: int = 3) -> Path:
+    """A copy of ``db`` in ``folder`` as a reader of ``db`` sees it: its journal and write-ahead log are copied with it
+    and applied in the copy (committed log data in, an interrupted write rolled back), and the copy is left in
+    rollback mode, so reading it creates nothing. Opens nothing beside ``db``. ``PoolBusy`` when ``db`` or a side file
+    changes during each of ``attempts`` copies."""
+    dst = folder / db.name
+    for _ in range(attempts):
+        before = _stamp(db)
+        try:
+            for suffix, st in zip(("", *_SIDE), before):
+                to = dst.with_name(dst.name + suffix)
+                to.unlink(missing_ok=True)
+                if st is not None:
+                    shutil.copyfile(db.with_name(db.name + suffix), to)
+        except FileNotFoundError:  # a side file went away meanwhile
+            continue
+        if _stamp(db) == before:
+            with closing(sqlite3.connect(dst)) as c:
+                c.execute("PRAGMA journal_mode=DELETE")  # applies the log or journal, here only
+            return dst
+    raise PoolBusy(f"the factor pool at {db.parent} kept changing while it was read; try again")
 
 
 @dataclass(frozen=True)
@@ -142,6 +189,9 @@ class Pool:
         if readonly:
             if not self.db_path.is_file():
                 raise FileNotFoundError(f"no factor pool at {self.root}")
+            # removed with the Pool; a private temporary folder, never the pool's
+            self._copy = tempfile.TemporaryDirectory(prefix="alphalab-pool-", ignore_cleanup_errors=True)
+            self._read_path = _snapshot(self.db_path, Path(self._copy.name))
             return
         (self.root / "pnl").mkdir(parents=True, exist_ok=True)
         with closing(self._conn()) as c, c:
@@ -171,8 +221,8 @@ class Pool:
         return None if row is None else row[0]
 
     def _conn(self) -> sqlite3.Connection:
-        if self.readonly:
-            return sqlite3.connect(f"{self.db_path.resolve().as_uri()}?mode=ro", uri=True)
+        if self.readonly:  # the copy taken when the pool was opened (``_snapshot``)
+            return sqlite3.connect(f"{self._read_path.as_uri()}?mode=ro", uri=True)
         return sqlite3.connect(self.db_path)
 
     def _pnl_path(self, pool_id: str, window: str) -> Path:

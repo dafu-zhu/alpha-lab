@@ -26,8 +26,8 @@ held-out coverage: a survivor with positions on fewer than ``holdout.MIN_SESSION
 held-out run, is marked short with the reason recorded, the summary counts them, and a holdout too short for any
 survivor to reach ``MIN_SESSIONS`` is said so. A survivor not measured yet is marked as such.
 
-Pool ids are pool-local, so ``build`` reads entries only from the pool the run was measured into
-(``holdout.check_pool``) and checks that each entry holds its survivor's alpha.
+Pool ids are pool-local, so ``build`` reads entries only from the pool the run was measured into, holding each
+survivor's alpha under its recorded id (``holdout.check_pool``).
 
 PRIVATE: the report holds expressions, settings, field ids and PnL-derived numbers; ``write`` refuses a folder inside
 a git checkout (links followed) and writes through new staging files.
@@ -46,10 +46,9 @@ from pathlib import Path
 from typing import Any
 
 from alphalab.brain.pool.export import fmt, fmt_pct, format_entry, max_corr_to_submitted
-from alphalab.brain.pool.registry import dedup_key
 from alphalab.search.holdout import MIN_SESSIONS, HoldoutResult, Shortlisted, check_pool, ranked, results, shortlist
 from alphalab.search.run import REPORT, _failure
-from alphalab.search.run_state import IncompatibleCheckpoint, RunState, RunStateError, refuse_inside_git
+from alphalab.search.run_state import RunState, RunStateError, refuse_inside_git
 from alphalab.search.snapshot import SELECTION_END, SELECTION_START
 
 FORMAT = 1  # the report record's format
@@ -82,25 +81,16 @@ def _held_out(r: HoldoutResult | None) -> dict | None:
             "sharpe": h.sharpe, "turnover": h.turnover, "short": not h.sufficient, "coverage": h.coverage}
 
 
-def _pool(e: Shortlisted, r: HoldoutResult | None, pool: Any) -> tuple[dict | None, str | None]:
+def _pool(r: HoldoutResult | None, pool: Any) -> tuple[dict | None, str | None]:
     """The survivor's pool entry (None before it is measured) and its copy-paste block (None without ``pool``, the
-    pool the run was measured into: ``build`` checks that first). ``IncompatibleCheckpoint`` when the pool lacks the
-    entry or holds another alpha under its id."""
+    pool the run was measured into: ``build`` checks first that it holds each survivor's alpha under its id)."""
     if r is None:
         return None, None
     d = {"pool_id": r.pool_id, "admission": r.admission, "status": None, "max_corr": r.max_corr,
          "max_corr_id": r.max_corr_id, "existing": r.existing}
     if pool is None:
         return d, None
-    c = e.candidate
-    try:
-        p = pool.get(r.pool_id)
-    except KeyError:
-        raise IncompatibleCheckpoint(f"survivor {e.rank} ({c.hypothesis_id}) was recorded as pool entry {r.pool_id}, "
-                                     f"which the pool at {pool.root} lacks") from None
-    if dedup_key(p.expression, p.settings) != dedup_key(c.expression, c.settings):
-        raise IncompatibleCheckpoint(f"pool entry {r.pool_id} at {pool.root} holds another alpha than survivor "
-                                     f"{e.rank} ({c.hypothesis_id}), which was recorded under it")
+    p = pool.get(r.pool_id)
     return {**d, "status": p.status}, format_entry(p, max_corr_to_submitted(pool, p))
 
 
@@ -119,7 +109,7 @@ def _survivor(state: RunState, e: Shortlisted, r: HoldoutResult | None, pool: An
               eligible: int) -> dict:
     c, s = e.candidate, e.screen
     h = state.config.hypothesis(c.hypothesis_id)
-    entry, block = _pool(e, r, pool)
+    entry, block = _pool(r, pool)
     return {
         "rank": e.rank, "pool_rank": e.evidence.get("pool_rank"), "hypothesis_id": c.hypothesis_id,
         "attempt": c.attempt, "variant": c.variant, "provider": c.provider, "trial_key": c.trial_key,

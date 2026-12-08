@@ -27,11 +27,13 @@ entries not measured yet, unless ``--no-measure``; that needs the run's snapshot
 the run recorded) and the pool (``--pool-root``, default the lake mirror's), so for a real run it is a server job too
 when anything is left to measure. Before the pool is opened, every place it writes is checked (``Pool.write_paths``,
 links followed; refused inside a git checkout), and a run measured before must name the pool it was measured into
-(``holdout.check_pool``). A report alone opens the pool read-only. Then it writes ``report.md`` and ``report.json`` to
-``--out`` (default: the run's records folder), refused inside a git checkout. Exit status: 0 written; 1 refused (no
-such run, a run not finished, a changed snapshot, an output folder or pool in a git checkout, another pool than the
-run's, a selection rerun that does not reproduce its frozen screen); 130 interrupted (the held-out outcomes recorded
-so far are kept: the same command finishes the report).
+(``holdout.check_pool``: its identity, and each recorded outcome's alpha under its pool id). A report alone opens the
+pool read-only (``Pool(readonly=True)``: it reads a private copy and creates nothing beside the pool). Then it writes
+``report.md`` and ``report.json`` to ``--out`` (default: the run's records folder), refused inside a git checkout.
+Exit status: 0 written; 1 refused (no such run, a run not finished, a changed snapshot, an output folder or pool in a
+git checkout, another pool than the run's or an older copy of it, a pool that kept changing while it was read, a
+selection rerun that does not reproduce its frozen screen); 130 interrupted (the held-out outcomes recorded so far
+are kept: the same command finishes the report).
 
 PRIVATE: the output lists expressions and field ids; it goes to the terminal only. The report's terminal summary
 lists neither.
@@ -397,7 +399,7 @@ def cmd_run(args: argparse.Namespace) -> int:
 
 
 def cmd_report(args: argparse.Namespace) -> int:
-    from alphalab.brain.pool.registry import Pool
+    from alphalab.brain.pool.registry import Pool, PoolBusy
     from alphalab.search import report
     from alphalab.search.holdout import check_pool, freeze, measure
     from alphalab.search.run_state import refuse_inside_git
@@ -432,7 +434,7 @@ def cmd_report(args: argparse.Namespace) -> int:
             _out(f"interrupted: the held-out outcomes recorded so far are kept and none is measured twice; run the "
                  f"same command again to finish the report of run {args.run_id}")
             return EXIT_INTERRUPTED
-        except (ValueError, KeyError, FileNotFoundError, RunStateError, SnapshotError) as e:
+        except (ValueError, KeyError, FileNotFoundError, RunStateError, SnapshotError, PoolBusy) as e:
             _out(f"refused: {e}")
             return EXIT_REFUSED
     for line in report.summary_lines(rec):
