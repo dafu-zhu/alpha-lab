@@ -341,8 +341,9 @@ One run = a budgeted batch of hypotheses.
    records the first and last session with positions, the Sharpe and the turnover, and says when coverage is
    insufficient: no holdout, a missing field, or positions on fewer than 250 sessions. The candidate is then added to
    the private pool and admitted on its selection-period checks and selection PnL; held-out numbers play no part in
-   admission. A measure that is interrupted resumes without running a recorded candidate again or adding a pool
-   entry twice.
+   admission. A pool entry for the same alpha written from other evidence (another run or window) is left as it is
+   and reported as existing. The run is bound to its holdout before any pool write, so a measure that is interrupted
+   resumes on the same holdout, without running a recorded candidate again or adding a pool entry twice.
 7. **Revision**: on failure, the LLM gets the BRAIN-style message plus metrics and proposes at most 3 targeted
    revisions per card (e.g. decay for turnover, ranking for concentration, group neutralization for crowding).
 8. **Crowding prior**:

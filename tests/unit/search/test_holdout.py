@@ -5,7 +5,9 @@ simulator whose selection-window PnL is fixed per expression: the neutralization
 so admission rejects the later-ranked one of each pair as a copy. Each test works on its own copy of that run, and a
 "long" holdout (2024-01-01 -> 2025-06-30) lets the fake give a candidate full or short held-out coverage. The
 property tests show that held-out outcomes cannot change the selected IDs, their order or admission, and that a
-measure interrupted anywhere resumes to the records and pool entries of one never stopped."""
+measure interrupted anywhere resumes to the records and pool entries of one never stopped. Review 1 on PR #91 added:
+a resume on another holdout before any outcome was saved, a pool entry under the same dedup key written from other
+evidence, and the pool statuses given as a one-shot iterable."""
 from __future__ import annotations
 
 import hashlib
@@ -26,7 +28,9 @@ from hypothesis import HealthCheck, example, given
 from hypothesis import settings as hyp_settings
 from hypothesis import strategies as st
 
+from alphalab.brain.checks import MSG_SHARPE, CheckLine, CheckReport
 from alphalab.brain.pool import admission as pool_admission
+from alphalab.brain.pool.admission import DEFAULT_AGAINST
 from alphalab.brain.pool.registry import Pool
 from alphalab.search import holdout as ho
 from alphalab.search.generation import Candidate, Generation
@@ -51,7 +55,7 @@ from alphalab.search.snapshot import HOLDOUT_START, SearchSnapshot
 from alphalab.sim.engine import SimResult
 from alphalab.sim.metrics import metrics
 from alphalab.sim.settings import Conventions, SimSettings
-from tests.unit.search.test_screening import BOOK, _hyp, _pnl, gen, sim
+from tests.unit.search.test_screening import BOOK, _hyp, _metrics, _pnl, gen, sim
 from tests.unit.search.test_snapshot import build, load
 
 RUN_ID = "holdout-test"
@@ -210,8 +214,16 @@ def test_freeze_needs_a_finished_run_and_measure_a_frozen_shortlist(snap, tmp_pa
         measure(state, snap, pool)
     with pytest.raises(RunStateError, match="no frozen shortlist"):
         state.save_holdout(state.trials()[0].key, {"rank": 1})
+    with pytest.raises(RunStateError, match="no frozen shortlist"):
+        state.bind_holdout({"holdout_key": "k"})
     state.finish()
     freeze(state)
+    with pytest.raises(RunStateError, match="not bound to a holdout"):
+        state.save_holdout(state.trials()[0].key, {"rank": 1})
+    assert state.bind_holdout({"holdout_key": "k"}) == state.bind_holdout({"holdout_key": "k"}) == \
+        state.holdout_binding() == {"holdout_key": "k"}
+    with pytest.raises(RunStateError, match="already bound to another holdout"):
+        state.bind_holdout({"holdout_key": "other"})
     with pytest.raises(KeyError):
         state.save_holdout("0" * 40, {"rank": 1})
     assert pool.members({"candidate", "pooled", "rejected"}) == [] and state.holdout() == {}
@@ -335,6 +347,7 @@ def test_measure_records_coverage_sharpe_turnover_and_the_pool_entries(snap, scr
         selection = sim(selection_sharpe(c.expression, None), seed=_seed(c.expression, None), settings=c.settings)
         assert pool.pnl(r.pool_id, "IS").equals(selection.pnl)  # the PnL the frozen screen was made on
         assert (p.status, p.max_corr, p.max_corr_id) == (r.admission, r.max_corr, r.max_corr_id)
+        assert not r.existing and state.holdout_binding() == {"holdout_key": hold.holdout_key()}
     # the neutralization variants of one window share their PnL: the later-ranked of each pair is a copy
     first: dict[str, HoldoutResult] = {}
     for r, e in zip(out, sl.entries):
@@ -444,14 +457,19 @@ WHERE = ("simulate", "add", "admit", "save")
 
 
 @PROPERTY
-@given(where=st.sampled_from(WHERE), fail_at=st.integers(1, 12), draws=OUTCOMES)
-@example(where="add", fail_at=3, draws=[(1.0, 0)] * 6)  # stopped after the pool kept the entry, before admission
-@example(where="admit", fail_at=2, draws=[(1.0, 0)] * 6)  # after admission, before the run recorded it
-@example(where="save", fail_at=6, draws=[(1.0, 0)] * 6)  # the last entry admitted, not recorded
-def test_an_interrupted_measure_resumes_to_the_records_of_an_uninterrupted_one(snap, screened, where, fail_at, draws):
+@given(where=st.sampled_from(WHERE), fail_at=st.integers(1, 12), draws=OUTCOMES, change=st.booleans())
+@example(where="add", fail_at=3, draws=[(1.0, 0)] * 6, change=False)  # the pool kept the entry, before admission
+@example(where="admit", fail_at=2, draws=[(1.0, 0)] * 6, change=False)  # after admission, before the run recorded it
+@example(where="save", fail_at=6, draws=[(1.0, 0)] * 6, change=False)  # the last entry admitted, not recorded
+@example(where="save", fail_at=1, draws=[(1.0, 0)] * 6, change=True)  # review 1: no outcome saved, holdout changed
+@example(where="add", fail_at=1, draws=[(1.0, 0)] * 6, change=True)
+def test_an_interrupted_measure_resumes_to_the_records_of_an_uninterrupted_one(snap, screened, where, fail_at, draws,
+                                                                              change):
     """Interrupted at any simulation, just after the pool add or the admission of an entry, or just before the run
     records an outcome, then measured again: the outcomes and pool entries of a measure never stopped, each entry
-    once, and a third measure runs nothing."""
+    once, and a third measure runs nothing. With ``change``, a resume on another holdout comes first and is refused
+    before anything runs, even when no outcome was saved yet: the run was bound to its holdout before any pool
+    write."""
     with tempfile.TemporaryDirectory() as tmp, pytest.MonkeyPatch.context() as mp:
         hold = long_holdout(snap)
         ref = copy_run(snap, screened, Path(tmp) / "ref")
@@ -497,8 +515,93 @@ def test_an_interrupted_measure_resumes_to_the_records_of_an_uninterrupted_one(s
             except RuntimeError:
                 pass
         resumed = RunState.open(_config(snap), root=root / "runs")
+        if change:
+            rows, saved = _pool_rows(pool), resumed.holdout()
+            other = replace(hold, holdout_inputs={**hold.holdout_inputs, "returns": "a rewritten 2024 file"})
+            with pytest.MonkeyPatch.context() as cut:
+                cut.setattr(SearchSnapshot, "simulate", no_sim)
+                with pytest.raises(IncompatibleCheckpoint, match="another holdout"):
+                    measure(resumed, other, pool)
+            assert _pool_rows(pool) == rows and resumed.holdout() == saved
         assert [r.to_dict() for r in measure(resumed, hold, pool)] == want
         assert [r.to_dict() for r in results(resumed)] == want
         assert _pool_rows(pool) == _pool_rows(ref_pool) and len(pool.members(ALL)) == 6
         mp.setattr(SearchSnapshot, "simulate", no_sim)
         assert [r.to_dict() for r in measure(resumed, hold, pool)] == want
+
+
+FOREIGN = ("candidate", "pooled", "rejected", "submitted")
+
+
+def _foreign(pool: Pool, c: Candidate, status: str, dates: str, failing: bool) -> str:
+    """A pool entry under ``c``'s expression and settings (the pool's dedup key ignores dates) written from other
+    evidence: another run's card, another window's PnL and metrics, maybe a failing check; moved to ``status``."""
+    s = c.settings if dates == "same" else replace(c.settings, startDate="2016-01-01", endDate="2021-12-31")
+    days = pl.Series("date", [date(2016, 1, 4) + timedelta(days=i) for i in range(300)], dtype=pl.Date)
+    pnl = pl.DataFrame({"date": days, "pnl": np.linspace(-1.0, 1.0, 300)})
+    m = _metrics(1.0)
+    report = CheckReport([CheckLine("sharpe", not failing, 1.0, 1.58, "Sharpe 1.000")], not failing,
+                         MSG_SHARPE if failing else "")
+    pid = pool.add_candidate(c.expression, s, "other evidence", ["returns"], "another-run/H1", pnl, pnl.head(3), m, m,
+                             report, 2)
+    path = {"candidate": (), "pooled": ("pooled",), "rejected": ("rejected",),
+            "submitted": ("pooled", "handed_off", "brain_checked", "submitted")}[status]
+    for st_ in path:
+        pool.set_status(pid, st_)
+    return pid
+
+
+@PROPERTY
+@given(at=st.integers(0, 5), status=st.sampled_from(FOREIGN), dates=st.sampled_from(("same", "other")),
+       failing=st.booleans())
+@example(at=0, status="candidate", dates="other", failing=True)  # review 2: a pending entry, earlier window, failing
+def test_a_pool_entry_written_from_other_evidence_is_left_as_it_is(snap, screened, at, status, dates, failing):
+    """The pool already holds a shortlisted alpha (same expression and settings, any dates) from other evidence, in
+    any status: measuring leaves that entry exactly as it was and never admits it on its evidence, records it as
+    existing, and every entry it does write holds the frozen evidence."""
+    with tempfile.TemporaryDirectory() as tmp, pytest.MonkeyPatch.context() as mp:
+        state = copy_run(snap, screened, Path(tmp))
+        sl = freeze(state)
+        pool = Pool(Path(tmp) / "pool")
+        foreign = _foreign(pool, sl.entries[at].candidate, status, dates, failing)
+        kept = (pool.get(foreign), pool.pnl(foreign, "IS"), pool.pnl(foreign, "OS"))
+        mp.setattr(SearchSnapshot, "simulate", fake())
+        out = measure(state, long_holdout(snap), pool)
+        assert [r.trial_key for r in out] == list(sl.keys)
+        assert (out[at].existing, out[at].pool_id, out[at].admission) == (True, foreign, status)
+        assert pool.get(foreign) == kept[0]  # status, correlation, metrics and checks untouched
+        assert pool.pnl(foreign, "IS").equals(kept[1]) and pool.pnl(foreign, "OS").equals(kept[2])
+        for r, e in zip(out, sl.entries):
+            if r is out[at]:
+                continue
+            p = pool.get(r.pool_id)
+            assert not r.existing and p.card_id == f"{RUN_ID}/H1" and p.status == r.admission
+            assert p.is_metrics == e.screen.metrics and p.checks.lines == list(e.screen.lines)
+        assert len(pool.members(ALL)) == 6
+        mp.setattr(SearchSnapshot, "simulate", no_sim)
+        assert measure(state, long_holdout(snap), pool) == out and pool.get(foreign) == kept[0]
+
+
+KINDS = {"frozenset": frozenset, "set": set, "list": list, "tuple": tuple, "iterator": iter,
+         "generator": lambda xs: (x for x in xs), "dict_keys": lambda xs: dict.fromkeys(xs).keys()}
+
+
+@PROPERTY
+@given(statuses=st.sets(st.sampled_from(sorted(DEFAULT_AGAINST))), kind=st.sampled_from(sorted(KINDS)))
+@example(statuses=set(DEFAULT_AGAINST), kind="iterator")  # review 3: a one-shot iterator of the default statuses
+def test_admission_is_the_same_for_any_collection_of_statuses(snap, screened, statuses, kind):
+    """The statuses admission compares with, given as any collection or a one-shot iterable: the same outcomes and
+    pool entries as a frozenset of them. With ``pooled`` among them, each window's later neutralization twin (the
+    same selection PnL) is rejected as a copy."""
+    with tempfile.TemporaryDirectory() as tmp, pytest.MonkeyPatch.context() as mp:
+        mp.setattr(SearchSnapshot, "simulate", fake())
+        got = []
+        for i, against in enumerate((frozenset(statuses), KINDS[kind](sorted(statuses)))):
+            root = Path(tmp) / str(i)
+            state = copy_run(snap, screened, root)
+            freeze(state)
+            pool = Pool(root / "pool")
+            got.append(([r.to_dict() for r in measure(state, long_holdout(snap), pool, against=against)],
+                        _pool_rows(pool)))
+        assert got[0] == got[1]
+        assert [r["admission"] for r in got[0][0]].count("rejected") == (3 if "pooled" in statuses else 0)

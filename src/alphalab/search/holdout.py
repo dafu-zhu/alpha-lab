@@ -13,7 +13,9 @@ shortlist, and a different ranking raises ``RunStateError``. No held-out number 
 or their order.
 
 **Measure.** ``measure(state, snapshot, pool)`` needs the frozen shortlist (``RunStateError`` before anything is
-run) and the run's snapshot. For each candidate, in the frozen order:
+run) and the run's snapshot. It first binds the run to the snapshot's holdout (``SearchSnapshot.holdout_key``,
+``RunState.bind_holdout``), before any pool write; a run bound to one holdout refuses another
+(``IncompatibleCheckpoint``). Then, for each candidate, in the frozen order:
 
 1. It reruns the candidate on the selection window, which must reproduce the frozen in-sample metrics (else
    ``ValueError``): this is the PnL the pool keeps.
@@ -26,15 +28,17 @@ run) and the run's snapshot. For each candidate, in the frozen order:
 3. It records the candidate in the private pool (``Pool.add_candidate``): the frozen in-sample metrics and check
    lines, the selection-window PnL, and the held-out PnL and metrics (NaN with no rows when nothing ran). The card id
    is ``<run_id>/<hypothesis_id>``. Then it admits the entry (``admission.admit``): the selection-period check lines
-   (the correlation line aside) and the correlation of its selection-window PnL with the pool's members at that
-   moment, earlier shortlist entries included. Held-out numbers play no part in admission. An alpha the pool
-   already holds (same expression and settings, any dates) keeps its entry and status.
+   (the correlation line aside) and the correlation of its selection-window PnL with the pool's members with a
+   status in ``against`` at that moment, earlier shortlist entries included. Held-out numbers play no part in
+   admission. The pool keeps one entry per expression and settings, whatever the dates: when it already holds one
+   written from other evidence (``Pool.holds`` is false: another run, window or check result), that entry is left as
+   it is, neither changed nor admitted here, and the outcome records it as ``existing``.
 4. It saves the outcome with the run (``RunState.save_holdout``), written once.
 
 Retry-safe: a saved outcome is reused without running anything again. An attempt interrupted between the pool and
-the run records finds its pool entry again by the pool's dedup key and admits it only while it is still a
-candidate, so a resumed measure ends with the records and pool entries of one that was never stopped. A run
-measured against one holdout (``SearchSnapshot.holdout_key``) refuses another one (``IncompatibleCheckpoint``).
+the run records finds its own pool entry again (the pool's dedup key, and ``Pool.holds`` true: the same evidence,
+from the same holdout since the run is bound to it) and admits it only while it is still a candidate, so a resumed
+measure ends with the records and pool entries of one that was never stopped.
 
 PRIVATE: real candidates and PnL stay in the run's records (``RunState`` refuses a folder in a git checkout) and the
 pool, which ``measure`` refuses inside a git checkout too.
@@ -235,8 +239,9 @@ def run_holdout(candidate: Candidate, snapshot: SearchSnapshot) -> tuple[HeldOut
 @dataclass(frozen=True)
 class HoldoutResult:
     """A shortlist entry's recorded outcome: its rank and trial key, its held-out run, its pool entry with the
-    status admission gave it (pooled or rejected; an entry the pool already held keeps its own) and the max
-    correlation admission found, and the holdout it was measured on (``SearchSnapshot.holdout_key``)."""
+    status admission gave it (pooled or rejected) and the max correlation it found, and the holdout it was measured
+    on (``SearchSnapshot.holdout_key``). ``existing``: the pool already held this alpha from other evidence, so the
+    entry was left as it was and ``admission`` is its own status when recorded."""
 
     rank: int
     trial_key: str
@@ -245,17 +250,18 @@ class HoldoutResult:
     admission: str
     max_corr: float | None
     max_corr_id: str | None
+    existing: bool
     holdout_key: str
 
     def to_dict(self) -> dict:
         return {"rank": self.rank, "trial_key": self.trial_key, "held_out": self.held_out.to_dict(),
                 "pool_id": self.pool_id, "admission": self.admission, "max_corr": self.max_corr,
-                "max_corr_id": self.max_corr_id, "holdout_key": self.holdout_key}
+                "max_corr_id": self.max_corr_id, "existing": self.existing, "holdout_key": self.holdout_key}
 
     @classmethod
     def from_dict(cls, d: Mapping[str, Any]) -> HoldoutResult:
         return cls(int(d["rank"]), d["trial_key"], HeldOut.from_dict(d["held_out"]), d["pool_id"], d["admission"],
-                   d["max_corr"], d["max_corr_id"], d["holdout_key"])
+                   d["max_corr"], d["max_corr_id"], bool(d["existing"]), d["holdout_key"])
 
 
 def _reproduces(got: Metrics, frozen: Metrics) -> bool:
@@ -269,7 +275,7 @@ def _reproduces(got: Metrics, frozen: Metrics) -> bool:
     return True
 
 
-def _measure(state: RunState, entry: Shortlisted, snapshot: SearchSnapshot, pool: Pool, against: set[str],
+def _measure(state: RunState, entry: Shortlisted, snapshot: SearchSnapshot, pool: Pool, against: frozenset[str],
              holdout_key: str) -> HoldoutResult:
     c, screen = entry.candidate, entry.screen
     sel = snapshot.simulate(c.expression, c.settings)
@@ -277,26 +283,30 @@ def _measure(state: RunState, entry: Shortlisted, snapshot: SearchSnapshot, pool
         raise ValueError(f"rank {entry.rank} ({c.hypothesis_id}/{c.attempt}/{c.variant}): its selection-window rerun "
                          f"does not reproduce the frozen in-sample metrics; nothing was recorded")
     held, os_pnl = run_holdout(c, snapshot)
-    pid = pool.add_candidate(
-        c.expression, c.settings, f"{c.rationale} Source: {c.attribution}",
-        sorted(referenced_fields(c.expression, set(snapshot.fields))), f"{state.config.run_id}/{c.hypothesis_id}",
-        sel.pnl.select(pl.col("date").cast(pl.Date), pl.col("pnl").cast(pl.Float64)), os_pnl, screen.metrics,
-        held.metrics or _NO_METRICS, CheckReport(list(screen.lines), screen.checks_passed, screen.status),
-        entry.trial_count)
-    if pool.get(pid).status == "candidate":  # new, or added by an attempt interrupted before admission
+    evidence = (c.expression, c.settings, f"{c.rationale} Source: {c.attribution}",
+                sorted(referenced_fields(c.expression, set(snapshot.fields))), f"{state.config.run_id}/{c.hypothesis_id}",
+                sel.pnl.select(pl.col("date").cast(pl.Date), pl.col("pnl").cast(pl.Float64)), os_pnl, screen.metrics,
+                held.metrics or _NO_METRICS, CheckReport(list(screen.lines), screen.checks_passed, screen.status),
+                entry.trial_count)
+    pid = pool.add_candidate(*evidence)
+    ours = pool.holds(pid, *evidence)  # new, or written by an interrupted attempt of this measure
+    if ours and pool.get(pid).status == "candidate":
         admit(pool, pid, against=set(against))
     e = pool.get(pid)
-    return HoldoutResult(entry.rank, entry.trial_key, held, pid, e.status, e.max_corr, e.max_corr_id, holdout_key)
+    return HoldoutResult(entry.rank, entry.trial_key, held, pid, e.status, e.max_corr, e.max_corr_id, not ours,
+                         holdout_key)
 
 
 def measure(state: RunState, snapshot: SearchSnapshot, pool: Pool, *,
             against: Iterable[str] = DEFAULT_AGAINST) -> list[HoldoutResult]:
     """Run each frozen shortlist entry on the holdout and record it in the pool (see the module docstring), in the
-    frozen order; saved outcomes are reused. ``against``: the pool statuses admission compares with.
+    frozen order; saved outcomes are reused. ``against``: the pool statuses admission compares with (any iterable,
+    read once).
 
     Raises, before anything runs: ``RunStateError`` without a frozen shortlist; ``IncompatibleCheckpoint`` for a
-    snapshot that is not the run's, or a holdout other than the one the run was measured on; ``ValueError`` for a
-    pool inside a git checkout."""
+    snapshot that is not the run's, or a holdout other than the one the run is bound to; ``ValueError`` for a pool
+    inside a git checkout."""
+    against = frozenset(against)
     run_id, ref = state.config.run_id, snapshot.ref()
     if ref.key() != state.config.snapshot.key():
         raise IncompatibleCheckpoint(f"run {run_id} reads snapshot {state.config.snapshot.snapshot_id} "
@@ -306,16 +316,17 @@ def measure(state: RunState, snapshot: SearchSnapshot, pool: Pool, *,
         raise ValueError(f"the pool is private; {pool.root} is inside the git checkout {repo}")
     frozen = shortlist(state)
     key = snapshot.holdout_key()
+    bound = state.holdout_binding() or state.bind_holdout({"holdout_key": key})  # before any pool write
     done = {k: HoldoutResult.from_dict(r) for k, r in state.holdout().items()}
-    if other := sorted({r.holdout_key for r in done.values()} - {key}):
-        raise IncompatibleCheckpoint(f"run {run_id} was measured on another holdout ({', '.join(k[:12] for k in other)}"
+    if other := sorted(({bound["holdout_key"]} | {r.holdout_key for r in done.values()}) - {key}):
+        raise IncompatibleCheckpoint(f"run {run_id} is measured on another holdout ({', '.join(k[:12] for k in other)}"
                                      f"), not {key[:12]}")
     out = []
     for entry in frozen.entries:
         r = done.get(entry.trial_key)
         if r is None:
             r = HoldoutResult.from_dict(state.save_holdout(
-                entry.trial_key, _measure(state, entry, snapshot, pool, set(against), key).to_dict()))
+                entry.trial_key, _measure(state, entry, snapshot, pool, against, key).to_dict()))
         elif r.rank != entry.rank:
             raise RunStateError(f"run {run_id}: the outcome recorded for trial {entry.trial_key[:12]} has rank "
                                 f"{r.rank}, the shortlist {entry.rank}")
