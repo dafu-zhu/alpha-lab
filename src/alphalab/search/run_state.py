@@ -46,7 +46,10 @@ finished always has its shortlist.
 Layout: ``<root>/<run_id>/run.db`` (SQLite).
 
 - Table ``run``, one row: ``schema_version``, ``run_id``, ``fingerprint``, ``config`` (JSON), ``status``
-  (running -> stopped -> running ... -> finished), ``resumes`` (times reopened), ``created_at``, ``updated_at``.
+  (running -> stopped -> running ... -> finished), ``resumes`` (times reopened), ``created_at``, ``updated_at``
+  (any write to the records, the provider log of a finished run included), ``finished_at`` (the first close; a
+  repeated ``finish`` keeps it). ``finished_at`` was added after format 1 shipped: opening an older folder adds the
+  column, NULL for a run closed before then.
 - Table ``trials``: ``seq`` INTEGER PRIMARY KEY, ``trial_key`` UNIQUE, ``hypothesis_id`` (the claimer, charged),
   ``expression`` (as first given), ``settings`` (JSON), ``settings_key``, ``snapshot_id``, ``snapshot_key``,
   ``status`` (running -> done | failed), ``result`` (JSON), ``error``, ``claimed_at``, ``finished_at``.
@@ -76,7 +79,7 @@ import json
 import re
 import sqlite3
 import tempfile
-from collections.abc import Callable, Iterator, Mapping
+from collections.abc import Callable, Iterable, Iterator, Mapping
 from contextlib import closing, contextmanager
 from dataclasses import asdict, dataclass, is_dataclass, replace
 from dataclasses import fields as dc_fields
@@ -102,7 +105,8 @@ CREATE TABLE IF NOT EXISTS run (
     status TEXT NOT NULL,
     resumes INTEGER NOT NULL,
     created_at TEXT NOT NULL,
-    updated_at TEXT NOT NULL
+    updated_at TEXT NOT NULL,
+    finished_at TEXT
 );
 CREATE TABLE IF NOT EXISTS trials (
     seq INTEGER PRIMARY KEY,
@@ -400,6 +404,16 @@ def _inside_git_checkout(path: Path) -> Path | None:
     return None
 
 
+def refuse_inside_git(paths: Iterable[Path | str], what: str, hint: str = "") -> None:
+    """``ValueError`` when any of ``paths``, resolved with its links followed (a path need not exist yet), lies inside
+    a git checkout: ``what`` is private. Writes nothing."""
+    for p in map(Path, paths):
+        repo = _inside_git_checkout(p)
+        if repo is not None:
+            via = "" if p.resolve() == p.absolute() else f" (it leads to {p.resolve()})"
+            raise ValueError(f"{what} is private; {p} is inside the git checkout {repo}{via}{hint}")
+
+
 class RunState:
     """The records of one search run. Create or resume with ``RunState.open``."""
 
@@ -491,6 +505,12 @@ class RunState:
     def _init(self, records: Mapping[str, str]) -> None:
         with closing(self._connect()) as c:
             c.executescript(_SCHEMA)
+            if "finished_at" not in {r[1] for r in c.execute("PRAGMA table_info(run)")}:  # an older folder
+                try:
+                    c.execute("ALTER TABLE run ADD COLUMN finished_at TEXT")
+                except sqlite3.OperationalError:  # added meanwhile by another open
+                    if "finished_at" not in {r[1] for r in c.execute("PRAGMA table_info(run)")}:
+                        raise
         now = _now()
         with self._tx() as c:
             row = c.execute("SELECT * FROM run").fetchone()
@@ -895,9 +915,15 @@ class RunState:
 
     @property
     def updated_at(self) -> str:
-        """When its status last changed (ISO-8601 UTC); for a finished run, when it finished (nothing changes the
-        status of a finished run)."""
+        """When its records last changed (ISO-8601 UTC); a finished run still logs provider calls, so this is not
+        when it finished (``finished_at``)."""
         return self._run_row()["updated_at"]
+
+    @property
+    def finished_at(self) -> str | None:
+        """When the run was closed (ISO-8601 UTC): its first ``finish``, kept when the close is repeated. None before
+        it is finished, and for a run closed before this time was recorded."""
+        return self._run_row()["finished_at"]
 
     @property
     def spent(self) -> int:
@@ -943,7 +969,10 @@ class RunState:
                     c.execute("INSERT INTO shortlist (id, record, created_at) VALUES (1,?,?)", (frozen, now))
                 elif row["record"] != frozen:
                     raise RunStateError(f"run {self.config.run_id} already froze another shortlist")
-            c.execute("UPDATE run SET status='finished', updated_at=?", (now,))
+            # the first close is when it finished: a repeated close (a retry) keeps that time, and a run closed
+            # before the time was recorded keeps none rather than get this one
+            c.execute("UPDATE run SET finished_at=CASE WHEN status='finished' THEN finished_at ELSE ? END, "
+                      "status='finished', updated_at=?", (now, now))
 
     def summary(self) -> dict:
         """Counts for a progress line or report: status, budget use, trials by status, charges per hypothesis,

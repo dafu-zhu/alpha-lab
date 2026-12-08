@@ -367,7 +367,7 @@ def test_measure_records_coverage_sharpe_turnover_and_the_pool_entries(snap, scr
         selection = sim(selection_sharpe(c.expression, None), seed=_seed(c.expression, None), settings=c.settings)
         assert pool.pnl(r.pool_id, "IS").equals(selection.pnl)  # the PnL the frozen screen was made on
         assert (p.status, p.max_corr, p.max_corr_id) == (r.admission, r.max_corr, r.max_corr_id)
-        assert not r.existing and state.holdout_binding() == {"holdout_key": hold.holdout_key()}
+        assert not r.existing and state.holdout_binding() == {"holdout_key": hold.holdout_key(), "pool": pool.uid}
     # the neutralization variants of one window share their PnL: the later-ranked of each pair is a copy
     first: dict[str, HoldoutResult] = {}
     for r, e in zip(out, sl.entries):

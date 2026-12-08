@@ -25,10 +25,13 @@ it calls must be signed in where it runs.
 step (``holdout.measure``: each frozen shortlist entry on the snapshot's holdout, recorded in the factor pool) for the
 entries not measured yet, unless ``--no-measure``; that needs the run's snapshot (``open_snapshot`` with the inputs
 the run recorded) and the pool (``--pool-root``, default the lake mirror's), so for a real run it is a server job too
-when anything is left to measure. Then it writes ``report.md`` and ``report.json`` to ``--out`` (default: the run's
-records folder), refused inside a git checkout. Exit status: 0 written; 1 refused (no such run, a run not finished,
-a changed snapshot, an output folder in a git checkout, a selection rerun that does not reproduce its frozen screen);
-130 interrupted (the held-out outcomes recorded so far are kept: the same command finishes the report).
+when anything is left to measure. Before the pool is opened, every place it writes is checked (``Pool.write_paths``,
+links followed; refused inside a git checkout), and a run measured before must name the pool it was measured into
+(``holdout.check_pool``). A report alone opens the pool read-only. Then it writes ``report.md`` and ``report.json`` to
+``--out`` (default: the run's records folder), refused inside a git checkout. Exit status: 0 written; 1 refused (no
+such run, a run not finished, a changed snapshot, an output folder or pool in a git checkout, another pool than the
+run's, a selection rerun that does not reproduce its frozen screen); 130 interrupted (the held-out outcomes recorded
+so far are kept: the same command finishes the report).
 
 PRIVATE: the output lists expressions and field ids; it goes to the terminal only. The report's terminal summary
 lists neither.
@@ -111,11 +114,20 @@ def make_router(names: Sequence[str]) -> Any:
     return SubscriptionRouter([makers[n]() for n in names])
 
 
-def open_pool(root: Path | None) -> Any:
-    """The factor pool at ``root`` (default: the lake mirror's)."""
+def pool_root(root: Path | None) -> Path:
+    """``root``, or the lake mirror's factor pool folder; resolves the path only, opens nothing."""
+    if root is not None:
+        return Path(root)
+    from alphalab.lake.client import LakeClient
+
+    return Path(LakeClient.from_env().local_path("alphalab/pool"))
+
+
+def open_pool(root: Path | None, *, readonly: bool = False) -> Any:
+    """The factor pool at ``root`` (default: the lake mirror's); ``readonly``: an existing pool, never written."""
     from alphalab.brain.pool.registry import Pool
 
-    return Pool(root) if root is not None else Pool()
+    return Pool(pool_root(root), readonly=readonly)
 
 
 # -- options --------------------------------------------------------------------------------------------------------
@@ -385,8 +397,10 @@ def cmd_run(args: argparse.Namespace) -> int:
 
 
 def cmd_report(args: argparse.Namespace) -> int:
+    from alphalab.brain.pool.registry import Pool
     from alphalab.search import report
-    from alphalab.search.holdout import freeze, measure
+    from alphalab.search.holdout import check_pool, freeze, measure
+    from alphalab.search.run_state import refuse_inside_git
 
     with _sigterm_as_interrupt():
         try:
@@ -399,15 +413,19 @@ def cmd_report(args: argparse.Namespace) -> int:
             out = report.private_folder(args.out if args.out is not None else state.path.parent)
             frozen = freeze(state)  # the shortlist the search froze (a run closed without one freezes it now)
             missing = [k for k in frozen.keys if k not in state.holdout()]
+            measuring = bool(missing) and not args.no_measure
             pool = None
-            if missing and not args.no_measure:
+            if measuring or state.holdout():
+                root = pool_root(args.pool_root)
+                refuse_inside_git(Pool.write_paths(root), "the pool")  # before anything opens or creates it
+                if state.holdout_binding() is not None:  # measured before: only into the pool it was bound to
+                    check_pool(state, open_pool(root, readonly=True))
+                pool = open_pool(root, readonly=not measuring)  # a report alone never writes to the pool
+            if measuring:
                 snap = state.config.snapshot
                 snapshot = open_snapshot(snap.snapshot_id, expect=dict(snap.inputs))
-                pool = open_pool(args.pool_root)
                 _out(f"measuring {len(missing)} shortlist entr{'y' if len(missing) == 1 else 'ies'} on the holdout")
                 measure(state, snapshot, pool)
-            elif state.holdout():
-                pool = open_pool(args.pool_root)
             rec = report.build(state, pool)
             md, js = report.write(out, rec)
         except KeyboardInterrupt:

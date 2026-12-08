@@ -7,8 +7,8 @@ shortlist and the held-out outcomes of ``alphalab.search.holdout``) and returns 
 folder (the command's default: beside the run's records, ``alphalab/search/runs/<run_id>/`` in the lake mirror).
 The report holds:
 
-- the run: its id, snapshot, selection window, the holdout it was measured on, when it started and finished, and
-  when the report was written;
+- the run: its id, snapshot, selection window, the holdout it was measured on, when it started and finished (its
+  first close, ``RunState.finished_at``), and when the report was written;
 - counts from the records: hypotheses (declared, with a saved generation, on the shortlist), attempts (saved
   generations), variants (declared candidates, one per distinct trial), screened, failed to simulate and eligible,
   and the trials charged of the budget;
@@ -26,14 +26,18 @@ held-out coverage: a survivor with positions on fewer than ``holdout.MIN_SESSION
 held-out run, is marked short with the reason recorded, the summary counts them, and a holdout too short for any
 survivor to reach ``MIN_SESSIONS`` is said so. A survivor not measured yet is marked as such.
 
+Pool ids are pool-local, so ``build`` reads entries only from the pool the run was measured into
+(``holdout.check_pool``) and checks that each entry holds its survivor's alpha.
+
 PRIVATE: the report holds expressions, settings, field ids and PnL-derived numbers; ``write`` refuses a folder inside
-a git checkout.
+a git checkout (links followed) and writes through new staging files.
 """
 from __future__ import annotations
 
 import json
 import math
 import os
+import tempfile
 from collections import Counter
 from collections.abc import Mapping
 from dataclasses import asdict
@@ -42,9 +46,10 @@ from pathlib import Path
 from typing import Any
 
 from alphalab.brain.pool.export import fmt, fmt_pct, format_entry, max_corr_to_submitted
-from alphalab.search.holdout import MIN_SESSIONS, HoldoutResult, Shortlisted, ranked, results, shortlist
+from alphalab.brain.pool.registry import dedup_key
+from alphalab.search.holdout import MIN_SESSIONS, HoldoutResult, Shortlisted, check_pool, ranked, results, shortlist
 from alphalab.search.run import REPORT, _failure
-from alphalab.search.run_state import RunState, RunStateError, _inside_git_checkout
+from alphalab.search.run_state import IncompatibleCheckpoint, RunState, RunStateError, refuse_inside_git
 from alphalab.search.snapshot import SELECTION_END, SELECTION_START
 
 FORMAT = 1  # the report record's format
@@ -77,19 +82,26 @@ def _held_out(r: HoldoutResult | None) -> dict | None:
             "sharpe": h.sharpe, "turnover": h.turnover, "short": not h.sufficient, "coverage": h.coverage}
 
 
-def _pool(r: HoldoutResult | None, pool: Any) -> tuple[dict | None, str | None]:
-    """The survivor's pool entry (None before it is measured) and its copy-paste block (None without the entry)."""
+def _pool(e: Shortlisted, r: HoldoutResult | None, pool: Any) -> tuple[dict | None, str | None]:
+    """The survivor's pool entry (None before it is measured) and its copy-paste block (None without ``pool``, the
+    pool the run was measured into: ``build`` checks that first). ``IncompatibleCheckpoint`` when the pool lacks the
+    entry or holds another alpha under its id."""
     if r is None:
         return None, None
     d = {"pool_id": r.pool_id, "admission": r.admission, "status": None, "max_corr": r.max_corr,
          "max_corr_id": r.max_corr_id, "existing": r.existing}
     if pool is None:
         return d, None
+    c = e.candidate
     try:
-        e = pool.get(r.pool_id)
-    except KeyError:  # another pool than the one the run was measured into
-        return d, None
-    return {**d, "status": e.status}, format_entry(e, max_corr_to_submitted(pool, e))
+        p = pool.get(r.pool_id)
+    except KeyError:
+        raise IncompatibleCheckpoint(f"survivor {e.rank} ({c.hypothesis_id}) was recorded as pool entry {r.pool_id}, "
+                                     f"which the pool at {pool.root} lacks") from None
+    if dedup_key(p.expression, p.settings) != dedup_key(c.expression, c.settings):
+        raise IncompatibleCheckpoint(f"pool entry {r.pool_id} at {pool.root} holds another alpha than survivor "
+                                     f"{e.rank} ({c.hypothesis_id}), which was recorded under it")
+    return {**d, "status": p.status}, format_entry(p, max_corr_to_submitted(pool, p))
 
 
 def _reason(e: Shortlisted, eligible_variants: int, eligible: int) -> str:
@@ -107,7 +119,7 @@ def _survivor(state: RunState, e: Shortlisted, r: HoldoutResult | None, pool: An
               eligible: int) -> dict:
     c, s = e.candidate, e.screen
     h = state.config.hypothesis(c.hypothesis_id)
-    entry, block = _pool(r, pool)
+    entry, block = _pool(e, r, pool)
     return {
         "rank": e.rank, "pool_rank": e.evidence.get("pool_rank"), "hypothesis_id": c.hypothesis_id,
         "attempt": c.attempt, "variant": c.variant, "provider": c.provider, "trial_key": c.trial_key,
@@ -127,11 +139,14 @@ def _survivor(state: RunState, e: Shortlisted, r: HoldoutResult | None, pool: An
 def build(state: RunState, pool: Any = None, *, written_at: str | None = None) -> dict:
     """The report of the finished run ``state`` (see the module docstring), as a strict-JSON record. ``pool``: the
     factor pool the run was measured into, for each survivor's current status and copy-paste block (None: the
-    admission recorded with the outcome, no block). Reads only; ``RunStateError`` when the run is not finished or has
-    no frozen shortlist (``holdout.freeze``)."""
+    admission recorded with the outcome, no block). Reads only. Raises ``RunStateError`` when the run is not finished
+    or has no frozen shortlist (``holdout.freeze``), and ``IncompatibleCheckpoint`` when ``pool`` is not the pool the
+    run was measured into (``holdout.check_pool``) or does not hold a survivor's alpha under its recorded id."""
     run_id, config = state.config.run_id, state.config
     if state.status != "finished":
         raise RunStateError(f"run {run_id} is {state.status}; finish it (alab search run --resume) before its report")
+    if pool is not None:
+        check_pool(state, pool)
     frozen = shortlist(state)
     rows = ranked(state)
     measured = {r.trial_key: r for r in results(state)}
@@ -171,11 +186,13 @@ def build(state: RunState, pool: Any = None, *, written_at: str | None = None) -
               "variants_eligible": len(eligible), "trials_charged": len(trials), "budget": config.budget,
               "survivors": len(survivors), "measured": len(held), "short_coverage": sum(x["short"] for x in held),
               "not_measured": len(survivors) - len(held)}
+    finished = state.finished_at  # None: closed before the time was recorded; its last write bounds it
     return _clean({
         "format": FORMAT, "run_id": run_id, "snapshot_id": config.snapshot.snapshot_id,
         "snapshot_key": config.snapshot.key(),
         "written_at": written_at or datetime.now(timezone.utc).isoformat(timespec="seconds"),
-        "started_at": state.created_at, "finished_at": state.updated_at,
+        "started_at": state.created_at, "finished_at": finished or state.updated_at,
+        "finished_at_exact": finished is not None,
         "selection_window": [SELECTION_START.isoformat(), SELECTION_END.isoformat()], "holdout": holdout,
         "min_sessions": MIN_SESSIONS, "counts": counts, "empty": not survivors, "reason": reason,
         "first_failures": firsts, "hypotheses": hypotheses, "survivors": survivors,
@@ -219,8 +236,9 @@ def _when(iso: str) -> str:
 def headline(rep: Mapping[str, Any]) -> list[str]:
     """The summary bullets: what a reader needs first. No expression, setting or field id."""
     c, hold = rep["counts"], rep["holdout"]
-    out = [f"- **Run:** started {_when(rep['started_at'])}, finished {_when(rep['finished_at'])}, on snapshot "
-           f"{rep['snapshot_id']}.",
+    finished = (f"finished {_when(rep['finished_at'])}" if rep["finished_at_exact"] else
+                f"finished by {_when(rep['finished_at'])} (the exact time was not recorded)")
+    out = [f"- **Run:** started {_when(rep['started_at'])}, {finished}, on snapshot {rep['snapshot_id']}.",
            f"- **Screened:** {c['hypotheses']} hypotheses ({c['hypotheses_generated']} got candidates) in "
            f"{c['attempts']} attempts; {c['variants_declared']} variants declared, {c['variants_screened']} screened, "
            f"{c['variants_failed']} failed to simulate, {c['variants_eligible']} eligible; {c['trials_charged']} of "
@@ -341,29 +359,37 @@ def summary_lines(rep: Mapping[str, Any]) -> list[str]:
 
 
 def private_folder(folder: Path | str) -> Path:
-    """``folder``, refused (``ValueError``) when it lies inside a git checkout: the report is private."""
+    """``folder``, refused (``ValueError``) when it or a report file in it, links followed, lies inside a git
+    checkout: the report is private. Writes nothing."""
     folder = Path(folder)
-    repo = _inside_git_checkout(folder)
-    if repo is not None:
-        raise ValueError(f"the report is private; {folder} is inside the git checkout {repo}. Use the run's records "
-                         f"folder (the default) or another private folder.")
+    refuse_inside_git((folder, folder / MARKDOWN, folder / JSON), "the report",
+                      ". Use the run's records folder (the default) or another private folder.")
     return folder
 
 
 def _replace(path: Path, text: str) -> None:
-    tmp = path.with_name(f".{path.name}.tmp")
-    tmp.write_text(text, encoding="utf-8", newline="\n")
-    os.replace(tmp, path)
+    """Write ``text`` to a staging file created new (exclusively: never an existing file or link), then move it over
+    ``path``, so a reader sees the old file or the new one whole."""
+    fd, tmp = tempfile.mkstemp(dir=path.parent, prefix=f".{path.name}.", suffix=".tmp")
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8", newline="\n") as f:
+            f.write(text)
+        os.replace(tmp, path)
+    except BaseException:
+        Path(tmp).unlink(missing_ok=True)
+        raise
 
 
 def write(folder: Path | str, rep: Mapping[str, Any]) -> tuple[Path, Path]:
-    """Save ``rep`` (``build``) as ``report.md`` and ``report.json`` in ``folder`` (created; refused inside a git
-    checkout), each replaced whole, and return their paths."""
+    """Save ``rep`` (``build``) as ``report.md`` and ``report.json`` in ``folder`` (created; refused when it is
+    private_folder's to refuse), each replaced whole through a new staging file, and return their paths."""
     folder = private_folder(folder)
+    md_text = render(rep)  # both texts before either file is touched
+    js_text = json.dumps(rep, indent=2, sort_keys=True, allow_nan=False, ensure_ascii=False) + "\n"
     folder.mkdir(parents=True, exist_ok=True)
     md, js = folder / MARKDOWN, folder / JSON
-    _replace(js, json.dumps(rep, indent=2, sort_keys=True, allow_nan=False, ensure_ascii=False) + "\n")
-    _replace(md, render(rep))
+    _replace(js, js_text)
+    _replace(md, md_text)
     return md, js
 
 

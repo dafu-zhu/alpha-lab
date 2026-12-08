@@ -6,11 +6,17 @@ Every report is checked against the run's saved records read straight from ``run
 ranks, screens), the counts (hypotheses, attempts, variants declared, screened, failed, trials charged), the
 held-out outcomes and pool entries, the run's dates and, for a run the search closed, its own report. The end-to-end
 test saves a report from a synthetic ``alab search run``; the property test does so for any held-out outcomes, on a
-long, a short and a gapped holdout."""
+long, a short and a gapped holdout.
+
+Review 1 on PR #94 added: pool ids read and written only in the pool the run was measured into, whatever the
+collisions and wherever a measure was interrupted (a property); every place the pool writes, links followed, checked
+before the pool is opened, and a report alone never writing to the pool; the report staged in new files; and the
+finish time kept at the first close, however often the run is closed again (a property)."""
 from __future__ import annotations
 
 import json
 import math
+import os
 import re
 import sqlite3
 import tempfile
@@ -26,22 +32,28 @@ from hypothesis import example, given
 from hypothesis import strategies as st
 
 from alphalab import cli as alab
-from alphalab.brain.pool.registry import Pool
+from alphalab.brain.pool.registry import Pool, dedup_key
 from alphalab.search import cli as search_cli
 from alphalab.search import report
+from alphalab.search import run_state as rs
 from alphalab.search.holdout import MIN_SESSIONS, freeze, measure
-from alphalab.search.run_state import RunState, RunStateError
+from alphalab.search.run_state import IncompatibleCheckpoint, RunState, RunStateError
 from alphalab.search.snapshot import HOLDOUT_START, SearchSnapshot
 from tests.unit.search.test_holdout import (
+    ALL,
     HOLD_DAYS,
     OUTCOMES,
     PROPERTY,
+    _config,
+    _foreign,
     _outcomes,
+    _pool_rows,
     _seed,
     copy_run,
     fake,
     held_sim,
     long_holdout,
+    no_sim,
 )
 from tests.unit.search.test_holdout import search as screened_run
 from tests.unit.search.test_run import CARDS, SMALL, WEAK, FakeProvider, Sim, router, sharpe_of
@@ -72,12 +84,13 @@ def screened(base, tmp_path_factory) -> Path:
 
 def checkpoints(db: Path) -> dict:
     with closing(sqlite3.connect(f"{db.resolve().as_uri()}?mode=ro", uri=True)) as c:
-        config, status, resumes, created, updated = c.execute(
-            "SELECT config, status, resumes, created_at, updated_at FROM run").fetchone()
+        config, status, resumes, created, updated, finished = c.execute(
+            "SELECT config, status, resumes, created_at, updated_at, finished_at FROM run").fetchone()
         row = c.execute("SELECT record FROM shortlist").fetchone()
         search = c.execute("SELECT record FROM records WHERE name='report'").fetchone()
         return {"config": json.loads(config), "status": status, "resumes": resumes, "created_at": created,
-                "updated_at": updated, "trials": [r[0] for r in c.execute("SELECT status FROM trials")],
+                "updated_at": updated, "finished_at": finished,
+                "trials": [r[0] for r in c.execute("SELECT status FROM trials")],
                 "generations": [(r[0], json.loads(r[1])) for r in
                                 c.execute("SELECT hypothesis_id, record FROM generations")],
                 "shortlist": None if row is None else json.loads(row[0]),
@@ -96,7 +109,7 @@ def assert_agrees(rep: dict, db: Path) -> None:
     sl = cp["shortlist"]["candidates"]
     survivors, counts = rep["survivors"], rep["counts"]
     assert rep["run_id"] == cp["config"]["run_id"] and cp["status"] == "finished"
-    assert (rep["started_at"], rep["finished_at"]) == (cp["created_at"], cp["updated_at"])
+    assert (rep["started_at"], rep["finished_at"]) == (cp["created_at"], cp["finished_at"]) and rep["finished_at_exact"]
     # the shortlist: the frozen keys, in the frozen order, with their ranks and screens
     assert [s["trial_key"] for s in survivors] == [e["candidate"]["trial_key"] for e in sl]
     assert [s["rank"] for s in survivors] == [e["rank"] for e in sl] == list(range(1, len(sl) + 1))
@@ -153,6 +166,29 @@ def assert_agrees(rep: dict, db: Path) -> None:
 def no_bad_numbers(text: str) -> None:
     words = set(re.findall(r"[a-z]+", text.lower().replace("nan handling", "")))
     assert not words & {"nan", "inf", "infinity"}
+
+
+def files(root: Path) -> dict:
+    """Every file under ``root`` with its bytes and modification time: what a read leaves as it was."""
+    return {p.relative_to(root).as_posix(): (p.read_bytes(), p.stat().st_mtime_ns)
+            for p in sorted(root.rglob("*")) if p.is_file()}
+
+
+def unrelated(pool: Pool, snapshot: SearchSnapshot, n: int) -> None:
+    """``n`` pool entries of alphas no search run here proposes, so the pool's ids collide with another pool's."""
+    for i in range(n):
+        alpha = SimpleNamespace(expression=f"rank(ts_delta(close, {i + 2}))", settings=snapshot.settings())
+        _foreign(pool, alpha, "pooled", "same", False)
+
+
+def link(path: Path, target: Path) -> None:
+    try:
+        path.symlink_to(target, target_is_directory=target.is_dir())
+    except OSError as e:  # Windows without the right to create links
+        pytest.skip(f"cannot create a link here: {e}")
+
+
+GIT_CHECKOUT = Path(__file__).resolve().parents[3]  # this repo: a folder inside it is public
 
 
 # -- alab search run, then alab search report --------------------------------------------------------------------------
@@ -375,6 +411,132 @@ def test_an_interrupted_report_keeps_what_it_measured_and_the_same_command_finis
     assert rep["counts"]["measured"] == 2
 
 
+# -- review 1 on PR #94 ---------------------------------------------------------------------------------------------------
+
+
+def test_a_report_reads_pool_entries_only_from_the_pool_the_run_was_measured_into(env, capsys):
+    """Finding 1: pool ids are pool-local. Another pool holding other alphas under the same ids is refused, with or
+    without ``--no-measure`` and when an interrupted measure is continued, before anything in it is read or
+    written; so is a pool folder that holds no pool."""
+    other = env.pool.parent / "other-pool"
+    unrelated(Pool(other), env.base, 1)  # shifts its ids: P000001 is an unrelated alpha there
+    assert env.search("other") == 0 and env.report("other", "--pool-root", str(other)) == 0
+    assert env.search("mine") == 0 and env.report("mine") == 0
+    rep = report.load(env.runs / "mine")
+    theirs = {e.pool_id: e for e in Pool(other).members(ALL)}
+    for s in rep["survivors"]:  # the same ids, another alpha behind each
+        e = theirs[s["pool"]["pool_id"]]
+        assert e.expression != s["detail"]["expression"] or e.settings.to_brain() != s["detail"]["settings"]
+    md = (env.runs / "mine" / report.MARKDOWN).read_bytes()
+    before, calls = files(other), env.sim.calls
+    capsys.readouterr()
+    for extra in (("--no-measure",), ()):
+        assert env.report("mine", "--pool-root", str(other), *extra) == search_cli.EXIT_REFUSED
+        out = capsys.readouterr().out
+        assert "refused: run mine is measured into the factor pool" in out and "--pool-root" in out
+    assert files(other) == before and env.sim.calls == calls
+    assert (env.runs / "mine" / report.MARKDOWN).read_bytes() == md
+    nowhere = env.pool.parent / "no-pool"
+    assert env.report("mine", "--no-measure", "--pool-root", str(nowhere)) == search_cli.EXIT_REFUSED
+    assert "refused: no factor pool at" in capsys.readouterr().out and not nowhere.exists()
+    # a measure interrupted after its first entry, continued with the other pool, then with its own
+    assert env.search("cut") == 0
+    env.sim.stop_at = env.sim.calls + 3  # the second entry's selection rerun
+    assert env.report("cut") == search_cli.EXIT_INTERRUPTED
+    env.sim.stop_at, calls, before = None, env.sim.calls, files(other)
+    env.opened.clear()
+    saved = checkpoints(env.db("cut"))["holdout"]
+    assert len(saved) == 1
+    assert env.report("cut", "--pool-root", str(other)) == search_cli.EXIT_REFUSED
+    assert "refused: run cut is measured into the factor pool" in capsys.readouterr().out
+    assert files(other) == before and env.sim.calls == calls and env.opened == []
+    assert checkpoints(env.db("cut"))["holdout"] == saved and not (env.runs / "cut" / report.MARKDOWN).exists()
+    assert env.report("cut") == 0
+    rep = report.load(env.runs / "cut")
+    assert_agrees(rep, env.db("cut"))
+    pool = Pool(env.pool, readonly=True)
+    for s in rep["survivors"]:
+        e = pool.get(s["pool"]["pool_id"])
+        assert (e.expression, e.settings.to_brain()) == (s["detail"]["expression"], s["detail"]["settings"])
+
+
+@pytest.mark.parametrize("mode", ["measure", "report only"])
+def test_a_pool_inside_a_git_checkout_is_refused_before_it_is_opened(env, capsys, mode):
+    """Finding 2: the pool's places are checked before the pool is opened or created, whether the report measures
+    or only reads what was measured."""
+    assert env.search("public") == 0
+    if mode == "report only":
+        assert env.report("public") == 0
+    calls, saved = env.sim.calls, checkpoints(env.db("public"))["holdout"]
+    inside = GIT_CHECKOUT / "eng259-pool-must-not-exist"
+    capsys.readouterr()
+    extra = ("--no-measure",) if mode == "report only" else ()
+    assert env.report("public", "--pool-root", str(inside), *extra) == search_cli.EXIT_REFUSED
+    assert "refused: the pool is private" in capsys.readouterr().out
+    assert not inside.exists() and env.sim.calls == calls and checkpoints(env.db("public"))["holdout"] == saved
+
+
+def test_a_link_from_the_pool_into_a_git_checkout_is_refused(env, tmp_path, capsys):
+    """Finding 2: the places the pool writes are checked with their links followed: a PnL folder that leads into a
+    git checkout (measuring), and a PnL file that does (a report alone)."""
+    repo = tmp_path / "repo"
+    (repo / ".git").mkdir(parents=True)
+    (repo / "pnl").mkdir()
+    linked = tmp_path / "linked-pool"
+    linked.mkdir()
+    link(linked / "pnl", repo / "pnl")
+    assert env.search("link") == 0
+    calls = env.sim.calls
+    capsys.readouterr()
+    assert env.report("link", "--pool-root", str(linked)) == search_cli.EXIT_REFUSED
+    out = capsys.readouterr().out
+    assert "refused: the pool is private" in out and "it leads to" in out
+    assert list((repo / "pnl").iterdir()) == [] and not (linked / "pool.db").exists() and env.sim.calls == calls
+    assert checkpoints(env.db("link"))["holdout"] == {}
+    assert env.report("link") == 0  # into its own pool
+    link(env.pool / "pnl" / "P999999_IS.parquet", repo / "x.parquet")
+    capsys.readouterr()
+    assert env.report("link", "--no-measure") == search_cli.EXIT_REFUSED
+    assert "refused: the pool is private" in capsys.readouterr().out and not (repo / "x.parquet").exists()
+
+
+def test_a_report_alone_never_writes_to_the_pool(env):
+    """Finding 2: with everything measured, a report (with or without ``--no-measure``) opens the pool read-only:
+    its files, their times and the folder's listing stay as they were."""
+    assert env.search("ro") == 0 and env.report("ro") == 0
+    before = files(env.pool), sorted(p.relative_to(env.pool) for p in env.pool.rglob("*"))
+    for extra in (("--no-measure",), ()):
+        assert env.report("ro", *extra) == 0
+        assert (files(env.pool), sorted(p.relative_to(env.pool) for p in env.pool.rglob("*"))) == before
+    with pytest.raises(ValueError, match="open read-only"):
+        measure(RunState.resume("ro", env.runs), env.snapshot, Pool(env.pool, readonly=True))
+
+
+def test_the_report_is_staged_in_new_files(env, tmp_path, monkeypatch):
+    """Finding 2: the report goes through staging files created new, never through a file or link already there,
+    and a failed write leaves the previous report whole and no staging file behind."""
+    assert env.search("stage") == 0 and env.report("stage", "--no-measure") == 0
+    folder = env.runs / "stage"
+    rep = report.build(RunState.resume("stage", env.runs))
+    outside = tmp_path / "outside.txt"
+    outside.write_text("keep", encoding="utf-8")
+    planted = [folder / f".{report.MARKDOWN}.tmp", folder / f".{report.JSON}.tmp"]  # where the first version staged
+    link(planted[0], outside)
+    planted[1].write_text("keep", encoding="utf-8")
+    report.write(folder, rep)
+    assert outside.read_text(encoding="utf-8") == planted[1].read_text(encoding="utf-8") == "keep"
+    assert sorted(folder.glob(".report*")) == sorted(planted) and report.load(folder) == rep
+    old = {n: (folder / n).read_bytes() for n in (report.MARKDOWN, report.JSON)}
+
+    def full(*a, **k):
+        raise OSError("disk full")
+
+    with monkeypatch.context() as mp, pytest.raises(OSError, match="disk full"):
+        mp.setattr(report.os, "replace", full)
+        report.write(folder, {**rep, "written_at": "2030-01-01T00:00:00+00:00"})
+    assert {n: (folder / n).read_bytes() for n in old} == old and sorted(folder.glob(".report*")) == sorted(planted)
+
+
 # -- any held-out outcomes ----------------------------------------------------------------------------------------------
 
 MODES = ("long", "short", "gaps")
@@ -411,3 +573,139 @@ def test_the_report_agrees_with_the_records_whatever_the_held_out_outcomes(base,
         assert (f"**Short held-out coverage: {sum(short)} of 6**" in text) == any(short)
         assert ("**The holdout is short:**" in text) == (mode == "short")
         assert ("no survivor could be run on it" in text) == (mode == "gaps")
+
+
+# -- review 1 on PR #94: properties -------------------------------------------------------------------------------------
+
+
+@PROPERTY
+@given(stop=st.integers(0, 6), foreign=st.integers(1, 6), draws=OUTCOMES)
+@example(stop=6, foreign=1, draws=[(1.0, 0)] * 6)  # finding 1: measured, then reported with a colliding pool
+@example(stop=1, foreign=3, draws=[(1.0, 0)] * 6)  # interrupted after the first entry, continued elsewhere
+@example(stop=0, foreign=1, draws=[(1.0, 0)] * 6)  # bound, the first pool write done, nothing recorded
+def test_pool_ids_are_read_and_written_only_in_the_pool_the_run_was_measured_into(base, screened, stop, foreign,
+                                                                                 draws):
+    """Measured into one pool up to any point (``stop`` outcomes recorded, the next entry written to the pool but
+    not recorded), beside another pool holding ``foreign`` other alphas under colliding ids: continuing the measure
+    or building the report with the other pool is refused before anything in it is read or written; continuing
+    with the run's own pool ends with the outcomes of a measure never stopped, and the report pairs each survivor
+    with its own alpha's entry, status and copy-paste block, whether the pool is open read-only or not."""
+    with tempfile.TemporaryDirectory() as tmp, pytest.MonkeyPatch.context() as mp:
+        root, hold = Path(tmp), long_holdout(base)
+        ref = copy_run(base, screened, root / "ref")
+        freeze(ref)
+        mp.setattr(SearchSnapshot, "simulate", fake(_outcomes(ref, draws)))
+        want = [r.to_dict() for r in measure(ref, hold, Pool(root / "ref" / "pool"))]
+
+        state = copy_run(base, screened, root / "run")
+        freeze(state)
+        mine = Pool(root / "run" / "pool")
+        recorded = [0]
+
+        def save(real):
+            def wrapped(self, *a, **k):
+                if recorded[0] == stop:
+                    raise RuntimeError("interrupted")
+                recorded[0] += 1
+                return real(self, *a, **k)
+            return wrapped
+
+        with pytest.MonkeyPatch.context() as cut:
+            cut.setattr(RunState, "save_holdout", save(RunState.save_holdout))
+            try:
+                measure(state, hold, mine)
+            except RuntimeError:
+                pass
+        other = Pool(root / "other")
+        unrelated(other, base, foreign)
+        resumed = RunState.open(_config(base), root=root / "run" / "runs")
+        assert len(resumed.holdout()) == stop
+        ids = {r["pool_id"] for r in resumed.holdout().values()} | {e.pool_id for e in mine.members(ALL)}
+        assert {"P000001"} <= ids & {e.pool_id for e in other.members(ALL)}  # the ids collide
+        before, saved, rows = files(other.root), resumed.holdout(), _pool_rows(mine)
+        with pytest.MonkeyPatch.context() as cut:
+            cut.setattr(SearchSnapshot, "simulate", no_sim)
+            for pool in (other, Pool(other.root, readonly=True)):
+                with pytest.raises(IncompatibleCheckpoint, match="is measured into the factor pool"):
+                    report.build(resumed, pool)
+            with pytest.raises(IncompatibleCheckpoint, match="is measured into the factor pool"):
+                measure(resumed, hold, other)
+        assert files(other.root) == before and resumed.holdout() == saved and _pool_rows(mine) == rows
+
+        assert [r.to_dict() for r in measure(resumed, hold, mine)] == want
+        rep = report.build(resumed, Pool(mine.root, readonly=True), written_at="t")
+        assert rep == report.build(resumed, mine, written_at="t")
+        for s, e in zip(rep["survivors"], freeze(resumed).entries, strict=True):
+            p = mine.get(s["pool"]["pool_id"])
+            assert dedup_key(p.expression, p.settings) == dedup_key(e.candidate.expression, e.candidate.settings)
+            assert s["pool"]["status"] == p.status and s["detail"]["pool_export"].startswith(f"{p.pool_id}  score ")
+
+
+def test_a_pool_entry_that_holds_another_alpha_or_a_binding_without_a_pool_is_refused(base, screened, tmp_path,
+                                                                                    monkeypatch):
+    """Finding 1, the per-entry check: within the run's own pool, an entry that holds another alpha than its
+    survivor, or none, is refused; and a run bound to its holdout without its pool is measured into no pool."""
+    state = copy_run(base, screened, tmp_path / "a")
+    freeze(state)
+    monkeypatch.setattr(SearchSnapshot, "simulate", fake())
+    pool = Pool(tmp_path / "a" / "pool")
+    measure(state, long_holdout(base), pool)
+    with closing(sqlite3.connect(pool.db_path)) as c, c:
+        c.execute("UPDATE alphas SET expression='rank(ts_delta(close, 2))' WHERE pool_seq=1")
+    with pytest.raises(IncompatibleCheckpoint, match="pool entry P000001 .* holds another alpha than survivor 1"):
+        report.build(state, pool)
+    with closing(sqlite3.connect(pool.db_path)) as c, c:
+        c.execute("DELETE FROM alphas WHERE pool_seq=1")
+    with pytest.raises(IncompatibleCheckpoint, match="recorded as pool entry P000001, which the pool at .* lacks"):
+        report.build(state, pool)
+    legacy = copy_run(base, screened, tmp_path / "b")
+    freeze(legacy)
+    legacy.bind_holdout({"holdout_key": long_holdout(base).holdout_key()})
+    monkeypatch.setattr(SearchSnapshot, "simulate", no_sim)
+    fresh = Pool(tmp_path / "b" / "pool")
+    with pytest.raises(IncompatibleCheckpoint, match="measured into the factor pool not recorded"):
+        measure(legacy, long_holdout(base), fresh)
+    assert fresh.members(ALL) == [] and legacy.holdout() == {}
+
+
+STEPS = st.lists(st.sampled_from(("close", "log")), max_size=6)
+
+
+@PROPERTY
+@given(steps=STEPS, legacy=st.booleans())
+@example(steps=["close"], legacy=False)  # finding 3: a close retried
+@example(steps=["log", "close", "log"], legacy=True)
+def test_the_finish_time_is_the_first_close_whatever_comes_after(base, steps, legacy):
+    """A run closed, then closed again or logging provider calls (what a finished run still takes) in any order:
+    its finish time stays the first close, in its records and its report. A run closed before the time was recorded
+    (its folder had no such column) keeps none, whatever comes after, and its report gives its last write as a
+    bound and says so."""
+    clock = iter(f"2026-12-08T{i // 60:02d}:{i % 60:02d}:00+00:00" for i in range(1440))  # a minute a write
+    with tempfile.TemporaryDirectory() as tmp, pytest.MonkeyPatch.context() as mp:
+        mp.setattr(rs, "_now", lambda: next(clock))
+        runs = Path(tmp) / "runs"
+        state = RunState.open(_config(base), root=runs)
+        state.finish()
+        first = state.finished_at
+        assert first is not None and first > state.created_at
+        if legacy:  # as a folder written before the column existed: reopening adds it, empty
+            with closing(sqlite3.connect(state.path)) as c:
+                c.execute("ALTER TABLE run DROP COLUMN finished_at")
+            state = RunState.resume(_config(base).run_id, runs)
+        freeze(state)  # no generations: an empty shortlist
+        for step in steps:
+            if step == "close":
+                state.finish()
+            else:
+                state.record_provider_call("H1", 0, "fake", "limit")
+        state = RunState.resume(_config(base).run_id, runs)
+        rep = report.build(state)
+        md = report.render(rep)
+        if legacy:
+            assert state.finished_at is None and not rep["finished_at_exact"]
+            assert rep["finished_at"] == state.updated_at >= first
+            assert f"finished by {report._when(state.updated_at)} (the exact time was not recorded)" in md
+        else:
+            assert state.finished_at == rep["finished_at"] == first and rep["finished_at_exact"]
+            assert f"finished {report._when(first)}, on snapshot" in md
+        assert rep["started_at"] == state.created_at

@@ -10,7 +10,14 @@ Layout under ``root`` (default ``LakeClient.from_env().local_path("alphalab/pool
   ``settings`` / ``fields`` / ``is_metrics`` / ``os_metrics`` / ``checks`` / ``feedback`` as JSON text, ``rationale``,
   ``card_id``, ``status``, ``trial_count`` INTEGER, ``max_corr`` REAL, ``max_corr_id`` TEXT (both NULL until
   admission, Task 16, fills them), ``created_at`` ISO-8601 UTC text.
+  Table ``pool_meta``, one row: ``pool_uid`` (the pool's identity, ``Pool.uid``: random, written once by the first
+  open for writing, kept by backups) and ``created_at``. A pool id names an entry only within its pool; a caller
+  that keeps pool ids (a search run's held-out outcomes) keeps the uid with them.
 - ``pnl/<pool_id>_IS.parquet`` and ``pnl/<pool_id>_OS.parquet``: the daily PnL frames, as given.
+
+``Pool(root)`` creates the layout and opens it for writing; ``Pool(root, readonly=True)`` opens an existing pool
+(``FileNotFoundError`` without ``pool.db``) and never writes. ``Pool.write_paths(root)`` lists where a pool at
+``root`` writes, so a caller can check those places before anything is created.
 
 ``feedback`` holds the latest BRAIN feedback dict (a later ``record_feedback`` overwrites it).
 ``add_candidate`` returns an existing entry unchanged (same expression and settings, other dates or evidence);
@@ -26,6 +33,7 @@ import json
 import re
 import sqlite3
 import tempfile
+import uuid
 from contextlib import closing
 from dataclasses import asdict, dataclass
 from datetime import datetime, timezone
@@ -65,6 +73,12 @@ CREATE TABLE IF NOT EXISTS alphas (
     feedback TEXT,
     created_at TEXT NOT NULL
 )"""
+_META = """
+CREATE TABLE IF NOT EXISTS pool_meta (
+    id INTEGER PRIMARY KEY CHECK (id = 1),
+    pool_uid TEXT NOT NULL,
+    created_at TEXT NOT NULL
+)"""
 
 
 class PoolStateError(Exception):
@@ -100,6 +114,11 @@ def _seq(pool_id: str) -> int:
     return int(pool_id[1:])
 
 
+def dedup_key(expr: str, settings: SimSettings) -> str:
+    """The pool's key of an alpha: its expression without whitespace and its settings without dates."""
+    return hashlib.sha1((re.sub(r"\s+", "", expr) + settings.key(dates=False)).encode()).hexdigest()
+
+
 def _checks_from_json(s: str) -> CheckReport:
     d = json.loads(s)
     return CheckReport(lines=[CheckLine(**ln) for ln in d["lines"]], passed=d["passed"], status=d["status"])
@@ -111,19 +130,49 @@ def _same(a: Any, b: Any) -> bool:
 
 
 class Pool:
-    def __init__(self, root: Path | str | None = None, *, client: Any = None):
+    def __init__(self, root: Path | str | None = None, *, client: Any = None, readonly: bool = False):
         if root is None:
             if client is None:
                 from alphalab.lake.client import LakeClient
                 client = LakeClient.from_env()
             root = client.local_path("alphalab/pool")
         self.root = Path(root)
-        (self.root / "pnl").mkdir(parents=True, exist_ok=True)
         self.db_path = self.root / "pool.db"
+        self.readonly = readonly
+        if readonly:
+            if not self.db_path.is_file():
+                raise FileNotFoundError(f"no factor pool at {self.root}")
+            return
+        (self.root / "pnl").mkdir(parents=True, exist_ok=True)
         with closing(self._conn()) as c, c:
             c.execute(_SCHEMA)
+            c.execute(_META)
+            c.execute("INSERT OR IGNORE INTO pool_meta (id, pool_uid, created_at) VALUES (1,?,?)",
+                      (uuid.uuid4().hex, datetime.now(timezone.utc).isoformat()))
+
+    @staticmethod
+    def write_paths(root: Path | str) -> list[Path]:
+        """Where a pool at ``root`` writes: the folder, ``pool.db`` with SQLite's side files, the ``pnl`` folder and
+        every entry already in it (a link among them would send a write elsewhere). Reads only."""
+        root = Path(root)
+        pnl = root / "pnl"
+        out = [root, root / "pool.db", root / "pool.db-journal", root / "pool.db-wal", root / "pool.db-shm", pnl]
+        return out + (sorted(pnl.iterdir()) if pnl.is_dir() else [])
+
+    @property
+    def uid(self) -> str | None:
+        """The pool's identity (``pool_meta``); None only for a pool opened read-only that was not opened for writing
+        since identities were recorded."""
+        with closing(self._conn()) as c:
+            try:
+                row = c.execute("SELECT pool_uid FROM pool_meta").fetchone()
+            except sqlite3.OperationalError:  # no pool_meta table yet
+                return None
+        return None if row is None else row[0]
 
     def _conn(self) -> sqlite3.Connection:
+        if self.readonly:
+            return sqlite3.connect(f"{self.db_path.resolve().as_uri()}?mode=ro", uri=True)
         return sqlite3.connect(self.db_path)
 
     def _pnl_path(self, pool_id: str, window: str) -> Path:
@@ -136,7 +185,7 @@ class Pool:
         is_pnl: pl.DataFrame, os_pnl: pl.DataFrame, is_m: Metrics, os_m: Metrics, checks: CheckReport,
         trial_count: int,
     ) -> str:
-        key = hashlib.sha1((re.sub(r"\s+", "", expr) + settings.key(dates=False)).encode()).hexdigest()
+        key = dedup_key(expr, settings)
         with closing(self._conn()) as c:
             row = c.execute("SELECT pool_seq FROM alphas WHERE dedup_key=?", (key,)).fetchone()
             if row:
