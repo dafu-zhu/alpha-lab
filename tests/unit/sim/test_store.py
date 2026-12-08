@@ -1,15 +1,17 @@
 import tempfile
 from datetime import date, timedelta
+from io import BytesIO
 from pathlib import Path
 
 import polars as pl
 import pytest
-from hypothesis import HealthCheck, example, given, settings
+from hypothesis import HealthCheck, given, settings
 from hypothesis import strategies as st
 
 from alphalab.build.universe import UniverseRule
-from alphalab.sim.store import FeatureStore, InputChanged, UnreadableInput
-from tests.unit.sim.conftest import FakeLake, file_system, local_mark
+from alphalab.lake.client import mirror_etag
+from alphalab.sim.store import FeatureStore, InputChanged
+from tests.unit.sim.conftest import FakeLake
 from tests.unit.sim.conftest import put_field as _put
 from tests.unit.sim.conftest import put_universe as _universe
 from tests.unit.sim.conftest import write_calendar
@@ -491,7 +493,7 @@ def test_year_files_with_client_use_s3_etags_and_replace_stale_copies(tmp_path):
     files = s.year_files("x")
     assert files[2020].startswith("sha1:") and (files[2021], files[2022]) == ("e2021", "e2022")
     assert s._year("x", 2021)[2][0, 0] == 2.0  # the listing dropped the cache; the stale copy is downloaded again
-    assert (feats / "year=2021.parquet.etag").read_text() == "e2021"
+    assert mirror_etag(feats / "year=2021.parquet") == "e2021"
     assert s._year("x", 2022)[2][0, 0] == 2.0 and s._year("x", 2020)[2][0, 0] == 1.0  # current, local-only
     assert lake.mirrored == ["alphalab/features/x/year=2021."]
     s.year_files("x"), s.year_files("y")
@@ -665,200 +667,174 @@ def test_sync_refreshes_calendar_and_universes_from_s3(root, tmp_path):
     assert s.sessions(D[0], D[3]).tolist() == D and s.calendar_fingerprint() == "c2"  # the cached calendar is gone
 
 
-def test_the_store_reads_sidecars_by_the_clients_rules_without_importing_boto3():
-    """The store and the lake client read ETag sidecars through one module (``alphalab.lake.sidecar``), and importing
-    the store still does not import boto3 (ENG-435, ENG-444, ENG-446)."""
-    import subprocess
-    import sys
-
-    code = "import sys, alphalab.sim.store; sys.exit('boto3' in sys.modules)"
-    assert subprocess.run([sys.executable, "-c", code]).returncode == 0
-
-
-_FETCH_STATES = ("absent", "pending", "replaced", "local_only", "local_marked")
-_BLOCKS = ("none", "none", "file", "sidecar", "s3_error")  # a reader holds the file; another process holds its
-# sidecar (no reads); S3 fails to serve the object
-
-
-def _fetched(year: int, state: str, held: bool, block: str, client: bool):
-    """What ``load`` reads for one year file (``test_a_copy_whose_download_did_not_finish_is_never_read``): the
-    local-only value -2.0, S3's object (the year), None (no year), or ``UnreadableInput``."""
-    if state == "local_only" or (state == "local_marked" and block != "sidecar"):
-        return -2.0
-    if state == "local_marked":  # its sidecar cannot be read: a local-only file or an unfinished copy?
-        return UnreadableInput
-    if state == "absent" and not (client and held):
-        return None
-    if not client or block == "sidecar":  # an unfinished copy and no way to fetch, or a sidecar that cannot be read
-        return UnreadableInput
-    if held:
-        return UnreadableInput if block in ("file", "s3_error") else float(year)
-    return UnreadableInput if block == "file" else None  # deleted in S3: dropped, unless held open
-
-
-@settings(max_examples=150, deadline=None, suppress_health_check=[HealthCheck.too_slow])
-@given(states=st.tuples(st.sampled_from(_FETCH_STATES), st.sampled_from(_FETCH_STATES)),
-       in_s3=st.tuples(st.booleans(), st.booleans()), blocks=st.tuples(st.sampled_from(_BLOCKS), st.sampled_from(_BLOCKS)),
-       client=st.booleans(), listing=st.sampled_from(("none", "sync", "other_field")))
-@example(states=("pending", "absent"), in_s3=(True, False), blocks=("none", "none"), client=True,
-         listing="none")  # the re-review of PR #89 (ENG-446)
-@example(states=("pending", "absent"), in_s3=(True, False), blocks=("sidecar", "none"), client=False,
-         listing="none")  # its next re-review (ENG-487)
-@example(states=("replaced", "absent"), in_s3=(True, False), blocks=("sidecar", "none"), client=True,
-         listing="none")
-@example(states=("pending", "absent"), in_s3=(True, False), blocks=("s3_error", "none"), client=True,
-         listing="none")
-def test_a_copy_whose_download_did_not_finish_is_never_read(states, in_s3, blocks, client, listing):
-    """A field's year files in the mirror: nothing, a copy whose download did not finish (old bytes with the plain
-    pending mark, or with the mark of a local-only file the download then overwrote), a local-only file, or a
-    local-only file a failed replacement marked. S3 may hold each year's object or not; a reader may hold a year's
-    file open (it cannot be replaced or deleted), another process its sidecar (it cannot be read), or S3 may fail to
-    serve the object; the store may have a lake client or not, and may have taken its S3 listing (``sync``, another
-    field's ``year_files``) or not. ``load`` never returns an unfinished copy's old bytes, nor a file whose sidecar it
-    cannot read: with a client it reads S3's object, downloaded again, or no year when S3 no longer holds it; when
-    that cannot be done it raises ``UnreadableInput``, never another error. A local-only file is read, also a marked
-    one, and is never deleted or replaced (ENG-446, ENG-487)."""
-    with tempfile.TemporaryDirectory() as tmp:
-        tmp = Path(tmp)
-        days = [date(2020, 12, 31), date(2021, 1, 4)]
-        put = {y: (lambda v, d=d: _frame_bytes(tmp, d, v)) for y, d in zip((2020, 2021), days)}
-        remote = {f"alphalab/features/x/year={y}.parquet": (put[y](float(y)), f"e{y}")
-                  for y, held in zip((2020, 2021), in_s3) if held}
-        lake = FakeLake(tmp / "lake", remote)
-        root = lake.local_path("alphalab")
-        write_calendar(root, days)
-        _universe(root, "top3000", [(d, 1) for d in days])
-        feats = root / "features" / "x"
-        feats.mkdir(parents=True)
-        local, readers, sidecars = {}, [], []
-        for y, state, block in zip((2020, 2021), states, blocks):
-            p = feats / f"year={y}.parquet"
-            side = p.with_name(p.name + ".etag")
-            if state in ("pending", "replaced"):
-                p.write_bytes(put[y](-1.0))
-                side.write_text("download-pending" if state == "pending" else local_mark(b"overwritten local bytes"))
-            elif state in ("local_only", "local_marked"):
-                p.write_bytes(put[y](-2.0))
-                local[p] = p.read_bytes()
-                if state == "local_marked":
-                    side.write_text(local_mark(local[p]))
-            if block == "file":
-                readers.append(p)
-            elif block == "sidecar":
-                sidecars.append(side)
-            elif block == "s3_error":
-                lake.failing.add(f"alphalab/features/x/year={y}.parquet")
-        want = [_fetched(y, *args, client) for y, *args in zip((2020, 2021), states, in_s3, blocks)]
-        s = FeatureStore(root, lake if client else None)
-        with file_system(sidecars, shared=readers):
-            {"none": lambda: None, "sync": s.sync, "other_field": lambda: s.year_files("y")}[listing]()
-            if UnreadableInput in want:
-                with pytest.raises(UnreadableInput):
-                    s.load("x", days[0], days[1])
-            else:
-                assert s.load("x", days[0], days[1])["1"].to_list() == want
-        for p, data in local.items():
-            assert p.read_bytes() == data
-
-
-_UNVOUCHED = {  # what the sidecar of a copy holding old bytes records, vouching for no object
-    "pending": b"download-pending",  # the plain pending mark: its download did not finish
-    "replaced": local_mark(b"overwritten local bytes").encode("ascii"),  # a local-only file's mark, bytes overwritten
-    "garbled": b"\xff",  # not ASCII text
-    "garbled_long": b"\xff" * 62,  # not text, as long as a local-only file's mark
-}
-_ACCESS = ("none", "none", "locked", "no_stat", "no_stat_quiet")  # the sidecar: readable and replaceable; held by
-# another process (no read, no replacement); its metadata cannot be read: Path.stat fails, and Path.exists and
-# is_file raise (Python 3.12) or return False (Python 3.14)
-_REPAIR = ("none", "none", "s3_error", "reader")  # its download: works; S3 fails it (503); a reader holds the file open
-
-
-def _vouched(read, kind, access, repair, in_s3, client, listing, later):
-    """What ``read`` returns for the copy (``test_a_copy_its_sidecar_does_not_vouch_for_is_read_only_once_repaired``):
-    ``load``: S3's object (its value) or None (no year: S3 no longer holds it); ``year_files``: the fingerprints; or
-    the error it raises."""
-    if not client or access != "none":  # nothing to repair it with, or a sidecar that cannot be read or replaced
-        return UnreadableInput
-    if read == "year_files":  # downloads nothing: S3's ETag for a copy pending a download; a sidecar that is not text
-        if in_s3:  # cannot be read
-            etag = "e2020b" if later and listing == "none" else "e2020"  # the listing, taken before S3 changed or not
-            return {2020: etag} if kind in ("pending", "replaced") else UnreadableInput
-        return UnreadableInput if repair == "reader" else {}  # deleted in S3: dropped, unless held open
-    if repair == "reader" or not in_s3:  # cannot be replaced or dropped; or dropped: no year
-        return UnreadableInput if repair == "reader" else None
-    if repair == "s3_error":
-        return UnreadableInput
-    if later and listing == "pin":  # S3 changed after its fingerprint was taken
-        return InputChanged
-    return 2020.5 if later else 2020.0
-
-
-@settings(max_examples=150, deadline=None, suppress_health_check=[HealthCheck.too_slow])
-@given(kind=st.sampled_from(sorted(_UNVOUCHED)), access=st.sampled_from(_ACCESS), repair=st.sampled_from(_REPAIR),
-       in_s3=st.booleans(), client=st.booleans(), listing=st.sampled_from(("none", "sync", "other_field", "pin")),
-       later=st.booleans(), read=st.sampled_from(("load", "load", "year_files")))
-@example(kind="garbled", access="none", repair="none", in_s3=True, client=True, listing="sync", later=False,
-         read="load")  # the re-review of PR #89 on c7913a1 (ENG-491)
-@example(kind="garbled", access="none", repair="none", in_s3=True, client=True, listing="other_field", later=False,
-         read="load")
-@example(kind="garbled", access="none", repair="none", in_s3=True, client=True, listing="pin", later=False,
-         read="load")
-@example(kind="pending", access="no_stat", repair="none", in_s3=True, client=False, listing="none", later=False,
-         read="load")
-@example(kind="pending", access="no_stat", repair="none", in_s3=True, client=True, listing="pin", later=False,
-         read="load")
-@example(kind="garbled", access="none", repair="none", in_s3=True, client=True, listing="pin", later=True,
-         read="load")
-@example(kind="pending", access="no_stat", repair="none", in_s3=True, client=True, listing="sync", later=False,
-         read="year_files")
-@example(kind="pending", access="no_stat_quiet", repair="none", in_s3=True, client=False, listing="none",
-         later=False, read="load")  # its next re-review, on f592f9f (ENG-512)
-@example(kind="pending", access="no_stat_quiet", repair="none", in_s3=True, client=False, listing="none",
-         later=False, read="year_files")
-def test_a_copy_its_sidecar_does_not_vouch_for_is_read_only_once_repaired(kind, access, repair, in_s3, client,
-                                                                           listing, later, read):
-    """A one-session 2020 field whose mirror copy holds old bytes under a sidecar that vouches for no object (a
-    pending mark, plain or of a local-only file the download overwrote, or bytes that are not text). S3 may hold the
-    year or not, and may replace it after the store took its listing (``sync``, another field's ``year_files``) or
-    the year's fingerprint (``pin``: ``year_files`` before the copy went bad), or before the read with neither. The
-    sidecar may be repairable, held by another process (no read, no replacement) or not even inspectable
-    (``Path.stat`` fails, and ``exists`` raises as on Python 3.12 or answers False as on 3.14); the download may
-    fail in S3 or on a reader holding the file. ``load`` never returns the old bytes: with a client it downloads the
-    copy again and reads S3's object (still checked against its fingerprint), or no year when S3 no longer holds it,
-    listing or pin taken or not; when that cannot be done it raises ``UnreadableInput`` naming the file, never
-    another error. ``year_files`` downloads nothing: S3's ETag for a copy pending a download, the copy dropped when
-    S3 no longer holds it, else ``UnreadableInput``. A copy whose sidecar cannot be read to tell it from a
-    local-only file is never deleted (ENG-487, ENG-491, ENG-512)."""
-    with tempfile.TemporaryDirectory() as tmp:
-        tmp = Path(tmp)
-        day = date(2020, 12, 31)
-        key = "alphalab/features/x/year=2020.parquet"
-        remote = {key: (_frame_bytes(tmp, day, 2020.0), "e2020")} if in_s3 else {}
-        lake = FakeLake(tmp / "lake", remote)
-        root = lake.local_path("alphalab")
+@settings(max_examples=18, deadline=None)
+@given(
+    stage=st.sampled_from(("unchanged", "before_list", "after_list")),
+    delete=st.booleans(),
+    value=st.integers(1, 10000),
+)
+def test_lazy_mirror_reads_only_the_listed_object(stage, delete, value):
+    key = "alphalab/features/x/year=2020.parquet"
+    day = D[0]
+    with tempfile.TemporaryDirectory() as tmp, pytest.MonkeyPatch.context() as patch:
+        temp = Path(tmp)
+        root = temp / "alphalab"
         write_calendar(root, [day])
         _universe(root, "top3000", [(day, 1)])
-        s = FeatureStore(root, lake if client else None)
-        {"none": lambda: None, "sync": s.sync, "other_field": lambda: s.year_files("y"),
-         "pin": lambda: s.year_files("x")}[listing]()
-        path = root / "features" / "x" / "year=2020.parquet"
-        side = path.with_name(path.name + ".etag")
-        path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_bytes(old := _frame_bytes(tmp, day, -1.0))
-        side.write_bytes(_UNVOUCHED[kind])
-        if in_s3 and later:
-            remote[key] = (_frame_bytes(tmp, day, 2020.5), "e2020b")
-        if repair == "s3_error":
-            lake.failing.add(key)
-        want = _vouched(read, kind, access, repair, in_s3, client, listing, later)
-        with file_system([side] if access == "locked" else (), shared=[path] if repair == "reader" else (),
-                         no_stat=[side] if access == "no_stat" else (),
-                         no_stat_quiet=[side] if access == "no_stat_quiet" else ()):
-            run = (lambda: s.load("x", day, day)["1"].to_list()) if read == "load" else (lambda: s.year_files("x"))
-            if isinstance(want, type):
-                with pytest.raises(want, match=r"features/x/year=2020\.parquet"):
-                    run()
+        _put(temp / "original", "x", [(day, 1, float(value))])
+        _put(temp / "rebuilt", "x", [(day, 1, float(-value))])
+        original = (temp / "original" / "features/x/year=2020.parquet").read_bytes()
+        rebuilt = (temp / "rebuilt" / "features/x/year=2020.parquet").read_bytes()
+        lake = FakeLake(temp, {key: (original, "original")})
+        store = FeatureStore(root, lake)
+        assert store.year_files("x") == {2020: "original"}
+        assert "x" in store.fields()
+
+        def change():
+            if delete:
+                del lake.remote[key]
             else:
-                assert run() == ([want] if read == "load" else want)
-        if access.startswith("no_stat") or (access == "locked" and len(_UNVOUCHED[kind]) == 62):
-            assert path.read_bytes() == old
+                lake.remote[key] = (rebuilt, "rebuilt")
+
+        if stage == "before_list":
+            change()
+        elif stage == "after_list":
+            list_keys = lake.list_keys
+
+            def list_then_change(prefix):
+                listed = list_keys(prefix)
+                if prefix == key.removesuffix("parquet"):
+                    change()
+                return listed
+
+            patch.setattr(lake, "list_keys", list_then_change)
+
+        path = lake.local_path(key)
+        sidecar = path.with_name(path.name + ".etag")
+        if stage == "unchanged":
+            assert store.load("x", day, day)["1"][0] == float(value)
+            assert path.read_bytes() == original and mirror_etag(path) == "original"
+        else:
+            with pytest.raises(InputChanged, match="features/x/year=2020.parquet"):
+                store.load("x", day, day)
+            if stage == "after_list" or delete:
+                assert not path.exists() and not sidecar.exists()
+            else:
+                assert path.read_bytes() == rebuilt and mirror_etag(path) == "rebuilt"
+
+
+@settings(max_examples=10, deadline=None)
+@given(value=st.integers(1, 10000), schema=st.booleans())
+def test_replacing_a_pinned_feature_during_its_read_raises(value, schema):
+    day = D[0]
+    with tempfile.TemporaryDirectory() as tmp, pytest.MonkeyPatch.context() as patch:
+        root = Path(tmp)
+        write_calendar(root, [day])
+        _universe(root, "top3000", [(day, 1)])
+        _put(root, "x", [(day, 1, float(value))])
+        store = FeatureStore(root)
+        store.year_files("x")
+        if not schema:
+            store.kind("x", day, day)  # Cache the schema so the replacement happens before reading values.
+
+        real_file = store._file
+
+        def file_then_replace(field, name):
+            path = real_file(field, name)
+            _put(root, "x", [(day, 1, float(-value))])
+            return path
+
+        patch.setattr(store, "_file", file_then_replace)
+        with pytest.raises(InputChanged, match="features/x/year=2020.parquet"):
+            store.load("x", day, day)
+
+
+@settings(max_examples=12, deadline=None)
+@given(value=st.integers(1, 10000), schema=st.booleans())
+def test_republishing_the_pinned_etag_cannot_hide_a_different_parquet_read(value, schema):
+    key = "alphalab/features/x/year=2020.parquet"
+    day = D[0]
+    with tempfile.TemporaryDirectory() as tmp, pytest.MonkeyPatch.context() as patch:
+        temp = Path(tmp)
+        root = temp / "alphalab"
+        write_calendar(root, [day])
+        _universe(root, "top3000", [(day, 1)])
+        original = pl.DataFrame({"date": [day], "1": [float(value)]})
+        newer = pl.DataFrame({"date": [day], "1": [[-float(value)]] if schema else [-float(value)]})
+        old_bytes, new_bytes = BytesIO(), BytesIO()
+        original.write_parquet(old_bytes)
+        newer.write_parquet(new_bytes)
+        first = FakeLake(temp, {key: (old_bytes.getvalue(), "original")})
+        second = FakeLake(temp, {key: (new_bytes.getvalue(), "newer")})
+        path = first.local_path(key)
+        first.mirror(key)
+        store = FeatureStore(root, first)
+        store.year_files("x")
+        if not schema:
+            store.kind("x", day, day)
+
+        decoder = "read_parquet_schema" if schema else "read_parquet"
+        decode = getattr(pl, decoder)
+        observed = []
+
+        def publish_around_read(source, **kwargs):
+            if source != path:
+                return decode(source, **kwargs)
+            second.mirror(key)
+            result = decode(source, **kwargs)
+            observed.append(result)
+            first.mirror(key)
+            return result
+
+        patch.setattr(pl, decoder, publish_around_read)
+        with pytest.raises(InputChanged, match="replaced during the read"):
+            store.load("x", day, day)
+        assert mirror_etag(path) == "original"
+        assert len(observed) == 1
+        if schema:
+            assert observed[0]["1"] == pl.List(pl.Float64)
+        else:
+            assert observed[0]["1"][0] == -float(value)
+
+
+@pytest.mark.parametrize("schema", [False, True], ids=["values", "schema"])
+@settings(max_examples=12, deadline=None)
+@given(value=st.integers(1, 10000))
+def test_local_parquet_decodes_the_pinned_bytes_across_a_temporary_rewrite(schema, value):
+    day = D[0]
+    with tempfile.TemporaryDirectory() as tmp, pytest.MonkeyPatch.context() as patch:
+        root = Path(tmp)
+        write_calendar(root, [day])
+        _universe(root, "top3000", [(day, 1)])
+        _put(root, "x", [(day, 1, float(value))])
+        path = root / "features" / "x" / "year=2020.parquet"
+        original = path.read_bytes()
+        replacement = BytesIO()
+        pl.DataFrame({"date": [day], "1": [[-float(value)]] if schema else [-float(value)]}).write_parquet(replacement)
+
+        store = FeatureStore(root)
+        assert store.year_files("x")[2020].startswith("sha1:")
+        store.columns(day, day)
+        if not schema:
+            store.kind("x", day, day)
+
+        decoder = "read_parquet_schema" if schema else "read_parquet"
+        decode = getattr(pl, decoder)
+        reads = 0
+
+        def rewrite_around_decode(source, **kwargs):
+            nonlocal reads
+            reads += 1
+            path.write_bytes(replacement.getvalue())
+            try:
+                return decode(source, **kwargs)
+            finally:
+                path.write_bytes(original)
+
+        patch.setattr(pl, decoder, rewrite_around_decode)
+        if schema:
+            assert store.kind("x", day, day) == "MATRIX"
+        else:
+            assert store.load("x", day, day)["1"][0] == float(value)
+        assert reads == 1
+        assert path.read_bytes() == original

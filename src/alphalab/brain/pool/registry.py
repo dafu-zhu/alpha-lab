@@ -13,6 +13,9 @@ Layout under ``root`` (default ``LakeClient.from_env().local_path("alphalab/pool
 - ``pnl/<pool_id>_IS.parquet`` and ``pnl/<pool_id>_OS.parquet``: the daily PnL frames, as given.
 
 ``feedback`` holds the latest BRAIN feedback dict (a later ``record_feedback`` overwrites it).
+``add_candidate`` returns an existing entry unchanged (same expression and settings, other dates or evidence);
+``holds`` tells a caller whether an entry holds exactly the evidence it gave, so a retry can tell its own entry from
+one written from other evidence.
 Statuses: candidate -> pooled | rejected; pooled -> handed_off; handed_off -> brain_checked;
 brain_checked -> submitted | rejected; any non-rejected status -> rejected. ``rejected`` is terminal.
 """
@@ -102,6 +105,11 @@ def _checks_from_json(s: str) -> CheckReport:
     return CheckReport(lines=[CheckLine(**ln) for ln in d["lines"]], passed=d["passed"], status=d["status"])
 
 
+def _same(a: Any, b: Any) -> bool:
+    """Equal as stored: the same JSON, so NaN equals NaN."""
+    return json.dumps(asdict(a), sort_keys=True) == json.dumps(asdict(b), sort_keys=True)
+
+
 class Pool:
     def __init__(self, root: Path | str | None = None, *, client: Any = None):
         if root is None:
@@ -144,6 +152,21 @@ class Pool:
                 is_pnl.write_parquet(self._pnl_path(pid, "IS"))
                 os_pnl.write_parquet(self._pnl_path(pid, "OS"))
         return pid
+
+    def holds(
+        self, pool_id: str, expr: str, settings: SimSettings, rationale: str, fields: list[str], card_id: str | None,
+        is_pnl: pl.DataFrame, os_pnl: pl.DataFrame, is_m: Metrics, os_m: Metrics, checks: CheckReport,
+        trial_count: int,
+    ) -> bool:
+        """Whether entry ``pool_id`` holds exactly this evidence, the arguments of ``add_candidate``: the expression
+        as given, the settings with their dates, rationale, fields, card id, trial count, metrics and checks (NaN
+        equal to NaN) and both daily PnL frames."""
+        e = self.get(pool_id)
+        same = (e.expression == expr and e.settings == settings and e.rationale == rationale
+                and e.fields == list(fields) and e.card_id == card_id and e.trial_count == int(trial_count)
+                and _same(e.is_metrics, is_m) and _same(e.os_metrics, os_m) and _same(e.checks, checks))
+        return (same and self.pnl(pool_id, "IS").equals(is_pnl, null_equal=True)
+                and self.pnl(pool_id, "OS").equals(os_pnl, null_equal=True))
 
     @staticmethod
     def _entry(row: sqlite3.Row) -> PoolEntry:

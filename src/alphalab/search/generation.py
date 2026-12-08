@@ -95,7 +95,13 @@ class GenerationError(Exception):
 
 
 class InvalidResponse(GenerationError):
-    """The answer is not one JSON object of the response schema."""
+    """The answer is not one JSON object of the response schema. ``field`` names what is wrong: ``json`` (not
+    readable JSON), ``object`` (not an object), ``keys``, or one of ``RESPONSE_KEYS``. The message may quote the
+    answer; ``field`` never does."""
+
+    def __init__(self, message: str, field: str = ""):
+        self.field = field
+        super().__init__(message)
 
 
 class InvalidCandidate(GenerationError):
@@ -351,31 +357,33 @@ def parse_response(raw: Mapping[str, Any] | str, grid: VariantGrid) -> Response:
         try:
             raw = json.loads(raw)
         except (ValueError, RecursionError) as e:  # bad JSON, a number past the digit limit, nesting too deep
-            raise InvalidResponse(f"answer is not JSON we can read: {type(e).__name__}: {str(e)[:200]}") from e
+            raise InvalidResponse(f"answer is not JSON we can read: {type(e).__name__}: {str(e)[:200]}",
+                                  "json") from e
     if not isinstance(raw, Mapping):
-        raise InvalidResponse(f"answer must be a JSON object, got {type(raw).__name__}")
+        raise InvalidResponse(f"answer must be a JSON object, got {type(raw).__name__}", "object")
     missing = [k for k in RESPONSE_KEYS if k not in raw]
     extra = sorted((k if isinstance(k, str) else _show(k))[:80] for k in raw if k not in RESPONSE_KEYS)
     if missing or extra:
-        raise InvalidResponse(f"answer keys: missing {missing}, unexpected {extra}")
+        raise InvalidResponse(f"answer keys: missing {missing}, unexpected {extra}", "keys")
     texts = {}
     for key, limit in (("expression", MAX_EXPRESSION_CHARS), ("rationale", MAX_RATIONALE_CHARS)):
         value = raw[key]
         if not isinstance(value, str) or not value.strip():
-            raise InvalidResponse(f"{key} must be a non-empty string, got {_show(value)}")
+            raise InvalidResponse(f"{key} must be a non-empty string, got {_show(value)}", key)
         if len(value) > limit:
-            raise InvalidResponse(f"{key} is longer than {limit} characters")
+            raise InvalidResponse(f"{key} is longer than {limit} characters", key)
         texts[key] = value.strip()
     sign = raw["expected_sign"]
     if type(sign) is not int or sign not in (1, -1):
-        raise InvalidResponse(f"expected_sign must be 1 or -1, got {_show(sign)}")
+        raise InvalidResponse(f"expected_sign must be 1 or -1, got {_show(sign)}", "expected_sign")
     window = raw["window"]
     if window is not None and (type(window) is not int or window not in grid.windows):
-        raise InvalidResponse(f"window must be null or one of {list(grid.windows)}, got {_show(window)}")
+        raise InvalidResponse(f"window must be null or one of {list(grid.windows)}, got {_show(window)}",
+                              "window")
     if not uses_window(texts["expression"]):
         window = None
     elif window is None:
-        raise InvalidResponse(f"the expression uses {WINDOW} but window is null")
+        raise InvalidResponse(f"the expression uses {WINDOW} but window is null", "window")
     return Response(texts["expression"], window, texts["rationale"], int(sign))
 
 

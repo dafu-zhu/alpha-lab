@@ -13,37 +13,33 @@ and the simulator for one search run, and refuses (``SnapshotError``) a snapshot
   simulator's ``read_until``). The holdout is checked on its own: a missing one (no calendar session or no returns
   from 2024-01-01) leaves ``holdout`` None, and what keeps it from running is reported, not refused:
   ``holdout_problems`` (no holdout run at all) and ``holdout_gaps`` (search fields a holdout run cannot read).
-  The holdout years are fingerprinted apart from the selection years, and the files every holdout run reads
-  (returns, the ``pv1`` fields, the universes' member files) are opened for every holdout year: one of them, or an
-  ETag sidecar there, that cannot be read is a holdout problem (no holdout when returns cannot be read). So is a
-  holdout universe year whose mirror copy the lake client could not bring up to date with S3 (e.g. a file another
-  process holds open; ``FeatureStore.sync``): the selection still loads from the other years. A search field's
-  holdout years are fingerprinted, not opened (that would download them all): a sidecar there that cannot be read is
-  a holdout gap of the field. ETag sidecars are read as ASCII, so this does not depend on the locale.
-- **Years.** A year is covered when it holds a calendar session in the window a run reads (its warm-up included):
-  the store never opens a year without one, so such a year needs no file (``FeatureStore.session_years``).
 - **Fields.** The search fields are the public ``pv1`` price, volume and group fields plus the fields of the other
   ``DATASETS`` (fundamental6, fundamental2) that the field map marks replicated or approximated, less ``EXCLUDED``
-  (found by hand, ENG-251) and less any field missing the year file of a year a selection run reads (a discontinued
-  source item). ``excluded`` gives every other known field with the reason; a search field missing a holdout year is
-  in ``holdout_gaps``. Every ``pv1`` field, the simulator's internal inputs included, must have every year file of
-  the selection years, else the snapshot is refused; one missing a holdout year is a holdout problem.
+  (found by hand, ENG-251; a ``pv1`` field may be one) and less any field missing a year file in a year from the
+  selection warm-up through the selection window (a discontinued source item). ``excluded`` gives every other known
+  field with the reason; a search field missing a holdout year is in ``holdout_gaps``. Every ``pv1`` field, the
+  simulator's internal inputs and the excluded ones included, must have every year file of the selection years, else
+  the snapshot is refused; one missing a holdout year is a holdout problem. A field-map entry named like a ``pv1``
+  field changes nothing: the name is the same store field, decided as above.
 - **Prices.** ``conventions.price_adjustment`` must be ``raw``. Back-adjusted levels are anchored at the store's
   last session, so a split or dividend in the holdout would rescale every earlier price and change selection
   results: the selection window would see holdout data.
 - **Universes.** ``UNIVERSES`` (TOP3000, and the TOP1000 and TOP500 sub-universes of the consultant tests) must
   have a member file for every selection year, built under ``conventions.universe_rule``, and members on the first
   and the last session of the selection window, else the snapshot is refused; the same for the holdout is a holdout
-  problem.
+  problem. The rule is checked only on the years a run reads (selection: its warm-up's year through its last
+  session's; holdout: the same for it), so a year file before the warm-up or after the holdout never refuses it. A
+  universe list must start with TOP3000 (case aside): every window takes its securities from TOP3000, so another
+  list is refused before anything is read.
 - **Identity.** ``snapshot_id`` is a name (1-128 letters, digits, ``.``, ``_``, ``-``). ``inputs`` maps every
   field and internal input, each universe (``universe:<NAME>``), the calendar and the conventions to a fingerprint
   of what a selection run reads: the year files of the selection years (S3 ETags; a hash of local-only files) and
   the calendar's sessions through ``SELECTION_END``, so no post-2023 change touches it. ``to_dict()`` is the id plus
   the inputs, the shape of a search run's snapshot reference; ``key()`` is its sha1. ``expect`` (inputs a run
   recorded earlier): any difference raises ``SnapshotMismatch`` naming the inputs that changed. ``holdout_inputs``
-  and ``holdout_key()`` are the same for what a holdout run reads (its years and the whole calendar file). Each input is fingerprinted before it is
-  read, and every later read through the snapshot's store is of the fingerprinted object: one whose source changed
-  since raises ``InputChanged`` (``alphalab.sim.store``) instead of being read.
+  and ``holdout_key()`` are the same for what a holdout run reads (its years and the sessions through its bound).
+  Each snapshot owns its store's pins and caches. Calendar sessions are kept in memory, and later reads of other
+  inputs use the fingerprinted objects or raise ``InputChanged`` (``alphalab.sim.store``).
 
 Coverage is checked per year file, not per session: a sparse field (an as-reported footnote item) stays eligible.
 
@@ -71,15 +67,17 @@ import numpy as np
 
 from alphalab.build.features_pv1 import FIELDS as PV1_FIELDS
 from alphalab.fields.field_map import FieldSpec, load_field_map
+from alphalab.search.run_state import SnapshotRef
 from alphalab.sim.engine import WARMUP_SESSIONS, SimResult, simulate
 from alphalab.sim.expr import variable_names
 from alphalab.sim.settings import Conventions, SimSettings
-from alphalab.sim.store import FeatureStore, UnreadableInput
+from alphalab.sim.store import FeatureStore, InputChanged
 
 SELECTION_START, SELECTION_END = date(2014, 1, 1), date(2023, 12, 31)
 HOLDOUT_START = date(2024, 1, 1)
 DATASETS = ("pv1", "fundamental6", "fundamental2")
-UNIVERSES = ("TOP3000", "TOP1000", "TOP500")  # the search universe first, then the sub-universe checks
+SEARCH_UNIVERSE = "TOP3000"  # FeatureStore takes every window's securities (its columns) from it
+UNIVERSES = (SEARCH_UNIVERSE, "TOP1000", "TOP500")  # the search universe first, then the sub-universe checks
 VERIFIED = frozenset({"replicated", "approximated"})
 PV1_INTERNAL = frozenset(f for f in PV1_FIELDS if f.startswith("_"))  # simulator inputs, not search fields
 EXCLUDED = {  # verified in the field map, but not usable as stored (ENG-251)
@@ -192,6 +190,10 @@ class SearchSnapshot:
         """Identifies what selection runs read: the id and ``inputs`` (no post-2023 change alters it)."""
         return _sha1(self.to_dict())
 
+    def ref(self) -> SnapshotRef:
+        """The snapshot reference a search run records (``RunConfig.snapshot``): the id and ``inputs``."""
+        return SnapshotRef.from_dict(self.to_dict())
+
     def holdout_key(self) -> str:
         """Identifies what holdout runs read: the id and ``holdout_inputs``."""
         return _sha1({"snapshot_id": self.snapshot_id, "holdout_inputs": dict(sorted(self.holdout_inputs.items()))})
@@ -282,12 +284,10 @@ def _windows(store: FeatureStore, conv: Conventions) -> tuple[Window, Window | N
         return selection, None, [f"the calendar ends {cal[-1].item()}: no session from {HOLDOUT_START}"]
     # the holdout ends on the last session with returns (the PnL input), which may be before the calendar's end;
     # whatever the universes hold, and a return dated off the calendar does not count
-    end = cal[-1].item()
-    try:  # fingerprint, then read; every holdout year's file, not only the latest ones last_valued opens
-        store.year_files("returns", years=store.session_years(HOLDOUT_START, end))
-        last = store.last_valued("returns", HOLDOUT_START, end)
-        if last is not None:
-            store.check_years("returns", HOLDOUT_START, last)
+    try:
+        last = store.last_valued("returns", HOLDOUT_START, cal[-1].item())
+    except InputChanged:
+        raise
     except Exception as e:  # e.g. an unreadable file: a holdout problem, never a refusal of the selection
         return selection, None, [f"the returns from {HOLDOUT_START} cannot be read: {_reason(e)}"]
     if last is None:
@@ -298,9 +298,8 @@ def _windows(store: FeatureStore, conv: Conventions) -> tuple[Window, Window | N
 
 
 def _reason(e: Exception) -> str:
-    """A holdout problem's text: the message of a ``ValueError`` (a rule, a coverage end) or of an ``UnreadableInput``
-    (it names the file), else the error type too."""
-    return str(e) if isinstance(e, (ValueError, UnreadableInput)) else f"{type(e).__name__}: {e}"
+    """A holdout problem's text: a ``ValueError``'s message (a rule, a coverage end), else the error type too."""
+    return str(e) if isinstance(e, ValueError) else f"{type(e).__name__}: {e}"
 
 
 def _has_members(store: FeatureStore, name: str, day: date, conv: Conventions) -> bool:
@@ -312,14 +311,15 @@ def _check_universes(store: FeatureStore, conv: Conventions, universes: Sequence
                      selection: Window, hold_years: Sequence[int], holdout: Window | None
                      ) -> tuple[dict[str, str], dict[str, str], list[str]]:
     """Universe fingerprints for selection and holdout runs; a selection-year problem raises (``SnapshotError``, or
-    the store's ``ValueError`` for a rule or coverage), a holdout one is returned, whatever raised it (an unreadable
-    holdout file or ETag sidecar included, in any holdout year). ``sel_years`` / ``hold_years``: the years with a
-    session that each run reads."""
+    the store's ``ValueError`` for a rule or coverage), a holdout one is returned (including an unreadable holdout
+    file). A change to a pinned input raises InputChanged for either window."""
     inputs: dict[str, str] = {}
     hold_inputs: dict[str, str] = {}
     problems: list[str] = []
+    fingerprint_years = set(sel_years) | set(hold_years)
     for name in universes:
-        files = store.universe_files(name, rule=conv.universe_rule, years=sel_years)
+        files = store.universe_files(name, rule=conv.universe_rule, years=sel_years,
+                                     fingerprint_years=fingerprint_years)
         if gaps := [y for y in sel_years if y not in files]:
             raise SnapshotError(f"universe {name} has no member file for {_years_text(gaps)}")
         for d in (selection.first_session, selection.last_session):
@@ -328,33 +328,25 @@ def _check_universes(store: FeatureStore, conv: Conventions, universes: Sequence
         inputs[f"universe:{name}"] = _digest(files, sel_years)
         if holdout is None:
             continue
-        try:  # the holdout years' fingerprints, apart: an ETag sidecar there that cannot be read is a holdout problem
-            hold = store.universe_files(name, years=hold_years)
-        except Exception as e:
-            problems.append(f"universe {name}: {_reason(e)}")
-            continue
-        hold_inputs[f"universe:{name}"] = _digest(hold, hold_years)
-        if gaps := [y for y in hold_years if y not in hold]:
+        hold_inputs[f"universe:{name}"] = _digest(files, hold_years)
+        if gaps := [y for y in hold_years if y not in files]:
             problems.append(f"universe {name} has no member file for {_years_text(gaps)}")
             continue
         try:
-            store.universe_files(name, rule=conv.universe_rule, years=hold_years)
+            store.universe_files(name, rule=conv.universe_rule, years=hold_years, fingerprint_years=hold_years)
+        except InputChanged:
+            raise
         except Exception as e:
             problems.append(_reason(e))
             continue
-        known = len(problems)
         for d in (holdout.first_session, holdout.last_session):
             try:
                 if not _has_members(store, name, d, conv):
                     problems.append(f"universe {name} has no members on {d}")
+            except InputChanged:
+                raise
             except Exception as e:  # e.g. a TOPSP500 source whose coverage ends before the holdout does
                 problems.append(f"universe {name} on {d}: {_reason(e)}" if not isinstance(e, ValueError) else str(e))
-        if len(problems) > known:
-            continue
-        try:  # every holdout year's member file, as a holdout run reads them (not only its first and last session's)
-            store.universe(name, holdout.first_session, holdout.last_session, rule=conv.universe_rule)
-        except Exception as e:
-            problems.append(f"universe {name} from {holdout.first_session} to {holdout.last_session}: {_reason(e)}")
     return inputs, hold_inputs, problems
 
 
@@ -372,33 +364,41 @@ def load_snapshot(
     """Check the historical snapshot and return it (see the module docstring).
 
     ``store`` defaults to ``FeatureStore.from_env()`` (the capped lake mirror; field year files download on first
-    use), ``conventions`` to ``Conventions.load()``, ``field_map`` to ``load_field_map()``. ``universes``: the
-    search universe first. ``exclude``: field -> reason, kept out whatever the field map says. ``expect``: the
-    ``inputs`` a run recorded; any difference raises ``SnapshotMismatch``.
+    use), ``conventions`` to ``Conventions.load()``, ``field_map`` to ``load_field_map()``. ``universes``: TOP3000
+    (the search universe) first, then sub-universes. ``exclude``: field -> reason, kept out of the search fields
+    whatever the field map says; an excluded ``pv1`` field stays a simulator input (coverage-checked and
+    fingerprinted). ``expect``: the ``inputs`` a run recorded; any difference raises ``SnapshotMismatch``.
     """
     if not isinstance(snapshot_id, str) or not _ID.fullmatch(snapshot_id):
         raise SnapshotError(f"snapshot_id must be 1-128 letters, digits, '.', '_' or '-' (not starting with '.', "
                             f"'_' or '-'), got {snapshot_id!r}")
-    store = FeatureStore.from_env() if store is None else store
+    names = tuple(dict.fromkeys(u.upper() for u in universes))
+    if not names:
+        raise SnapshotError("no universe given")
+    if names[0] != SEARCH_UNIVERSE:  # before anything is synced or read
+        where = (f"start with {names[0]}" if SEARCH_UNIVERSE in names else f"do not include {SEARCH_UNIVERSE}")
+        raise SnapshotError(f"universes {', '.join(names)} {where}: {SEARCH_UNIVERSE} must come first, as every "
+                            f"window takes its securities from it")
+    store = FeatureStore.from_env() if store is None else store.snapshot_view()
     conv = Conventions.load() if conventions is None else conventions
     if conv.price_adjustment != "raw":
         raise SnapshotError(f"price_adjustment must be 'raw', got {conv.price_adjustment!r}: back-adjusted levels are "
                             f"anchored at the store's last session, so holdout splits and dividends would change "
                             f"selection prices")
     specs = load_field_map() if field_map is None else field_map
-    names = tuple(dict.fromkeys(u.upper() for u in universes))
-    if not names:
-        raise SnapshotError("no universe given")
-    store.sync(names)  # forgets earlier fingerprints and cached reads
+    store.sync(names)
 
-    # fingerprint, then read: the store reads only the fingerprinted objects from here on (else InputChanged)
-    calendar_file = store.calendar_fingerprint()
-    selection, holdout, problems = _windows(store, conv)  # fingerprints the holdout years of returns it reads
-    sel_days = store.sessions(date.min, SELECTION_END)  # the calendar a selection run reads
-    inputs = {"calendar": _sha1([str(d) for d in sel_days]), "conventions": _sha1(asdict(conv))}
-    hold_inputs = {"calendar": calendar_file, "conventions": inputs["conventions"]} if holdout else {}
-    # the years a selection run reads, those holding one of its sessions; a holdout run's (they overlap through the
-    # holdout's warm-up). A year without a session is never read, so it needs no file.
+    store.pin_calendar_sessions()
+    discovery_years = set(store.session_years(HOLDOUT_START, date.max))
+    store.year_files("returns", discovery_years)
+    selection, holdout, problems = _windows(store, conv)
+
+    def calendar_digest(end: date) -> str:
+        return _sha1([str(day) for day in store.sessions(date.min, end)])
+
+    inputs = {"calendar": calendar_digest(SELECTION_END), "conventions": _sha1(asdict(conv))}
+    hold_inputs = {"calendar": calendar_digest(holdout.bound), "conventions": inputs["conventions"]} if holdout else {}
+    # every year a selection run reads; a holdout run's (they overlap through the holdout's warm-up)
     sel_years = store.session_years(selection.warmup_start, selection.last_session)
     hold_years = store.session_years(holdout.warmup_start, holdout.last_session) if holdout else []
     found, hold_found, upro = _check_universes(store, conv, names, sel_years, selection, hold_years, holdout)
@@ -406,44 +406,36 @@ def load_snapshot(
     hold_inputs.update(hold_found)
     problems += upro
 
-    def selection_files(field: str) -> tuple[dict[int, str], list[int]]:
-        files = store.year_files(field, years=sel_years)
-        return files, [y for y in sel_years if y not in files]
+    window_years = set(sel_years) | set(hold_years)
 
-    def holdout_files(field: str) -> tuple[dict[int, str], list[int]]:
-        """Fingerprinted apart from the selection years': an ETag sidecar of a holdout year that cannot be read
-        raises here, for the caller to report, and never stops the selection."""
-        files = store.year_files(field, years=hold_years)
-        return files, [y for y in hold_years if y not in files]
+    def gaps(field: str) -> tuple[list[int], list[int], dict[int, str]]:
+        years = window_years | discovery_years if field == "returns" else window_years
+        files = store.year_files(field, years)
+        return [y for y in sel_years if y not in files], [y for y in hold_years if y not in files], files
 
     pv1 = sorted(PV1_FIELDS)
     for f in pv1:  # the simulator's own inputs: no partial price panel
-        files, sel_gaps = selection_files(f)
+        sel_gaps, hold_gaps, files = gaps(f)
         if sel_gaps:
             raise SnapshotError(f"pv1 field {f} has no year file for {_years_text(sel_gaps)}")
-        inputs[f] = _digest(files, sel_years)
-        if holdout is None:
-            continue
-        try:
-            files, hold_gaps = holdout_files(f)
-        except Exception as e:
-            problems.append(f"pv1 field {f}: {_reason(e)}")
-            continue
-        hold_inputs[f] = _digest(files, hold_years)
         if hold_gaps:
             problems.append(f"pv1 field {f} has no year file for {_years_text(hold_gaps)}")
-            continue
-        try:  # every holdout year's file opened, as holdout runs read them
-            store.check_years(f, HOLDOUT_START, holdout.last_session)
-        except Exception as e:
-            problems.append(f"pv1 field {f}: {_reason(e)}")
+        inputs[f] = _digest(files, sel_years)
+        if holdout:
+            hold_inputs[f] = _digest(files, hold_years)
 
+    # a public pv1 field kept out of the search stays a simulator input: checked and fingerprinted above
     excluded: dict[str, str] = {f: "a simulator input, not a search field" for f in PV1_INTERNAL}
     holdout_gaps: dict[str, str] = {}
-    fields = [f for f in pv1 if f not in PV1_INTERNAL] if "pv1" in datasets else []
+    public = [f for f in pv1 if f not in PV1_INTERNAL]
     if "pv1" not in datasets:
-        excluded.update({f: "dataset pv1 is not in this snapshot" for f in pv1 if f not in PV1_INTERNAL})
+        excluded.update({f: "dataset pv1 is not in this snapshot" for f in public})
+    else:
+        excluded.update({f: exclude[f] for f in public if f in exclude})
+    fields = [f for f in public if f not in excluded]
     for fid, spec in sorted(specs.items()):
+        if fid in PV1_FIELDS:  # decided above, whatever an entry of the same name says (same store field)
+            continue
         if spec.dataset not in datasets:
             excluded[fid] = f"dataset {spec.dataset} is not in this snapshot"
         elif not VERIFIED & set(spec.status):
@@ -451,20 +443,14 @@ def load_snapshot(
         elif fid in exclude:
             excluded[fid] = exclude[fid]
         else:
-            files, sel_gaps = selection_files(fid)
+            sel_gaps, hold_gaps, files = gaps(fid)
             if sel_gaps:
                 excluded[fid] = f"no year file for {_years_text(sel_gaps)}"
                 continue
             fields.append(fid)
             inputs[fid] = _digest(files, sel_years)
-            if holdout is None:
-                continue
-            try:  # fingerprinted, not opened: opening every search field's holdout years would download them all
-                files, hold_gaps = holdout_files(fid)
-            except Exception as e:
-                holdout_gaps[fid] = _reason(e)
-                continue
-            hold_inputs[fid] = _digest(files, hold_years)
+            if holdout:
+                hold_inputs[fid] = _digest(files, hold_years)
             if hold_gaps:
                 holdout_gaps[fid] = f"no year file for {_years_text(hold_gaps)}"
     if not fields:

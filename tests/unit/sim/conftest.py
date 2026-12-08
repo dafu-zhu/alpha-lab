@@ -1,15 +1,12 @@
 """Synthetic FeatureStore builders shared by the sim tests (layout as read by ``FeatureStore``)."""
 
-from contextlib import ExitStack, contextmanager
-from datetime import date
-from pathlib import Path
-from unittest.mock import patch
-
-import hashlib
 import json
-import os
+from datetime import date
+from io import BytesIO
+from pathlib import Path
 
 import polars as pl
+from botocore.exceptions import ClientError
 from hypothesis import strategies as st
 
 from alphalab.build.features_pv1 import write_wide
@@ -64,106 +61,24 @@ class _Calls(list):
 class _FakeS3:
     def __init__(self, remote):
         self.remote = remote
-        self.failing: set[str] = set()  # keys whose GetObject fails, as on an S3 503
 
-    def download_file(self, bucket, key, filename):
-        """As boto3 does: into a temporary file, then renamed over ``filename`` (a hard link there is replaced, not
-        written through). A key in ``failing`` raises ``ClientError`` (503 on GetObject), as boto3 does."""
-        if key in self.failing:
-            from botocore.exceptions import ClientError
-
-            raise ClientError({"Error": {"Code": "503", "Message": "Slow Down"}}, "GetObject")
-        part = Path(f"{filename}.part")
-        part.write_bytes(self.remote[key][0])
-        os.replace(part, filename)
-
-
-@contextmanager
-def file_system(locked=(), default_encoding=None, shared=(), no_stat=(), no_stat_quiet=()):
-    """The files ``locked`` behave as held open by another process, as on Windows, on any OS: reading, writing,
-    deleting or replacing one raises ``PermissionError`` (WinError 32). The files ``shared`` behave as held open by a
-    reader that lets others read (Windows' share-read mode): reading works; writing, deleting or replacing one
-    raises. The files ``no_stat`` and ``no_stat_quiet`` cannot even be looked up, as when reading their metadata is
-    denied: ``Path.stat`` raises ``PermissionError``; ``exists``, ``is_file`` and ``is_dir`` raise it too for
-    ``no_stat`` (Python 3.12) and return False for ``no_stat_quiet`` (Python 3.14). With ``default_encoding``, text
-    read without an explicit encoding is decoded with it, as in a locale that uses it (Windows-1252 decodes any
-    byte)."""
-    held = {os.path.normcase(os.path.abspath(p)) for p in locked}
-    readable = {os.path.normcase(os.path.abspath(p)) for p in shared}
-    quiet = {os.path.normcase(os.path.abspath(p)) for p in no_stat_quiet}
-    unseen = {os.path.normcase(os.path.abspath(p)) for p in no_stat} | quiet
-
-    def is_held(p, reading=False) -> bool:
-        k = os.path.normcase(os.path.abspath(p))
-        return k in held or (not reading and k in readable)
-
-    def refuse(p):
-        raise PermissionError(13, "the file is being used by another process", str(p))
-
-    real = {name: getattr(Path, name) for name in ("read_text", "read_bytes", "write_text", "write_bytes", "unlink")}
-
-    def guarded(name):
-        def call(self, *args, **kwargs):
-            if is_held(self, reading=name.startswith("read")):
-                refuse(self)
-            if name == "read_text" and default_encoding and not args and kwargs.get("encoding") is None:
-                kwargs["encoding"] = default_encoding
-            return real[name](self, *args, **kwargs)
-        return call
-
-    real_replace = os.replace
-
-    def replace(src, dst, **kwargs):
-        for p in (src, dst):
-            if is_held(p):
-                refuse(p)
-        return real_replace(src, dst, **kwargs)
-
-    real_stat = Path.stat
-
-    def stat(self, *args, **kwargs):
-        if os.path.normcase(os.path.abspath(self)) in unseen:
-            refuse(self)
-        return real_stat(self, *args, **kwargs)
-
-    def predicate(name):
-        real_predicate = getattr(Path, name)
-
-        def call(self, *args, **kwargs):
-            k = os.path.normcase(os.path.abspath(self))
-            if k in quiet:
-                return False
-            if k in unseen:
-                refuse(self)
-            return real_predicate(self, *args, **kwargs)
-        return call
-
-    with ExitStack() as stack:
-        for name in real:
-            stack.enter_context(patch.object(Path, name, guarded(name)))
-        stack.enter_context(patch.object(os, "replace", replace))
-        stack.enter_context(patch.object(Path, "stat", stat))
-        for name in ("exists", "is_file", "is_dir"):  # as each Python version answers, not via Path.stat
-            stack.enter_context(patch.object(Path, name, predicate(name)))
-        yield
-
-
-def local_mark(data: bytes) -> str:
-    """The sidecar text ``LakeClient.mirror`` records before it replaces a local-only file holding ``data``
-    (``alphalab.lake.sidecar``), spelled out so these tests also run against code that predates it."""
-    return "download-pending sha1:" + hashlib.sha1(data).hexdigest()
+    def get_object(self, *, Bucket, Key, IfMatch):
+        if Key not in self.remote:
+            raise ClientError({"Error": {"Code": "NoSuchKey"}}, "GetObject")
+        data, etag = self.remote[Key]
+        if IfMatch != f'"{etag}"':
+            raise ClientError({"Error": {"Code": "PreconditionFailed"}}, "GetObject")
+        return {"Body": BytesIO(data), "ETag": f'"{etag}"'}
 
 
 class FakeLake(LakeClient):
     """The real ``LakeClient`` (``mirror``, ``evict``, ...) over an in-memory S3: ``remote`` S3 key -> (bytes, ETag),
-    changed by assigning or deleting keys. ``mirrored`` lists the prefixes mirrored, ``listed`` those listed;
-    downloading a key in ``failing`` raises an S3 error."""
+    changed by assigning or deleting keys. ``mirrored`` lists the prefixes mirrored, ``listed`` those listed."""
 
     def __init__(self, mirror_root, remote):
         self.bucket, self.mirror_root, self.remote, self.listed = "fake", Path(mirror_root), remote, []
         self.mirrored = _Calls()
         self._s3 = _FakeS3(remote)
-        self.failing = self._s3.failing
 
     def list_keys(self, prefix):
         self.listed.append(prefix)

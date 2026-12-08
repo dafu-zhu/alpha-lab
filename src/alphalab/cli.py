@@ -15,6 +15,7 @@ Commands:
     alab build universe-sp500   Build TOPSP500 from the CRSP S&P 500 membership archive, upload to alphalab/universe/topsp500/
     alab build features         Build BRAIN pv1 wide features (--dataset pv1|fundamental6 (+ its VECTOR fields)|fundamental2|analyst4|model51|option8|option9|news18|pv13 [--years 2009-2026]; option8: [--workers 1 --skew-buckets 64 --skew-chunk-rows 1000000]), upload to alphalab/features/
     alab pool add|today|show|record  Private factor pool: evaluate and admit, daily BRAIN-UI export, inspect, record feedback
+    alab search run             One budgeted alpha search on the historical snapshot: generate, screen, revise, freeze the shortlist (--run-id R --snapshot S --hypotheses F|--binding F --budget N --trial-cap K, or --run-id R --resume); exit 3 stopped, 130 interrupted
     alab sim calibrate         Grid-search simulator conventions against BRAIN ([--grid-size smoke] [--dry-run] [--resume]); exit 1 on FAIL
     alab sim alpha101           Simulate the 101 Formulaic Alphas, write/upload alphalab/reports/alpha101_baseline_<date>.parquet ([--smoke]); exit 1 unless all run and trade
 """
@@ -34,10 +35,13 @@ load_dotenv()  # first, so .env can set _RJEM_MALLOC_CONF below; it never overri
 # Polars configures its bundled jemalloc with dirty_decay_ms:500,muzzy_decay_ms:-1, so freed memory is never fully
 # handed back, and under the server's MemoryMax=3G that retention, not live data, runs a build out of memory (the
 # option8 skew build of 2022 was killed at 3.0 GB; with eager purging a 5M-row part plus a year's spot prices takes
-# 0.48 GB instead of 1.07 GB). Polars appends this variable to its own settings when it loads, so these win; it is
-# read once, so it is set before any polars import (keep polars out of this module's top-level imports). A value
-# from the shell, systemd or .env is kept.
-os.environ.setdefault("_RJEM_MALLOC_CONF", "background_thread:true,dirty_decay_ms:0,muzzy_decay_ms:0")
+# 0.48 GB instead of 1.07 GB). muzzy_decay_ms:0 is the part that fixes that. Freed pages stay reusable for about a
+# second (dirty_decay_ms:1000) before they go back: handing them back at once (dirty_decay_ms:0) made the kernel
+# fault in and zero fresh pages all the time, and the 2022 skew build spent more time in the kernel than in polars
+# (ENG-516: 211 s system time, 143 s wall; with 1000, 82 s and 92 s, peak 1.40 -> 1.58 GB). Polars appends this
+# variable to its own settings when it loads, so these win; it is read once, so it is set before any polars import
+# (keep polars out of this module's top-level imports). A value from the shell, systemd or .env is kept.
+os.environ.setdefault("_RJEM_MALLOC_CONF", "background_thread:true,dirty_decay_ms:1000,muzzy_decay_ms:0")
 
 import requests
 
@@ -472,6 +476,18 @@ def _cmd_pool_record(args) -> int:
     return _pool_cli().cmd_record(args)
 
 
+def _configure_search_run(parser) -> None:
+    from alphalab.search import cli as search_cli
+
+    search_cli.configure_run(parser)
+
+
+def _cmd_search_run(args) -> int:
+    from alphalab.search import cli as search_cli
+
+    return search_cli.cmd_run(args)
+
+
 def _configure_cache_prune(parser) -> None:
     parser.add_argument("--max-gb", type=float, default=None,
                         help="Cache cap in GB (default ALPHALAB_CACHE_GB or 20)")
@@ -522,6 +538,10 @@ SUBCOMMANDS = {
                   _configure_pool_today),
         "show": ("Show one pool entry", _cmd_pool_show, _configure_pool_show),
         "record": ("Record BRAIN feedback and move the entry's status", _cmd_pool_record, _configure_pool_record),
+    },
+    "search": {
+        "run": ("Run a budgeted alpha search and freeze its shortlist (or resume one)", _cmd_search_run,
+                _configure_search_run),
     },
 }
 

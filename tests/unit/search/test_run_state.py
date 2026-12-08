@@ -102,7 +102,7 @@ def test_run_records_hypotheses_snapshot_settings_and_budget(tmp_path):
     assert state.summary() == {
         "run_id": "run-001", "status": "running", "resumes": 0, "snapshot_id": "synthetic-2026-12", "budget": 40,
         "spent": 0, "remaining": 40, "trials": {},
-        "hypotheses": {"H1": {"charged": 0, "cap": 24}, "H2": {"charged": 0, "cap": 24}}}
+        "hypotheses": {"H1": {"charged": 0, "cap": 24}, "H2": {"charged": 0, "cap": 24}}, "providers": {}}
 
 
 def test_trial_keeps_the_settings_and_snapshot_that_produced_it(tmp_path):

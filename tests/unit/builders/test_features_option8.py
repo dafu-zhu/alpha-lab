@@ -252,25 +252,31 @@ def test_a_part_cut_into_row_slices_gives_the_whole_part_brackets():
 
 
 class _Key:
-    def __init__(self, key: str):
-        self.key = key
+    def __init__(self, key: str, size: int, etag: str):
+        self.key, self.size, self.etag = key, size, etag
 
 
 class _BytesLake:
-    """In-memory lake: ``list_keys`` / ``get_bytes`` over parquet blobs."""
+    """In-memory lake: ``list_keys`` / ``get_bytes`` / ``get_range`` over parquet blobs (ranged reads are logged)."""
 
-    def __init__(self, frames: dict[str, pl.DataFrame]):
+    def __init__(self, frames: dict[str, pl.DataFrame], row_group_size: int | None = None):
         self.blobs = {}
+        self.ranges: list[tuple[str, int, int]] = []
         for k, df in frames.items():
             buf = io.BytesIO()
-            df.write_parquet(buf)
+            df.write_parquet(buf, row_group_size=row_group_size)
             self.blobs[k] = buf.getvalue()
 
     def list_keys(self, prefix: str) -> list[_Key]:
-        return [_Key(k) for k in sorted(self.blobs) if k.startswith(prefix)]
+        return [_Key(k, len(self.blobs[k]), f"v-{k}") for k in sorted(self.blobs) if k.startswith(prefix)]
 
     def get_bytes(self, key: str) -> bytes:
         return self.blobs[key]
+
+    def get_range(self, key: str, start: int, end: int, etag: str) -> bytes:
+        assert etag == f"v-{key}"  # every ranged read is pinned to the listed version
+        self.ranges.append((key, start, end))
+        return self.blobs[key][start:end]
 
 
 def _year_lake():
@@ -358,7 +364,8 @@ def test_cli_sets_the_allocator_option_before_polars_loads(tmp_path, shell, dote
     out = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, check=True, env=env,
                          cwd=tmp_path).stdout.split()
     assert out[0] == "False"
-    if want is None:  # muzzy_decay_ms:0 is what turns off polars' default of keeping freed memory forever
-        assert {"dirty_decay_ms:0", "muzzy_decay_ms:0"} <= set(out[1].split(","))
+    if want is None:  # muzzy_decay_ms:0 turns off polars' default of keeping freed memory forever; a short dirty
+        # decay lets freed pages be reused for about a second instead of faulting in fresh ones (ENG-516)
+        assert {"dirty_decay_ms:1000", "muzzy_decay_ms:0"} <= set(out[1].split(","))
     else:
         assert out[1] == want

@@ -320,6 +320,30 @@ One run = a budgeted batch of hypotheses.
      result is a plateau, not a spike.
    - The sign matches the hypothesis.
    - Each of the last 5 IS years has positive Sharpe, or at most one non-positive year.
+
+   Steps 5 and 6 and the ranking live in `alphalab.search.screening`. Each candidate runs on the selection window
+   only, as a checkpointed trial of the run, and records every check line, BRAIN's status message and its first
+   failing check. That order follows `brain/checks.py` (turnover before sub-universe), so the first failure always
+   matches BRAIN's message. A neighbour is a declared variant one grid step away in window or neutralization; one
+   declared but not screened fails the plateau gate. "0.85 × the ladder" scales the ladder's PASS bars and keeps its
+   FAIL bar (1.59), as BRAIN's status bands do. The selection window is the snapshot's fixed 2014–2023, which no caller
+   can widen. Screening and ranking refuse any input dated outside it, pool members' IS PnL included. A run compares
+   every screen with the pool members and check config it first used, and with their IS PnL and Sharpe as they were,
+   so a resumed run never mixes pool states or pools. The correlation decision uses the configured cutoff and Sharpe
+   margin. Eligible candidates are ordered by the pool score of step 9 (trials charged to the card in the
+   run, max correlation to submitted alphas); a trial two cards share is ranked once, for the card it was charged to,
+   with that card's sign; ties go to the variant fewest grid steps from its base.
+
+   The held-out results live in `alphalab.search.holdout`. A finished run's eligible candidates are frozen with the
+   run, in rank order, with their settings and in-sample screen evidence, before any held-out session is read. The
+   freeze ranks the run's own selection records, so held-out outcomes cannot change the IDs or their order. Each
+   frozen candidate then runs on the snapshot's actual holdout (2024 through its last session with returns). The run
+   records the first and last session with positions, the Sharpe and the turnover, and says when coverage is
+   insufficient: no holdout, a missing field, or positions on fewer than 250 sessions. The candidate is then added to
+   the private pool and admitted on its selection-period checks and selection PnL; held-out numbers play no part in
+   admission. A pool entry for the same alpha written from other evidence (another run or window) is left as it is
+   and reported as existing. The run is bound to its holdout before any pool write, so a measure that is interrupted
+   resumes on the same holdout, without running a recorded candidate again or adding a pool entry twice.
 7. **Revision**: on failure, the LLM gets the BRAIN-style message plus metrics and proposes at most 3 targeted
    revisions per card (e.g. decay for turnover, ranking for concentration, group neutralization for crowding).
 8. **Crowding prior**:
@@ -352,6 +376,19 @@ One run = a budgeted batch of hypotheses.
 4. **Routing.** Every call records its provider in the card history, so yield per provider is measurable. Both
    providers' outputs pass the same parser, unit check and simulator gates. Nothing an LLM writes is trusted without
    them.
+
+   This lives in `alphalab.search.providers`. Each call runs in a fresh empty folder, with API keys removed from
+   its environment; Claude also runs with `--safe-mode --tools ""` and a short system prompt.
+   - Before a prompt is sent, the CLI's own login check (`claude auth status --json`, `codex login status`) must
+     show the subscription login. Any other login, an API key included, closes that provider for the run. Claude's
+     answer counts only from a session whose stream shows no API key.
+   - A refused answer raises the same error type with a fixed message naming the provider and what was wrong, never
+     the answer. The checks' own messages go, keys removed, only to the private log.
+   - Every call goes to the run's private log: provider, outcome, usage windows, tokens, and the gate after the call.
+     An accepted generation and its log entry are written in one transaction, as are a stop and its reason. If that
+     write fails, the call is still logged as `unsaved`, with its closure, when the log can be written.
+   - When every provider is closed, the router stops the run and logs the stop. A resumed run keeps a closure whose
+     reset time is still ahead.
 5. **Caveat** (from Anthropic's published terms). Subscription limits "assume ordinary, individual usage". A nightly
    personal generator on the user's own machine is not the prohibited third-party case, but it is automated use.
    Keeping volume moderate (the 80% gate does this) is part of the design.

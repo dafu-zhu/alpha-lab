@@ -21,6 +21,7 @@ dependencies = [
     "numba>=0.64.0",
     "boto3>=1.44.17",
     "psutil>=7.2.2",
+    "filelock>=3.20.2",
 ]
 
 [project.scripts]
