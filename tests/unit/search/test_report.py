@@ -14,6 +14,8 @@ before the pool is opened, and a report alone never writing to the pool; the rep
 finish time kept at the first close, however often the run is closed again (a property)."""
 from __future__ import annotations
 
+import contextlib
+import io
 import json
 import math
 import os
@@ -35,6 +37,7 @@ from hypothesis import strategies as st
 from alphalab import cli as alab
 from alphalab.brain.pool.registry import Pool, dedup_key
 from alphalab.search import cli as search_cli
+from alphalab.search import holdout as holdout_module
 from alphalab.search import report
 from alphalab.search import run_state as rs
 from alphalab.search.holdout import MIN_SESSIONS, check_pool, freeze, measure
@@ -678,32 +681,31 @@ def test_a_report_that_needs_no_pool_runs_without_the_lake(env, capsys, monkeypa
     assert files(env.runs / "bare") == before and env.sim.calls == calls and env.opened == []
 
 
-@pytest.mark.parametrize("mode", [(), ("--no-measure",)], ids=["measure", "report only"])
-@pytest.mark.parametrize("error", ["pool linked out of the mirror", "another lookup error"])
-def test_a_lake_pool_that_cannot_be_found_is_refused_before_the_run_is_opened(env, tmp_path, capsys, monkeypatch,
-                                                                             error, mode):
-    """Review 5: only a missing ``LOCAL_STORAGE_PATH`` means "no pool known". With the lake set up and no
-    ``--pool-root``, any other error finding its pool (its folder a link to a private folder outside the mirror, or
-    any other lookup error) refuses the report, measuring or not, before the run is read: an older ``run.db`` in WAL
-    mode stays as it was and no report is written."""
+def with_lake(mp: pytest.MonkeyPatch, store: Path):
+    """The lake set up at ``store`` (``LOCAL_STORAGE_PATH``), with no ``.env`` and no S3 session behind it."""
     import alphalab.lake.client as lake
 
-    store = tmp_path / "store"
-    monkeypatch.setenv("LOCAL_STORAGE_PATH", str(store))
-    monkeypatch.setattr(lake, "load_dotenv", lambda *a, **k: False)  # no .env changes the setting
-    monkeypatch.setattr(lake.boto3, "Session", lambda **k: SimpleNamespace(client=lambda *a, **kw: None))
-    if error == "pool linked out of the mirror":
-        elsewhere = tmp_path / "elsewhere"
-        elsewhere.mkdir()
-        (store / "lake" / "alphalab").mkdir(parents=True)
-        link(store / "lake" / "alphalab" / "pool", elsewhere)
-        expected = "escapes mirror root"
-    else:
-        def lookup(self, key):
-            raise ValueError("the pool's folder cannot be found")
+    mp.setenv("LOCAL_STORAGE_PATH", str(store))
+    mp.setattr(lake, "load_dotenv", lambda *a, **k: False)  # no .env changes the setting
+    mp.setattr(lake.boto3, "Session", lambda **k: SimpleNamespace(client=lambda *a, **kw: None))
+    return lake
 
-        monkeypatch.setattr(lake.LakeClient, "local_path", lookup)
-        expected = "cannot be found"
+
+REPORT_MODES = [(), ("--no-measure",)]
+
+
+@pytest.mark.parametrize("mode", REPORT_MODES, ids=["measure", "report only"])
+def test_a_lake_pool_linked_out_of_the_mirror_is_refused_before_the_run_is_opened(env, tmp_path, capsys, monkeypatch,
+                                                                                 mode):
+    """Review 5, the case found: with the lake set up, no ``--pool-root`` and the pool's folder a link to a private
+    folder outside the mirror, the report is refused, measuring or not, before the run is read: an older ``run.db``
+    in WAL mode stays as it was and no report is written."""
+    store = tmp_path / "store"
+    with_lake(monkeypatch, store)
+    elsewhere = tmp_path / "elsewhere"
+    elsewhere.mkdir()
+    (store / "lake" / "alphalab").mkdir(parents=True)
+    link(store / "lake" / "alphalab" / "pool", elsewhere)
     assert env.search("lost") == 0
     run = env.runs / "lost"
     make_legacy_wal(run / "run.db")
@@ -712,9 +714,56 @@ def test_a_lake_pool_that_cannot_be_found_is_refused_before_the_run_is_opened(en
     capsys.readouterr()
     code = alab._run_subcommand(["search", "report", "--runs-root", str(env.runs), "--run-id", "lost", *mode])
     out = capsys.readouterr().out
-    assert code == search_cli.EXIT_REFUSED and expected in out, out
+    assert code == search_cli.EXIT_REFUSED and "escapes mirror root" in out, out
     assert tree(run) == seen and env.sim.calls == calls and env.opened == []
     assert not (run / report.MARKDOWN).exists() and not (run / report.JSON).exists()
+
+
+class _OddValueError(ValueError):
+    """A validation error of a kind the command has never seen."""
+
+
+LOOKUP_ERRORS = st.builds(lambda kind, text: kind(text), st.sampled_from([ValueError, UnicodeError, _OddValueError]),
+                          st.text(st.characters(categories=("L", "N", "P", "S", "Zs")), min_size=1, max_size=40))
+
+
+@PROPERTY
+@given(error=LOOKUP_ERRORS, source=st.sampled_from(["lake setup", "pool lookup"]), mode=st.sampled_from(REPORT_MODES))
+@example(error=ValueError("key escapes mirror root"), source="pool lookup", mode=("--no-measure",))  # review 5
+@example(error=ValueError("bad endpoint"), source="lake setup", mode=())
+def test_any_other_error_finding_the_lake_pool_refuses_before_the_run_is_read(base, screened, error, source, mode):
+    """Review 5, the whole class: with no ``--pool-root``, only a missing ``LOCAL_STORAGE_PATH`` means "no pool
+    known". Any other validation error, of any kind and text, raised while setting up the lake or finding the pool's
+    folder in it, refuses the report, measuring or not, with that error, before the run's status is read, the run is
+    reopened or its shortlist frozen: the run's folder stays as it was and no report is written."""
+    reached: list[str] = []
+
+    def forbidden(name):
+        def call(*a, **k):
+            reached.append(name)
+            raise AssertionError(f"{name} reached after the pool lookup failed")
+        return call
+
+    def fail(*a, **k):
+        raise error
+
+    with tempfile.TemporaryDirectory() as tmp, pytest.MonkeyPatch.context() as mp:
+        root = Path(tmp)
+        state = copy_run(base, screened, root)
+        run = state.path.parent
+        lake = with_lake(mp, root / "store")
+        mp.setattr(lake.LakeClient, "__init__" if source == "lake setup" else "local_path", fail)
+        mp.setattr(RunState, "recorded_status", forbidden("recorded_status"))
+        mp.setattr(RunState, "resume", forbidden("resume"))
+        mp.setattr(holdout_module, "freeze", forbidden("freeze"))
+        seen = tree(run)
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            code = alab._run_subcommand(["search", "report", "--runs-root", str(root / "runs"),
+                                         "--run-id", state.config.run_id, *mode])
+        assert reached == [] and code == search_cli.EXIT_REFUSED
+        assert f"refused: {error}" in out.getvalue()
+        assert tree(run) == seen and not (run / report.MARKDOWN).exists() and not (run / report.JSON).exists()
 
 
 def test_the_report_is_staged_in_new_files(env, tmp_path, monkeypatch):
