@@ -387,23 +387,28 @@ def _configure_fields_score(parser) -> None:
 def _cmd_fields_probes(args) -> int:
     from alphalab.fields.field_map import load_field_map
     from alphalab.fields.validate import probe_manifest, probe_sheet
-    from alphalab.sim.calibrate import CALIB_DIR
+    from alphalab.sim.calibrate import CALIB_DIR, calibration_dir
+    from alphalab.utils.private import refuse_inside_git
 
     catalog = CALIB_DIR.parent / "brain_fields" / "usa_d1_top3000_fields.csv"
-    out = CALIB_DIR / f"{args.batch}.csv"
-    if (out.exists() or (CALIB_DIR / args.batch).exists()) and not args.force:
+    folder = calibration_dir()
+    out, sheet = folder / f"{args.batch}.csv", folder / f"{args.batch}.md"
+    if (out.exists() or (folder / args.batch).exists()) and not args.force:
         print(f"{out} (or its results folder) exists: BRAIN results are matched to a manifest's expressions, so it "
               "is never rewritten; choose another --batch, or --force")
         return 1
     if args.fields and args.prefix == "F":
         print("a follow-up batch (--fields) needs its own --prefix (F is batch 6's): ids must not collide")
         return 1
+    refuse_inside_git([folder, out, sheet], "the field probe batch",
+                      ". Set ALPHALAB_CALIB_DIR to a private folder outside the checkout.")
     only = [f.strip() for f in args.fields.split(",") if f.strip()] if args.fields else None
     manifest = probe_manifest(load_field_map(), catalog, per_family=args.per_family, only=only, prefix=args.prefix,
                               supersedes=args.supersedes)
-    manifest.write_csv(CALIB_DIR / f"{args.batch}.csv")
-    (CALIB_DIR / f"{args.batch}.md").write_text(probe_sheet(manifest, args.batch), encoding="utf-8", newline="\n")
-    print(f"{manifest.height} probes over {manifest['field'].n_unique()} fields -> {CALIB_DIR / f'{args.batch}.csv'}")
+    folder.mkdir(parents=True, exist_ok=True)
+    manifest.write_csv(out)
+    sheet.write_text(probe_sheet(manifest, args.batch, manifest_path=out), encoding="utf-8", newline="\n")
+    print(f"{manifest.height} probes over {manifest['field'].n_unique()} fields -> {out}")
     return 0
 
 
@@ -414,14 +419,15 @@ def _cmd_fields_score(args) -> int:
 
     from alphalab.fields.field_map import FIELD_MAP_PATH
     from alphalab.fields.validate import combine_manifests, score_batch
-    from alphalab.sim.calibrate import CALIB_DIR, _fit, load_brain
+    from alphalab.sim.calibrate import _fit, calibration_dir, load_brain
     from alphalab.sim.settings import Conventions
     from alphalab.sim.store import FeatureStore
 
     batches = tuple(getattr(args, "batch", None) or ["batch6"])
+    folder = calibration_dir()
     manifests = []
     for name in batches:
-        path = CALIB_DIR / f"{name}.csv"
+        path = folder / f"{name}.csv"
         if not path.exists():
             print(f"{path} not found: run `alab fields probes` and simulate the batch on BRAIN first")
             return 1
@@ -430,11 +436,11 @@ def _cmd_fields_score(args) -> int:
     conv, store = Conventions.load(), FeatureStore.from_env()
     dropped: list[str] = []
     # the trading calendar, so a market holiday is not a missing session for the post-gap check
-    loaded = load_brain(CALIB_DIR, store.sessions(date.min, date.max), batches=batches, strict=False,
+    loaded = load_brain(folder, store.sessions(date.min, date.max), batches=batches, strict=False,
                         dropped=dropped)
     ids = set(manifest["id"])
     brain = {k: v for k, v in loaded.items() if k in ids}
-    report = CALIB_DIR / (f"{batches[0]}_scores.csv" if len(batches) == 1 else "fields_scores.csv")
+    report = folder / (f"{batches[0]}_scores.csv" if len(batches) == 1 else "fields_scores.csv")
     return score_batch(manifest, brain, lambda b: _fit(b, conv, store), FIELD_MAP_PATH, report,
                        gap_dropped={d for d in dropped if d in ids}, final=bool(getattr(args, "final", False)))
 

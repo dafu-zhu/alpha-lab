@@ -36,7 +36,7 @@ from pathlib import Path
 import polars as pl
 
 from alphalab.build.master import UTC_US, _git_commit, avail_at
-from alphalab.lake.client import LakeClient, clear_etag
+from alphalab.lake.client import LakeClient, check_mirror_destinations, clear_etag
 
 log = logging.getLogger(__name__)
 
@@ -258,6 +258,8 @@ def build_estimates_lake(client: LakeClient, names: list[str] | None = None) -> 
             continue
         prefix = f"{UPLOAD_PREFIX}{name}/"
         out_dir = client.local_path(prefix.rstrip("/"))
+        check_mirror_destinations(*(out_dir / f"year={year}.{suffix}"
+                                    for year in range(span[0], span[1] + 1) for suffix in ("parquet", "meta.json")))
         out_dir.mkdir(parents=True, exist_ok=True)
         inputs = {s: RAW_PREFIXES[s] for s in spec["srcs"]} | {"id_map": ID_MAP_KEY, "calendar": CALENDAR_KEY}
         for year in range(span[0], span[1] + 1):

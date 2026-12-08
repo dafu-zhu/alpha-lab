@@ -29,6 +29,8 @@ from botocore.exceptions import ClientError
 from dotenv import load_dotenv
 from filelock import FileLock
 
+from alphalab.utils.private import refuse_inside_git
+
 DEFAULT_BUCKET = "qr-data-2026"
 DEFAULT_PROFILE = "hetzner-fsn1"
 DEFAULT_ENDPOINT = "https://fsn1.your-objectstorage.com"
@@ -42,9 +44,16 @@ def _sidecar(path: Path) -> Path:
     return path.with_name(path.name + ".etag")
 
 
+def check_mirror_destinations(*paths: Path) -> None:
+    """Check local data and its sidecars before writing either of them."""
+    refuse_inside_git((dest for path in paths for dest in (path, _sidecar(path))), "the lake mirror")
+
+
 def clear_etag(path: Path) -> None:
     """Drop the ETag sidecar of mirror file ``path`` (call before rewriting it locally)."""
-    _sidecar(Path(path)).unlink(missing_ok=True)
+    sidecar = _sidecar(Path(path))
+    refuse_inside_git([sidecar], "the lake mirror")
+    sidecar.unlink(missing_ok=True)
 
 
 class InputChanged(RuntimeError):
@@ -201,8 +210,10 @@ class LakeClient:
     def evict(self, prefix: str) -> tuple[int, int]:
         """Delete the local mirror files under ``prefix`` that equal an S3 object (sidecar present), with their
         sidecars. Local-only files are kept. Returns (files deleted, bytes freed)."""
+        files = self._cached(prefix)
+        check_mirror_destinations(*files)
         n = freed = 0
-        for f in self._cached(prefix):
+        for f in files:
             freed += f.stat().st_size
             f.unlink()
             _sidecar(f).unlink(missing_ok=True)
@@ -225,9 +236,12 @@ class LakeClient:
         root = self.mirror_root.resolve()
         files = [f for f in self.mirror_root.rglob("*") if f.is_file() and not f.name.endswith(".etag")]
         held = sum(f.stat().st_size for f in files)
+        if held <= cap:
+            return 0, 0, held
         pinned = tuple(str(root / p) for p in PINNED)
         victims = sorted((f for f in files if _sidecar(f).exists() and not str(f.resolve()).startswith(pinned)),
                          key=lambda f: f.stat().st_mtime)
+        check_mirror_destinations(*victims)
         n = freed = 0
         for f in victims:
             if held - freed <= cap:
@@ -321,26 +335,33 @@ class LakeClient:
         recorded) of objects S3 no longer holds. Local-only files (no ETag recorded) are kept. ``LakeKeyCollision``
         (before any change) when a listed key would land on a path holding another key that differs from it only
         in letter case, so the mirror never merges two S3 keys into one folder or file."""
-        self.mirrored.add(prefix)
+        lock = self.mirror_root / ".mirror.lock"
+        refuse_inside_git([self.mirror_root, self.mirror_root / prefix, lock], "the lake mirror")
+        result = self.local_path(prefix)
         listed = self.list_keys(prefix)
         held = {info.key for info in listed}
-        self._check_case([info.key for info in listed if info.key.endswith(suffixes)])  # before any change
+        wanted = [info for info in listed if info.key.endswith(suffixes)]
+        check_mirror_destinations(*(self.mirror_root / info.key for info in wanted))
+        downloads = [(info, self.local_path(info.key)) for info in wanted]
+        stale = []
         for f in self._copies(prefix):
             key = f.relative_to(self.mirror_root).as_posix()
             if key.startswith(prefix) and key.endswith(suffixes) and key not in held:
-                f.unlink()
-                _sidecar(f).unlink(missing_ok=True)
-        for info in listed:
-            if not info.key.endswith(suffixes):
-                continue
-            dest = self.local_path(info.key)
+                stale.append(f)
+        check_mirror_destinations(*stale)
+        self._check_case([info.key for info in wanted])  # before any change
+        self.mirrored.add(prefix)
+        for f in stale:
+            f.unlink()
+            clear_etag(f)
+        for info, dest in downloads:
             try:
                 if mirror_etag(dest) == info.etag and dest.stat().st_size == info.size:
                     continue
             except (InputChanged, FileNotFoundError):
                 pass  # The local entry is incomplete or was evicted. Download it again.
             self._download_listed(info, dest)
-        return self.local_path(prefix)
+        return result
 
     def _download_listed(self, info: KeyInfo, dest: Path) -> None:
         try:
@@ -388,23 +409,30 @@ class LakeClient:
 
     def _record_etag(self, key: str) -> None:
         """Write the uploaded object's ETag (head_object) to the mirror file's sidecar."""
+        path = self.local_path(key)
+        check_mirror_destinations(path)
         etag = self._s3.head_object(Bucket=self.bucket, Key=key)["ETag"].strip('"')
-        _sidecar(self.local_path(key)).write_text(etag)
+        _sidecar(path).write_text(etag)
 
     def put_file(self, local: Path, key: str) -> None:
         """Upload ``local`` to ``key``. When ``local`` is the mirror path of ``key``, record the new ETag in its
         sidecar, so the next ``mirror`` does not download the file back."""
         self._check_writable(key)
+        mirror = Path(local).resolve() == self.local_path(key).resolve()
+        if mirror:
+            check_mirror_destinations(self.mirror_root / key)
         self._s3.upload_file(str(local), self.bucket, key)
-        if Path(local).resolve() == self.local_path(key).resolve():
+        if mirror:
             self._record_etag(key)
 
     def put_bytes(self, data: bytes, key: str) -> None:
         """Upload ``data`` to ``key``. A mirror file of ``key`` holding exactly ``data`` gets the new ETag in its
         sidecar; one holding anything else loses its (now stale) sidecar."""
         self._check_writable(key)
-        self._s3.put_object(Bucket=self.bucket, Key=key, Body=data)
         mirror = self.local_path(key)
+        if mirror.is_file():
+            check_mirror_destinations(mirror)
+        self._s3.put_object(Bucket=self.bucket, Key=key, Body=data)
         if not mirror.is_file():
             return
         if mirror.read_bytes() == data:

@@ -64,7 +64,8 @@ from alphalab.brain.checks import CheckReport
 from alphalab.brain.pool.admission import DEFAULT_AGAINST, admit
 from alphalab.brain.pool.registry import Pool, dedup_key
 from alphalab.search.generation import Candidate, Generation
-from alphalab.search.run_state import IncompatibleCheckpoint, RunState, RunStateError, refuse_inside_git, trial_key
+from alphalab.search.run_state import IncompatibleCheckpoint, RunState, RunStateError, trial_key
+from alphalab.utils.private import refuse_inside_git
 from alphalab.search.screening import Ranked, ScreenResult, rank
 from alphalab.search.snapshot import SearchSnapshot, Window
 from alphalab.sim.engine import SimResult

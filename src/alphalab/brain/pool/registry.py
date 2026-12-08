@@ -51,7 +51,7 @@ import polars as pl
 from alphalab.brain.checks import CheckLine, CheckReport
 from alphalab.sim.metrics import Metrics
 from alphalab.sim.settings import SimSettings
-from alphalab.utils.private import refuse_inside_git
+from alphalab.utils.private import private_temp_base, refuse_inside_git, sqlite_write_paths
 
 _TRANSITIONS = {
     "candidate": {"pooled", "rejected"},
@@ -116,9 +116,7 @@ def _staging_base(pool_root: Path) -> Path:
     """Where a read-only pool's private copy goes: the temporary folder (``tempfile.gettempdir``), checked before
     anything is copied. ``ValueError`` when it is inside a git checkout (the copy is private) or inside the pool (the
     copy is not the pool's to keep), links followed. Writes nothing."""
-    base = Path(tempfile.gettempdir())
-    refuse_inside_git([base], "the read-only copy of the factor pool",
-                      ". Set the temporary folder (TMPDIR or TEMP) to a private folder outside it.")
+    base = private_temp_base("the read-only copy of the factor pool")
     if base.resolve().is_relative_to(pool_root.resolve()):
         raise ValueError(f"the read-only copy of the factor pool would go inside the pool: the temporary folder {base} "
                          f"is inside {pool_root}. Set the temporary folder (TMPDIR or TEMP) to a folder outside it.")
@@ -209,6 +207,7 @@ class Pool:
                                                      ignore_cleanup_errors=True)  # removed with the Pool
             self._read_path = _snapshot(self.db_path, Path(self._copy.name))
             return
+        refuse_inside_git(self.write_paths(self.root), "the pool")
         (self.root / "pnl").mkdir(parents=True, exist_ok=True)
         with closing(self._conn()) as c, c:
             c.execute(_SCHEMA)
@@ -222,7 +221,7 @@ class Pool:
         every entry already in it (a link among them would send a write elsewhere). Reads only."""
         root = Path(root)
         pnl = root / "pnl"
-        out = [root, root / "pool.db", root / "pool.db-journal", root / "pool.db-wal", root / "pool.db-shm", pnl]
+        out = [*sqlite_write_paths(root / "pool.db"), pnl]
         return out + (sorted(pnl.iterdir()) if pnl.is_dir() else [])
 
     @staticmethod
@@ -245,6 +244,7 @@ class Pool:
     def _conn(self) -> sqlite3.Connection:
         if self.readonly:  # the copy taken when the pool was opened (``_snapshot``)
             return sqlite3.connect(f"{self._read_path.as_uri()}?mode=ro", uri=True)
+        refuse_inside_git(sqlite_write_paths(self.db_path), "the pool")
         return sqlite3.connect(self.db_path)
 
     def _pnl_path(self, pool_id: str, window: str) -> Path:
@@ -257,6 +257,7 @@ class Pool:
         is_pnl: pl.DataFrame, os_pnl: pl.DataFrame, is_m: Metrics, os_m: Metrics, checks: CheckReport,
         trial_count: int,
     ) -> str:
+        refuse_inside_git(self.write_paths(self.root), "the pool")
         key = dedup_key(expr, settings)
         with closing(self._conn()) as c:
             row = c.execute("SELECT pool_seq FROM alphas WHERE dedup_key=?", (key,)).fetchone()
@@ -347,7 +348,7 @@ class Pool:
 
     def backup(self, client: Any) -> None:
         """Upload a consistent snapshot of ``pool.db`` plus ``pnl/*`` to ``alphalab/pool/`` (same relative keys)."""
-        with tempfile.TemporaryDirectory() as td:
+        with tempfile.TemporaryDirectory(dir=private_temp_base("the factor pool backup")) as td:
             snap = Path(td) / "pool.db"
             with closing(self._conn()) as src, closing(sqlite3.connect(snap)) as dst:
                 src.backup(dst)
