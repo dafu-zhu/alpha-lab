@@ -500,9 +500,15 @@ class TestSecurityMasterInitialization:
         'end_date': [dt.date(2020, 12, 31)]
     })
 
+    @pytest.fixture
+    def local_master(self, tmp_path, monkeypatch):
+        path = tmp_path / "security_master.parquet"
+        path.touch()
+        monkeypatch.setattr("alphalab.data.master.security_master.LOCAL_MASTER_PATH", path)
+
     @patch('alphalab.data.master.security_master.SecurityMaster._load_from_local')
     @patch('alphalab.data.master.security_master.setup_logger')
-    def test_init_loads_from_local(self, mock_logger, mock_load_local):
+    def test_init_loads_from_local(self, mock_logger, mock_load_local, local_master):
         """Test initialization loads from local parquet."""
         mock_load_local.return_value = self._MOCK_MASTER
 
@@ -514,7 +520,7 @@ class TestSecurityMasterInitialization:
 
     @patch('alphalab.data.master.security_master.SecurityMaster._load_from_local')
     @patch('alphalab.data.master.security_master.setup_logger')
-    def test_init_creates_logger(self, mock_logger, mock_load_local):
+    def test_init_creates_logger(self, mock_logger, mock_load_local, local_master):
         """Test that initialization creates a logger"""
         mock_load_local.return_value = self._MOCK_MASTER
 
@@ -526,7 +532,7 @@ class TestSecurityMasterInitialization:
 
     @patch('alphalab.data.master.security_master.SecurityMaster._load_from_local')
     @patch('alphalab.data.master.security_master.setup_logger')
-    def test_init_sets_gics_mapping_cache_to_none(self, mock_logger, mock_load_local):
+    def test_init_sets_gics_mapping_cache_to_none(self, mock_logger, mock_load_local, local_master):
         """Test that _gics_mapping is initialized to None"""
         mock_load_local.return_value = self._MOCK_MASTER
 
