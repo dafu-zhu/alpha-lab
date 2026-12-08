@@ -42,6 +42,11 @@ Layout: ``<root>/<run_id>/run.db`` (SQLite).
 - Table ``generations``: (``hypothesis_id``, ``attempt``) PRIMARY KEY (attempt 0 is the base generation, then the
   revisions), ``provider``, ``record`` (JSON, the generator's), ``created_at``. Added after format 1 shipped; it
   is created on open, so a format-1 folder written before it reads as having no generations.
+- Table ``shortlist``, at most one row: ``record`` (JSON, ``alphalab.search.holdout``'s frozen shortlist),
+  ``created_at``. Written once, on a finished run (``save_shortlist``).
+- Table ``holdout``: ``trial_key`` PRIMARY KEY (a trial of the run), ``record`` (JSON, its held-out outcome),
+  ``created_at``. Written once per trial, after the shortlist (``save_holdout``). Both tables were added after format
+  1 shipped, like ``generations``.
 
 Timestamps are ISO-8601 UTC text.
 """
@@ -101,6 +106,16 @@ CREATE TABLE IF NOT EXISTS generations (
     record TEXT NOT NULL,
     created_at TEXT NOT NULL,
     PRIMARY KEY (hypothesis_id, attempt)
+);
+CREATE TABLE IF NOT EXISTS shortlist (
+    id INTEGER PRIMARY KEY CHECK (id = 1),
+    record TEXT NOT NULL,
+    created_at TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS holdout (
+    trial_key TEXT PRIMARY KEY,
+    record TEXT NOT NULL,
+    created_at TEXT NOT NULL
 );
 """
 
@@ -577,6 +592,55 @@ class RunState:
                for r in rows if hypothesis_id is None or r["hypothesis_id"] == hypothesis_id]
         return sorted(out, key=lambda g: (order.get(g["hypothesis_id"], len(order)), g["hypothesis_id"],
                                           g["attempt"]))
+
+    # -- shortlist and held-out outcomes (alphalab.search.holdout) ------------------------------------------------
+
+    def save_shortlist(self, record: Mapping[str, Any]) -> dict:
+        """Save the run's frozen shortlist, a JSON-serializable ``record``, and return it as stored. Only a finished
+        run has one (else ``RunStateError``), since its trials can no longer change. Written once: the same record
+        again is a no-op, a different one raises ``RunStateError``."""
+        body = _canon(dict(record))
+        with self._tx() as c:
+            if c.execute("SELECT status FROM run").fetchone()["status"] != "finished":
+                raise RunStateError(f"run {self.config.run_id} is not finished; its shortlist is frozen once it "
+                                    f"takes no new trials")
+            row = c.execute("SELECT record FROM shortlist").fetchone()
+            if row is None:
+                c.execute("INSERT INTO shortlist (id, record, created_at) VALUES (1,?,?)", (body, _now()))
+            elif row["record"] != body:
+                raise RunStateError(f"run {self.config.run_id} already froze another shortlist")
+        return json.loads(body)
+
+    def shortlist(self) -> dict | None:
+        """The frozen shortlist's record, or None before ``save_shortlist``."""
+        with closing(self._connect()) as c:
+            row = c.execute("SELECT record FROM shortlist").fetchone()
+        return None if row is None else json.loads(row["record"])
+
+    def save_holdout(self, key: str, record: Mapping[str, Any]) -> dict:
+        """Save the held-out outcome of the run's trial ``key``, a JSON-serializable ``record``, and return it as
+        stored. Needs the frozen shortlist (else ``RunStateError``) and a trial of the run (else ``KeyError``).
+        Written once: the same record again is a no-op, a different one raises ``RunStateError``."""
+        body = _canon(dict(record))
+        with self._tx() as c:
+            if c.execute("SELECT 1 FROM shortlist").fetchone() is None:
+                raise RunStateError(f"run {self.config.run_id} has no frozen shortlist; freeze it before any "
+                                    f"held-out outcome is recorded")
+            if self._row(c, key) is None:
+                raise KeyError(f"run {self.config.run_id} has no trial {key}")
+            row = c.execute("SELECT record FROM holdout WHERE trial_key=?", (key,)).fetchone()
+            if row is None:
+                c.execute("INSERT INTO holdout (trial_key, record, created_at) VALUES (?,?,?)", (key, body, _now()))
+            elif row["record"] != body:
+                raise RunStateError(f"run {self.config.run_id} already recorded another held-out outcome for "
+                                    f"trial {key[:12]}")
+        return json.loads(body)
+
+    def holdout(self) -> dict[str, dict]:
+        """Trial key -> its recorded held-out outcome, in the order they were recorded."""
+        with closing(self._connect()) as c:
+            rows = c.execute("SELECT trial_key, record FROM holdout ORDER BY rowid").fetchall()
+        return {r["trial_key"]: json.loads(r["record"]) for r in rows}
 
     # -- run -----------------------------------------------------------------------------------------------------
 

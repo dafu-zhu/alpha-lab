@@ -333,6 +333,16 @@ One run = a budgeted batch of hypotheses.
    margin. Eligible candidates are ordered by the pool score of step 9 (trials charged to the card in the
    run, max correlation to submitted alphas); a trial two cards share is ranked once, for the card it was charged to,
    with that card's sign; ties go to the variant fewest grid steps from its base.
+
+   The held-out results live in `alphalab.search.holdout`. A finished run's eligible candidates are frozen with the
+   run, in rank order, with their settings and in-sample screen evidence, before any held-out session is read. The
+   freeze ranks the run's own selection records, so held-out outcomes cannot change the IDs or their order. Each
+   frozen candidate then runs on the snapshot's actual holdout (2024 through its last session with returns). The run
+   records the first and last session with positions, the Sharpe and the turnover, and says when coverage is
+   insufficient: no holdout, a missing field, or positions on fewer than 250 sessions. The candidate is then added to
+   the private pool and admitted on its selection-period checks and selection PnL; held-out numbers play no part in
+   admission. A measure that is interrupted resumes without running a recorded candidate again or adding a pool
+   entry twice.
 7. **Revision**: on failure, the LLM gets the BRAIN-style message plus metrics and proposes at most 3 targeted
    revisions per card (e.g. decay for turnover, ranking for concentration, group neutralization for crowding).
 8. **Crowding prior**:

@@ -93,6 +93,19 @@ def test_pnl_roundtrip(tmp_path):
     assert (tmp_path / "pnl" / f"{pid}_IS.parquet").exists()
 
 
+def test_an_entry_without_held_out_data_roundtrips(tmp_path):
+    """A shortlisted alpha whose holdout could not run (``alphalab.search.holdout``): no OS rows, NaN OS metrics."""
+    pool = Pool(tmp_path)
+    nan = Metrics(*([float("nan")] * 8), days=0)
+    no_rows = pl.DataFrame(schema={"date": pl.Date, "pnl": pl.Float64})
+    pid = pool.add_candidate("rank(close)", SimSettings(), "why", ["close"], "run/H1", _pnl(), no_rows, _m(2.0), nan,
+                             _checks(), 3)
+    e = Pool(tmp_path).get(pid)
+    assert e.is_metrics == _m(2.0) and e.os_metrics.days == 0
+    assert all(v != v for k, v in vars(e.os_metrics).items() if k != "days")  # every float NaN
+    assert pool.pnl(pid, "OS").equals(no_rows) and pool.pnl(pid, "IS").equals(_pnl())
+
+
 def test_members_filter(tmp_path):
     pool = Pool(tmp_path)
     a, b, c = _add(pool, "a"), _add(pool, "b"), _add(pool, "c")
