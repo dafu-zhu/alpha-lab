@@ -79,14 +79,16 @@ class _FakeS3:
 
 
 @contextmanager
-def file_system(locked=(), default_encoding=None, shared=()):
+def file_system(locked=(), default_encoding=None, shared=(), no_stat=()):
     """The files ``locked`` behave as held open by another process, as on Windows, on any OS: reading, writing,
     deleting or replacing one raises ``PermissionError`` (WinError 32). The files ``shared`` behave as held open by a
     reader that lets others read (Windows' share-read mode): reading works; writing, deleting or replacing one
-    raises. With ``default_encoding``, text read without an explicit encoding is decoded with it, as in a locale that
-    uses it (Windows-1252 decodes any byte)."""
+    raises. The files ``no_stat`` cannot even be looked up: ``Path.stat`` (so ``exists``, ``is_file``) raises
+    ``PermissionError``, as when reading their metadata is denied. With ``default_encoding``, text read without an
+    explicit encoding is decoded with it, as in a locale that uses it (Windows-1252 decodes any byte)."""
     held = {os.path.normcase(os.path.abspath(p)) for p in locked}
     readable = {os.path.normcase(os.path.abspath(p)) for p in shared}
+    unseen = {os.path.normcase(os.path.abspath(p)) for p in no_stat}
 
     def is_held(p, reading=False) -> bool:
         k = os.path.normcase(os.path.abspath(p))
@@ -114,10 +116,18 @@ def file_system(locked=(), default_encoding=None, shared=()):
                 refuse(p)
         return real_replace(src, dst, **kwargs)
 
+    real_stat = Path.stat
+
+    def stat(self, *args, **kwargs):
+        if os.path.normcase(os.path.abspath(self)) in unseen:
+            refuse(self)
+        return real_stat(self, *args, **kwargs)
+
     with ExitStack() as stack:
         for name in real:
             stack.enter_context(patch.object(Path, name, guarded(name)))
         stack.enter_context(patch.object(os, "replace", replace))
+        stack.enter_context(patch.object(Path, "stat", stat))
         yield
 
 

@@ -62,11 +62,15 @@ def is_copy(path: Path) -> bool:
 
 def is_unverified(path: Path) -> bool:
     """``path`` has a sidecar that vouches for it neither as a copy of a known S3 object nor as a local-only file: the
-    sidecar cannot be read (as ASCII text, or at all), or it records the pending mark of a copy whose download did
-    not finish, or of a file whose bytes cannot be read to tell. Such a file must not be read as any object."""
+    sidecar cannot be read (as ASCII text, or at all, or even looked up), or it records the pending mark of a copy
+    whose download did not finish, or of a file whose bytes cannot be read to tell. Such a file must not be read as
+    any object."""
     side = sidecar(path)
-    if not side.exists():
-        return False
+    try:
+        if not side.exists():
+            return False
+    except OSError:  # cannot even tell whether it has one
+        return True
     text = recorded(side)
     if text is None:
         return True

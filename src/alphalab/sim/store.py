@@ -126,6 +126,12 @@ def _recorded_etag(side: Path) -> str:
     return _read(side.as_posix(), lambda: side.read_text(encoding=ETAG_ENCODING).strip())
 
 
+def _has_sidecar(path: Path) -> bool:
+    """``path`` has an ETag sidecar (``UnreadableInput`` when that cannot be looked up, e.g. access denied)."""
+    side = _etag_file(path)
+    return _read(side.as_posix(), side.is_file)
+
+
 def _is_copy(path: Path) -> bool:
     """``path`` is a mirror copy (``alphalab.lake.sidecar.is_copy``), not a local-only file; ``UnreadableInput`` when
     that cannot be told."""
@@ -152,9 +158,8 @@ def _fingerprint(path: Path) -> str:
     """The S3 ETag a mirror copy was downloaded with, else ``sha1:<hex>`` of the bytes (a local-only file, also one
     whose replacement by the mirror failed). A copy whose mirror download did not finish (``PENDING_ETAG`` recorded)
     holds no known object: ``UnreadableInput``."""
-    etag = _etag_file(path)
-    if etag.is_file():
-        got = _recorded_etag(etag)
+    if _has_sidecar(path):
+        got = _recorded_etag(_etag_file(path))
         if not got.startswith(PENDING_ETAG):
             return got
         if _is_copy(path):
@@ -232,8 +237,7 @@ class FeatureStore:
         """``path`` is a mirror copy (``_is_copy``) of a year file missing from this store's S3 listing: its object
         was deleted. A local-only file (no ETag recorded, or one whose replacement failed) is not a copy and stays."""
         return (self._s3_years is not None and _YEAR_FILE.fullmatch(name) is not None
-                and self._listed(field, name) is None and path.is_file() and _etag_file(path).is_file()
-                and _is_copy(path))
+                and self._listed(field, name) is None and path.is_file() and _has_sidecar(path) and _is_copy(path))
 
     @staticmethod
     def _drop_copy(path: Path, why: str) -> None:
@@ -250,8 +254,7 @@ class FeatureStore:
     @staticmethod
     def _copy_of_other(path: Path, etag: str | None) -> bool:
         """``path`` is a mirror copy (``_is_copy``) of an object other than ``etag``."""
-        side = _etag_file(path)
-        return (etag is not None and path.exists() and side.is_file() and _recorded_etag(side) != etag
+        return (etag is not None and path.exists() and _has_sidecar(path) and _recorded_etag(_etag_file(path)) != etag
                 and _is_copy(path))
 
     def _pin(self, rel: str, fp: str) -> str:
@@ -286,16 +289,18 @@ class FeatureStore:
         one the S3 listing holds (``sync``): a mirror copy of another object is downloaded again first, a mirror copy
         of an object the listing no longer holds is dropped (the year is missing), and a file that still differs
         from its fingerprint raises ``InputChanged``. A copy its sidecar does not vouch for (the sidecar cannot be
-        read, or records a download that did not finish) is never read, listing or not: it is downloaded again (or
-        dropped when S3 no longer holds it). A download that fails, here or for a missing file, raises
-        ``UnreadableInput`` naming the file, as does an unvouched copy without a client."""
+        read or looked up, or records a download that did not finish) is never read, listing or pin taken or not: it
+        is downloaded again (or dropped when S3 no longer holds it), then checked against its fingerprint. A download
+        that fails, here or for a missing file, raises ``UnreadableInput`` naming the file, as does an unvouched copy
+        without a client."""
         rel = f"features/{field}/{name}"
         path = self.root / rel
-        if self._copy_of_other(path, self._pins.get(rel) or self._listed(field, name)):
-            self._drop_copy(path, "S3 holds another object")
-        elif self._gone(field, name, path):
-            self._drop_copy(path, "its S3 object was deleted")
-        if self._client is not None and (not path.exists() or _is_unverified(path)):
+        if not (unvouched := _is_unverified(path)):  # an unvouched copy is compared with nothing: the mirror repairs it
+            if self._copy_of_other(path, self._pins.get(rel) or self._listed(field, name)):
+                self._drop_copy(path, "S3 holds another object")
+            elif self._gone(field, name, path):
+                self._drop_copy(path, "its S3 object was deleted")
+        if self._client is not None and (unvouched or not path.exists()):
             try:
                 self._client.mirror(f"alphalab/features/{field}/{name.split('.', 1)[0]}.")
             except Exception as e:  # a copy it could not replace or drop, an S3 error, a refused key: not read
@@ -558,8 +563,8 @@ class FeatureStore:
 
     def year_files(self, field: str, years: Collection[int] | None = None) -> dict[int, str]:
         """``field``'s year files of the years in ``years`` (default: every year held), as ``load`` reads them: year
-        -> fingerprint, ascending. Only those years' files and ETag sidecars are read (a sidecar that cannot be read:
-        ``UnreadableInput``).
+        -> fingerprint, ascending. Only those years' files and ETag sidecars are read (a sidecar that cannot be read or
+        looked up: ``UnreadableInput``).
 
         Without a lake client, the local files: a mirror copy is fingerprinted by the S3 ETag it was downloaded with,
         a local-only file (no ETag recorded) by a hash of its bytes. With a client (S3 listing taken on first use),
