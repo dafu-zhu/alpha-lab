@@ -252,25 +252,30 @@ def test_a_part_cut_into_row_slices_gives_the_whole_part_brackets():
 
 
 class _Key:
-    def __init__(self, key: str):
-        self.key = key
+    def __init__(self, key: str, size: int):
+        self.key, self.size = key, size
 
 
 class _BytesLake:
-    """In-memory lake: ``list_keys`` / ``get_bytes`` over parquet blobs."""
+    """In-memory lake: ``list_keys`` / ``get_bytes`` / ``get_range`` over parquet blobs (ranged reads are logged)."""
 
-    def __init__(self, frames: dict[str, pl.DataFrame]):
+    def __init__(self, frames: dict[str, pl.DataFrame], row_group_size: int | None = None):
         self.blobs = {}
+        self.ranges: list[tuple[str, int, int]] = []
         for k, df in frames.items():
             buf = io.BytesIO()
-            df.write_parquet(buf)
+            df.write_parquet(buf, row_group_size=row_group_size)
             self.blobs[k] = buf.getvalue()
 
     def list_keys(self, prefix: str) -> list[_Key]:
-        return [_Key(k) for k in sorted(self.blobs) if k.startswith(prefix)]
+        return [_Key(k, len(self.blobs[k])) for k in sorted(self.blobs) if k.startswith(prefix)]
 
     def get_bytes(self, key: str) -> bytes:
         return self.blobs[key]
+
+    def get_range(self, key: str, start: int, end: int) -> bytes:
+        self.ranges.append((key, start, end))
+        return self.blobs[key][start:end]
 
 
 def _year_lake():

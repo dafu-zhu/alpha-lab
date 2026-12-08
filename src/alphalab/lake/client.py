@@ -236,6 +236,10 @@ class LakeClient:
                 return None
             raise
 
+    def get_range(self, key: str, start: int, end: int) -> bytes:
+        """Bytes ``[start, end)`` of ``key``, one ranged GET (to read only some columns of a Parquet file)."""
+        return self._s3.get_object(Bucket=self.bucket, Key=key, Range=f"bytes={start}-{end - 1}")["Body"].read()
+
     def read_json(self, key: str) -> dict | None:
         data = self.get_bytes(key)
         return None if data is None else json.loads(data)
