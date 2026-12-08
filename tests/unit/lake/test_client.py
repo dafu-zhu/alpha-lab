@@ -12,7 +12,8 @@ from botocore.exceptions import ClientError
 from hypothesis import HealthCheck, given, settings
 from hypothesis import strategies as st
 
-from alphalab.lake.client import InputChanged, KeyInfo, LakeClient, LakeWriteError, mirror_etag
+from alphalab.lake.client import InputChanged, KeyInfo, LakeClient, LakeMirrorIncomplete, LakeWriteError, mirror_etag
+from alphalab.sim.store import FeatureStore
 from tests.unit.sim.conftest import FakeLake
 
 
@@ -212,6 +213,193 @@ def test_evict_mirrored_leaves_other_processes_inputs(lake, s3, tmp_path):
     assert not mine.exists() and theirs.exists()
 
 
+@settings(max_examples=30, deadline=None)
+@given(parts=st.lists(st.text(alphabet="abcxyz", min_size=1, max_size=5), min_size=1, max_size=4),
+       data=st.data())
+def test_eviction_matches_the_exact_s3_prefix(parts, data):
+    changed = data.draw(st.integers(min_value=0, max_value=len(parts) - 1))
+    alias = parts.copy()
+    alias[changed] = alias[changed].upper()
+    directory = "/".join(["data", *parts])
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        lake = FakeLake(root, {})
+        inside = _put(root, directory + "/year.parquet")
+        sibling = _put(root, directory + "-extra/year.parquet")
+        lake.mirror("/".join(["data", *alias, ""]))
+        assert lake.evict_mirrored() == (0, 0)
+        assert (inside.read_bytes(), mirror_etag(inside)) == (b"x", "e")
+        assert lake.evict(directory) == (2, 2)
+        assert not inside.exists() and not sibling.exists()
+
+
+@settings(max_examples=15, deadline=None)
+@given(operation=st.sampled_from(("mirror", "evict", "prune")),
+       name=st.text(alphabet="abcxyz", min_size=1, max_size=6))
+def test_sidecar_directory_does_not_turn_a_local_file_into_a_copy(operation, name):
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        prefix = "alphalab/example/"
+        local_key = f"{prefix}p-{name}.parquet"
+        nested_key = f"{local_key}.etag/nested.parquet"
+        lake = FakeLake(root, {nested_key: (b"copy", "nested")})
+        local = _put(root, local_key, b"local", etag=False)
+        lake.mirror(prefix)
+        nested = lake.local_path(nested_key)
+        assert nested.read_bytes() == b"copy"
+        if operation == "mirror":
+            del lake.remote[nested_key]
+            lake.mirror(prefix)
+        elif operation == "evict":
+            assert lake.evict(prefix) == (1, 4)
+        else:
+            assert lake.prune(0) == (1, 4, 5)
+        assert local.read_bytes() == b"local" and not nested.exists()
+
+
+@pytest.mark.parametrize("operation", ("evict", "prune", "drop"))
+@settings(max_examples=3, deadline=None)
+@given(stage=st.sampled_from(("delete", "replace", "currentness")))
+def test_mirror_mutations_take_turns_with_reading_and_publishing_a_copy(operation, stage):
+    key = "alphalab/example/copy.parquet"
+    with tempfile.TemporaryDirectory() as tmp, pytest.MonkeyPatch.context() as patch:
+        root = Path(tmp)
+        dest = _put(root, key, b"old")
+        sidecar = dest.with_name(dest.name + ".etag")
+        writer = FakeLake(root, {key: (b"old", "e") if stage == "currentness" else (b"new", "new")})
+        cleaner = FakeLake(root, {})
+        paused, resume, second_started = Event(), Event(), Event()
+        real_unlink, real_replace, real_read = Path.unlink, Path.replace, Path.read_bytes
+
+        def pause():
+            paused.set()
+            assert resume.wait(10)
+
+        def unlink(path, *args, **kwargs):
+            real_unlink(path, *args, **kwargs)
+            if stage == "delete" and path == dest:
+                pause()
+
+        def replace(path, target):
+            result = real_replace(path, target)
+            if stage == "replace" and target == dest:
+                pause()
+            return result
+
+        def read(path):
+            result = real_read(path)
+            if stage == "currentness" and path == sidecar and not paused.is_set():
+                pause()
+            return result
+
+        clear = {"evict": lambda: cleaner.evict(key), "prune": lambda: cleaner.prune(0),
+                 "drop": lambda: cleaner.mirror(key)}[operation]
+        publish = lambda: writer.mirror(key)
+        first, second = (clear, publish) if stage == "delete" else (publish, clear)
+
+        def attempt_second():
+            second_started.set()
+            return second()
+
+        patch.setattr(Path, "unlink", unlink)
+        patch.setattr(Path, "replace", replace)
+        patch.setattr(Path, "read_bytes", read)
+        with ThreadPoolExecutor(max_workers=2) as threads:
+            initial = threads.submit(first)
+            try:
+                assert paused.wait(10)
+                concurrent = threads.submit(attempt_second)
+                assert second_started.wait(10)
+                with pytest.raises(TimeoutError):
+                    concurrent.result(timeout=0.15)
+            finally:
+                resume.set()
+            initial.result(timeout=10)
+            concurrent.result(timeout=10)
+        if stage == "delete":
+            assert (dest.read_bytes(), mirror_etag(dest)) == (b"new", "new")
+            writer.remote.clear()
+            writer.mirror(key)
+        assert not dest.exists() and not sidecar.exists()
+
+
+@settings(max_examples=18, deadline=None)
+@given(failure=st.sampled_from(("replace", "sidecar_stat", "drop")),
+       present=st.booleans(), payload=st.binary(min_size=1, max_size=8))
+def test_inaccessible_mirror_key_is_reported_after_other_keys(failure, present, payload):
+    with tempfile.TemporaryDirectory() as tmp, pytest.MonkeyPatch.context() as patch:
+        root = Path(tmp)
+        prefix = "alphalab/example/"
+        key, other = prefix + "a.parquet", prefix + "z.parquet"
+        remote = {} if failure == "drop" else {key: (b"replacement", "new")}
+        remote[other] = (payload, "other")
+        lake = FakeLake(root, remote)
+        dest = _put(root, key, b"old", etag=present or failure == "drop")
+        sidecar = dest.with_name(dest.name + ".etag")
+        real_replace, real_stat, real_unlink = Path.replace, Path.stat, Path.unlink
+
+        def replace(path, target):
+            if failure == "replace" and target == dest:
+                raise PermissionError("locked data")
+            return real_replace(path, target)
+
+        def stat(path, *args, **kwargs):
+            if failure == "sidecar_stat" and path == sidecar:
+                raise PermissionError("locked sidecar")
+            return real_stat(path, *args, **kwargs)
+
+        def unlink(path, *args, **kwargs):
+            if failure == "drop" and path == dest:
+                raise PermissionError("locked stale copy")
+            return real_unlink(path, *args, **kwargs)
+
+        patch.setattr(Path, "replace", replace)
+        patch.setattr(Path, "stat", stat)
+        patch.setattr(Path, "unlink", unlink)
+        with pytest.raises(LakeMirrorIncomplete) as err:
+            lake.mirror(prefix)
+        assert lake.local_path(other).read_bytes() == payload
+        assert dest.read_bytes() == b"old"
+        assert set(err.value.failed) == {key}
+
+
+@settings(max_examples=12, deadline=None)
+@given(operation=st.sampled_from(("mirror", "evict", "prune", "store")),
+       original=st.binary(min_size=1, max_size=8))
+def test_interrupted_publication_cannot_make_local_only_data_evictable(operation, original):
+    key = "alphalab/features/example/year=2020.parquet"
+    with tempfile.TemporaryDirectory() as tmp, pytest.MonkeyPatch.context() as patch:
+        root = Path(tmp)
+        lake = FakeLake(root, {key: (b"remote", "new")})
+        local = _put(root, key, original, etag=False)
+        real_replace = Path.replace
+
+        class Interrupted(BaseException):
+            pass
+
+        def interrupt(path, target):
+            if target == local:
+                raise Interrupted
+            return real_replace(path, target)
+
+        patch.setattr(Path, "replace", interrupt)
+        with pytest.raises(Interrupted):
+            lake.mirror(key)
+        patch.undo()
+        del lake.remote[key]
+        if operation == "mirror":
+            lake.mirror(key)
+        elif operation == "evict":
+            lake.evict(key)
+        elif operation == "prune":
+            lake.prune(0)
+        else:
+            store = FeatureStore(root / "alphalab", lake)
+            with pytest.raises(InputChanged, match="incomplete mirror publication"):
+                store.year_files("example")
+        assert local.read_bytes() == original
+
+
 def test_prune_drops_least_recently_used_first_and_keeps_pinned_and_local_only(lake, tmp_path):
     import os
     old = _put(tmp_path, "alphalab/features/a/year=2020.parquet", b"x" * 400)
@@ -389,8 +577,8 @@ def test_overlapping_downloads_publish_matching_bytes_and_etag(first, second):
         a = FakeLake(Path(tmp), {key: (first, "first")})
         b = FakeLake(Path(tmp), {key: (second, "second")})
         dest = a.local_path(key)
-        first_installed, resume_first, second_requested = Event(), Event(), Event()
-        real_replace, second_get = Path.replace, b._s3.get_object
+        first_requested, first_installed, resume_first, second_requested = Event(), Event(), Event(), Event()
+        real_replace, first_get, second_get = Path.replace, a._s3.get_object, b._s3.get_object
 
         def replace_then_pause(path, target):
             result = real_replace(path, target)
@@ -399,19 +587,26 @@ def test_overlapping_downloads_publish_matching_bytes_and_etag(first, second):
                 assert resume_first.wait(15)
             return result
 
+        def get_first(**kwargs):
+            first_requested.set()
+            assert second_requested.wait(10)
+            return first_get(**kwargs)
+
         def get_second(**kwargs):
             obj = second_get(**kwargs)
             second_requested.set()
+            assert first_installed.wait(10)
             return obj
 
         patch.setattr(Path, "replace", replace_then_pause)
+        patch.setattr(a._s3, "get_object", get_first)
         patch.setattr(b._s3, "get_object", get_second)
         with ThreadPoolExecutor(max_workers=2) as threads:
             publish_first = threads.submit(a.mirror, key)
             try:
-                assert first_installed.wait(10)
+                assert first_requested.wait(10)
                 publish_second = threads.submit(b.mirror, key)
-                assert second_requested.wait(10)
+                assert first_installed.wait(10)
                 with pytest.raises(TimeoutError):
                     publish_second.result(timeout=0.15)
                 with pytest.raises(InputChanged, match="incomplete mirror publication"):
@@ -443,7 +638,7 @@ def test_failed_mirror_replace_preserves_or_invalidates_the_cached_pair(previous
             return real_replace(path, target)
 
         patch.setattr(Path, "replace", fail_replace)
-        with pytest.raises(PermissionError, match="destination is open"):
+        with pytest.raises(LakeMirrorIncomplete, match="destination is open"):
             lake.mirror(key)
         if point == "data":
             assert dest.exists() == (previous != "missing")
