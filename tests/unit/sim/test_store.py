@@ -102,11 +102,15 @@ def test_universe_preflight_includes_failed_keys_without_local_files(offset, suf
         store = FeatureStore(root, lake)
         store.sync()
         assert set(store.universe_files("TOP3000", fingerprint_years={older.year})) == {older.year}
+        store.sync(())
         with pytest.raises(UnreadableInput, match="open in another process"):
             store.universe_files("TOP3000")
         (root / f"universe/top3000/year={older.year}.meta.json").write_text("invalid JSON")
         with pytest.raises(UnreadableInput, match="open in another process"):
             store.universe("TOP3000", older, newer, rule=UniverseRule())
+        patch.undo()
+        store.sync()
+        assert set(store.universe_files("TOP3000")) == {older.year, newer.year}
 
 
 def test_load_spans_years(root):

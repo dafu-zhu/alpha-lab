@@ -183,7 +183,7 @@ class FeatureStore:
         self._ykinds: dict[tuple[str, int], str | None] = {}  # (field, year) -> kind of its year file's columns
         self._urules: dict[tuple[str, int], dict | None] = {}  # (name, year) -> meta "rule" of the universe file
         self._pins: dict[str, str] = {}  # path under root -> the fingerprint reported for it; reads must match
-        self._unverified: dict[str, OSError] = {}  # universe input -> failure refreshing it from S3
+        self._unverified: dict[str, str] = {}  # universe input -> failure refreshing it from S3
 
     @classmethod
     def from_env(cls) -> FeatureStore:
@@ -547,18 +547,23 @@ class FeatureStore:
         if bad := [k for k in keys if k not in UNIVERSES]:
             raise KeyError(f"unknown universe(s) {', '.join(bad)}; valid: {', '.join(UNIVERSES)}")
         self._pins.clear()
-        self._unverified.clear()
         self._pinned_calendar = None
         self._forget()
         if self._client is None:
             return
         self._client.mirror("alphalab/master/calendar.parquet")
         for key in keys:
+            prefix = f"universe/{key.lower()}/"
+            failed = {}
             try:
-                self._client.mirror(f"alphalab/universe/{key.lower()}/")
+                self._client.mirror(f"alphalab/{prefix}")
             except LakeMirrorIncomplete as e:
-                self._unverified.update((name.removeprefix("alphalab/"), error) for name, error in e.failed.items())
+                failed = {name.removeprefix("alphalab/"): str(error) for name, error in e.failed.items()}
                 log.warning("universe %s: %s", key, e)
+            for rel in list(self._unverified):
+                if rel.startswith(prefix):
+                    del self._unverified[rel]
+            self._unverified.update(failed)
         self._forget()
         self._s3_years = None
         self._s3_year_etags()
@@ -583,7 +588,7 @@ class FeatureStore:
                 rel = f"universe/{key.lower()}/year={year}.{suffix}"
                 _version(self.root / rel)
                 if (error := self._unverified.get(rel)) is not None:
-                    raise UnreadableInput(f"{rel} could not be refreshed from S3: {error}") from error
+                    raise UnreadableInput(f"{rel} could not be refreshed from S3: {error}")
 
     def universe_files(self, name: str, rule=None, years: Collection[int] | None = None, *,
                        fingerprint_years: Collection[int] | None = None) -> dict[int, str]:
