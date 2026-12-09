@@ -1191,6 +1191,22 @@ def test_an_unrenderable_status_keeps_the_last_complete_report(dates_published, 
     assert t.run(DAY, bucket) == nightly.EXIT_FAILED and bucket.objects == before
 
 
+HEX32 = st.text("0123456789abcdef", min_size=32, max_size=32)
+
+
+@given(a=HEX32, b=HEX32, shared=st.integers(0, 31), revision=st.integers(1, 50), data=st.binary(max_size=8))
+@example(a="0" * 32, b="0" * 31 + "1", shared=12, revision=1, data=b"same")  # the third review's
+def test_two_attempts_never_share_a_report_or_page_key_whatever_their_ids_share(a, b, shared, revision, data):
+    """Report and page keys are one-to-one in the attempt id: two attempts whose ids share any prefix (or are
+    otherwise alike) never name the same object, even with the same revision and byte for byte the same files."""
+    b = a[:shared] + b[shared:]
+    if a == b:
+        return
+    base = nightly.date_prefix(DAY)
+    assert not set(nightly.report_keys(base, a, data)) & set(nightly.report_keys(base, b, data))
+    assert nightly.page_key(base, revision, a, data) != nightly.page_key(base, revision, b, data)
+
+
 def _last_signed(bucket: Bucket) -> str:
     """The key of the brief's last signed link: the run status page's, signed after the fallback's."""
     return bucket.signed[-1][0]
