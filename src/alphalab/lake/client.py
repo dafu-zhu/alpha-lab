@@ -22,7 +22,7 @@ import shutil
 from contextlib import closing, suppress
 from dataclasses import dataclass
 from pathlib import Path
-from stat import IO_REPARSE_TAG_MOUNT_POINT, S_ISDIR, S_ISLNK, S_ISREG
+from stat import S_ISDIR, S_ISLNK, S_ISREG
 from tempfile import NamedTemporaryFile
 from uuid import uuid4
 
@@ -391,7 +391,7 @@ class LakeClient:
                 entry = path.lstat()
             except (FileNotFoundError, NotADirectoryError):
                 break
-            if S_ISLNK(entry.st_mode) or getattr(entry, "st_reparse_tag", None) == IO_REPARSE_TAG_MOUNT_POINT:
+            if S_ISLNK(entry.st_mode) or path.is_junction():
                 raise OSError(f"mirror destination uses a symlink or junction: {path}")
         if not (root / key_path).resolve().is_relative_to(root):
             raise OSError(f"key escapes mirror root: {key!r}")
