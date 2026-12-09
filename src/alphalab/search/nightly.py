@@ -79,7 +79,8 @@ from typing import Any
 from zoneinfo import ZoneInfo
 
 from alphalab.search import report as report_module
-from alphalab.search.run_state import RunState, RunStateError, refuse_inside_git
+from alphalab.search.run_state import RunState, RunStateError
+from alphalab.utils.private import refuse_inside_git
 
 TIMEZONE = ZoneInfo("America/Chicago")  # the schedule's clock: run dates are Central dates
 PREFIX = "alphalab/reports"  # the private dated reports: <PREFIX>/date=<run date>/
