@@ -662,6 +662,7 @@ class LakeClient:
                             os.unlink(_sidecar(dest).name, dir_fd=target_dir)
                     raise
                 _write_etag(dest, f"{etag}\n{uuid4().hex}".encode(), directory=target_dir)
+                _check_directory(dest.parent, target_dir)
 
     @staticmethod
     def _check_writable(key: str) -> None:

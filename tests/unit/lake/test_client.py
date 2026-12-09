@@ -392,13 +392,17 @@ def test_publication_stays_bound_to_the_validated_directory(phase, link_kind, mo
         independent = root / "independent"
         target = _put(independent, dest.relative_to(moving).as_posix(), b"independent")
         lake = FakeLake(root, {key: (b"download", "replacement"), peer: (payload, "new")})
-        write_etag = lake_client._write_etag
+        replace_file = lake_client._replace_file
+        sidecar = dest.with_suffix(".parquet.etag")
         attempted = moved = False
 
-        def redirect_during_write(path, record, **kwargs):
+        def redirect_during_replace(source, path, **kwargs):
             nonlocal attempted, moved
-            pending = record.startswith(lake_client._PENDING_ETAG)
-            if path == dest and pending == (phase == "pending") and not attempted:
+            if path == sidecar and not attempted:
+                pending = source.read_bytes().startswith(lake_client._PENDING_ETAG)
+            else:
+                pending = None
+            if pending == (phase == "pending"):
                 attempted = True
                 try:
                     moving.rename(root / "detached")
@@ -408,9 +412,9 @@ def test_publication_stays_bound_to_the_validated_directory(phase, link_kind, mo
                 else:
                     _link_directory(moving, independent, link_kind)
                     moved = True
-            write_etag(path, record, **kwargs)
+            replace_file(source, path, **kwargs)
 
-        patch.setattr(lake_client, "_write_etag", redirect_during_write)
+        patch.setattr(lake_client, "_replace_file", redirect_during_replace)
         try:
             lake.mirror("data/linked")
         except LakeMirrorIncomplete as err:
