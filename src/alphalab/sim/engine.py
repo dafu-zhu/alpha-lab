@@ -148,9 +148,13 @@ def _shift(df: pl.DataFrame, n: int) -> pl.DataFrame:
     return df if n == 0 else df.select(pl.col("date"), pl.exclude("date").shift(n))
 
 
-def _mask(df: pl.DataFrame, member: pl.DataFrame) -> pl.DataFrame:
-    """Null ``df`` (out of place) where the aligned Boolean ``member`` frame is False."""
-    return df.select(pl.col("date"), *[pl.when(member[c]).then(pl.col(c)).alias(c) for c in df.columns[1:]])
+def _mask(df: pl.DataFrame, member: pl.DataFrame, shift: int = 0) -> pl.DataFrame:
+    """Null ``df`` (out of place) where the aligned Boolean ``member`` frame is False; ``shift``: of
+    ``_shift(df, shift)``, in the same pass (the mask itself is not shifted)."""
+    def col(c: str) -> pl.Expr:
+        return pl.col(c).shift(shift) if shift else pl.col(c)
+
+    return df.select(pl.col("date"), *[pl.when(member[c]).then(col(c)).alias(c) for c in df.columns[1:]])
 
 
 def _matrix(df: pl.DataFrame, cols: list[str]) -> np.ndarray:
@@ -216,6 +220,37 @@ def _truncate(w: np.ndarray, cap: float, booksize: float, mode: str) -> np.ndarr
     return w
 
 
+_BOOK_ROWS = 256  # rows per block in _book
+
+
+def _book(w: np.ndarray, ret: np.ndarray, fill: np.ndarray | None, lag: int, first: int
+          ) -> tuple[np.ndarray, np.ndarray]:
+    """Steps 10-11 on the weights ``w`` (sessions x columns, NaN-free): the PnL of each row, the held book h_t =
+    w_{t-lag} (0 on the first ``lag`` rows) times ``ret``'s row t, plus with ``fill`` the vwap term (w_t - w_{t-1}) x
+    fill_t (w_{-1} = 0); and the dollars traded, sum |b_t - b_{t-1}| of the book b = h, flat before row ``first``
+    (b_{-1} = 0). Computed in blocks of rows, each row with the same numpy reduction as over the whole matrices,
+    so the numbers are those of the whole-matrix formulas without their full-size temporaries."""
+    n, k = w.shape
+    pnl, traded = np.empty(n), np.empty(n)
+
+    def held(a: int, b: int, flat_before: int = 0) -> np.ndarray:  # rows a..b-1 of h, 0 before row flat_before
+        out = np.zeros((b - a, k))
+        s = max(a, lag, flat_before)
+        if s < b:
+            out[s - a:] = w[s - lag: b - lag]
+        return out
+
+    for a in range(0, n, _BOOK_ROWS):
+        b = min(a + _BOOK_ROWS, n)
+        pnl[a:b] = np.einsum("ij,ij->i", held(a, b), ret[a:b])
+        if fill is not None:
+            dw = np.diff(w[a - 1:b], axis=0) if a else np.diff(w[:b], axis=0, prepend=0.0)
+            pnl[a:b] = pnl[a:b] + np.einsum("ij,ij->i", dw, fill[a:b])
+        db = np.diff(held(a - 1, b, first), axis=0) if a else np.diff(held(0, b, first), axis=0, prepend=0.0)
+        traded[a:b] = np.abs(db).sum(axis=1)
+    return pnl, traded
+
+
 def _kept(days: np.ndarray, start: date, windows: tuple[tuple[str, str], ...]) -> np.ndarray:
     ok = days >= np.datetime64(start, "D")
     for a0, b0 in windows:
@@ -237,8 +272,7 @@ def _weights(
     def field(name: str) -> pl.DataFrame:
         src = "_vwap_all" if name == "vwap" and conv.vwap_source == "all" else name
         raw = store.load_vector(src, lo, hi) if src in vectors else store.load(src, lo, hi, adjust=conv.price_adjustment)
-        df = _shift(raw, delay)
-        return _mask(df, member) if mask_inputs and name not in GROUP_INPUTS else df
+        return _mask(raw, member, delay) if mask_inputs and name not in GROUP_INPUTS else _shift(raw, delay)
 
     known = store.fields()
     unknown = sorted(variable_names(expr) - known)
@@ -274,10 +308,12 @@ def _weights(
 
     if conv.truncation_mode == "clip_once_pre_neutralize":
         cap, null = settings.truncation * book, np.isnan(a)
-        w = np.nan_to_num(_scale(a, book), nan=0.0)
+        w = np.nan_to_num(_scale(a, book), copy=False, nan=0.0)
+        del a
         if cap > 0:
             np.clip(w, -cap, cap, out=w)
         w[null] = np.nan  # nulls stay out of the neutralization mean
+        del null
         return cols, np.nan_to_num(_scale(neutralized(w), book), copy=False, nan=0.0)
     a = neutralized(a)
     if stage == "after_neutralize":
@@ -296,6 +332,8 @@ def simulate(
     conv: Conventions | None = None,
     universe_override: str | None = None,
     read_until: date | None = None,
+    *,
+    keep_weights: bool = True,
 ) -> SimResult:
     """Simulate ``expr`` (BRAIN FASTEXPR) under ``settings``; the steps are in the module docstring.
 
@@ -303,6 +341,12 @@ def simulate(
     ``settings.universe`` for both universe masks (sub-universe runs). ``read_until``: no data of a later session is
     read (a selection window that must not see its holdout): the session after endDate is then appended to
     ``pnl_extended`` only when it is on or before ``read_until``; endDate after ``read_until`` is a ``ValueError``.
+    ``keep_weights=False``: ``weights`` holds only the ``date`` column (a run whose PnL, turnover and counts are all
+    that is read, as a screen's sub-universe runs); every other series is the same.
+
+    The PnL returns and the vwap fill ratios of a window do not depend on the expression or the universe: the store
+    keeps them (``FeatureStore.derived``), so the other runs of a window (a screen's sub-universes, the next
+    candidate) reuse them.
     """
     conv = Conventions.load() if conv is None else conv
     _validate(settings, conv)
@@ -318,34 +362,41 @@ def simulate(
     cols, w = _weights(expr, settings, store, conv, universe, lo, end)
 
     nxt = store.sessions(end + timedelta(days=1), read_until or date.max)[:1]  # first session after endDate, if any
-    rets = store.load("returns", lo, nxt[0].item() if len(nxt) else end)  # unadjusted: in-window rows as through end
-    ret = _finite_or_zero(_matrix(rets, cols))
-    held = np.zeros_like(w)
-    if lag < len(w):
-        held[lag:] = w[: len(w) - lag]
-    pnl = np.einsum("ij,ij->i", held, ret[: len(sess)])
+    ret_end = nxt[0].item() if len(nxt) else end  # unadjusted returns: in-window rows as through end
+
+    def returns() -> np.ndarray:  # the window's columns; the same for every expression and universe of the window
+        r = _finite_or_zero(store.matrix("returns", lo, ret_end, cols))
+        r.setflags(write=False)
+        return r
+
+    ret = store.derived(("pnl_returns", lo, end, ret_end), returns)
+    fill = None
     if conv.execution == "vwap":  # step 10: today's trades fill at today's vwap, marked to today's close
-        px = _matrix(store.load("_vwap_all" if conv.vwap_source == "all" else "vwap", lo, end), cols)
-        with np.errstate(divide="ignore", invalid="ignore"):
-            fill = _finite_or_zero(_matrix(store.load("close", lo, end), cols) / px - 1.0)
-        pnl = pnl + np.einsum("ij,ij->i", np.diff(w, axis=0, prepend=0.0), fill)
-    book = held.copy()  # step 11: the held book, flat before startDate
-    book[: int(np.searchsorted(sess, np.datetime64(start, "D")))] = 0.0
-    traded = np.abs(np.diff(book, axis=0, prepend=0.0)).sum(axis=1)
+
+        def ratios() -> np.ndarray:
+            px = store.matrix("_vwap_all" if conv.vwap_source == "all" else "vwap", lo, end)
+            with np.errstate(divide="ignore", invalid="ignore"):
+                f = _finite_or_zero(store.matrix("close", lo, end) / px - 1.0)
+            f.setflags(write=False)
+            return f
+
+        fill = store.derived(("fill_ratio", conv.vwap_source, lo, end), ratios)
+    pnl, traded = _book(w, ret, fill, lag, int(np.searchsorted(sess, np.datetime64(start, "D"))))
 
     keep = _kept(sess, start, conv.excluded_windows)
     ext_days, ext_pnl = sess[keep], pnl[keep]
     if len(nxt) and _kept(nxt, start, conv.excluded_windows)[0]:
         if lag == 0:  # the next session's own weights: steps 1-9 through it
             cols_n, w_n = _weights(expr, settings, store, conv, universe, lo, nxt[0].item())
-            extra = float(w_n[-1] @ _finite_or_zero(_matrix(rets, cols_n)[-1]))
+            extra = float(w_n[-1] @ _finite_or_zero(store.matrix("returns", lo, ret_end, cols_n)[-1]))
         else:
             extra = float(w[len(w) - lag] @ ret[-1]) if lag <= len(w) else 0.0
         ext_days, ext_pnl = np.append(ext_days, nxt), np.append(ext_pnl, extra)
     w, days = w[keep], pl.Series("date", sess[keep])
     return SimResult(
         dates=sess[keep].tolist(),
-        weights=pl.DataFrame(w, schema=cols, orient="row").insert_column(0, days),
+        weights=(pl.DataFrame(w, schema=cols, orient="row").insert_column(0, days) if keep_weights
+                 else pl.DataFrame([days])),
         pnl=pl.DataFrame({"date": days, "pnl": pnl[keep]}),
         pnl_extended=pl.DataFrame({"date": pl.Series("date", ext_days), "pnl": ext_pnl}),
         traded=pl.Series("traded", traded[keep]),

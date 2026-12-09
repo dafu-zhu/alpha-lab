@@ -759,7 +759,7 @@ def _fake_simulate(fail_at: int | None = None):
     interrupted while screening)."""
     calls = [0]
 
-    def simulate(self, expr, settings=None, universe_override=None):
+    def simulate(self, expr, settings=None, universe_override=None, keep_weights=True):
         calls[0] += 1
         if calls[0] == fail_at:
             raise RuntimeError("interrupted")
