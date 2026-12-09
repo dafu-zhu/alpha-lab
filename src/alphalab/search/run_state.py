@@ -486,6 +486,28 @@ class RunState:
         is not finished running again). Raises ``FileNotFoundError`` when the folder holds no run records."""
         return cls._recorded(run_id, root, client)[1]["status"]
 
+    @classmethod
+    def peek(cls, run_id: str, root: Path | str | None = None, *, client: Any = None) -> dict:
+        """What the records of run ``run_id`` under ``root`` hold, read without reopening it (a stopped run stays
+        stopped): ``status``, ``config`` (``RunConfig``), ``spent`` (trials charged), ``created_at``, ``updated_at``
+        and ``last_call`` (the provider log's last entry, as ``provider_calls`` gives it, or None: a router's stop is
+        the last entry it writes). Raises as ``recorded_status``."""
+        root, _ = cls._recorded(run_id, root, client)
+        db = Path(root) / run_id / "run.db"
+        with closing(sqlite3.connect(f"{db.resolve().as_uri()}?mode=ro", uri=True)) as c:
+            c.row_factory = sqlite3.Row
+            run = c.execute("SELECT config, status, created_at, updated_at FROM run").fetchone()
+            tables = {r[0] for r in c.execute("SELECT name FROM sqlite_master WHERE type='table'")}
+            spent = c.execute("SELECT COUNT(*) FROM trials").fetchone()[0]
+            last = (c.execute("SELECT * FROM provider_calls ORDER BY seq DESC LIMIT 1").fetchone()
+                    if "provider_calls" in tables else None)  # a format-1 folder read before it was opened again
+        call = None if last is None else {
+            "seq": last["seq"], "hypothesis_id": last["hypothesis_id"], "attempt": last["attempt"],
+            "provider": last["provider"], "outcome": last["outcome"], "detail": json.loads(last["detail"]),
+            "created_at": last["created_at"]}
+        return {"status": run["status"], "config": RunConfig.from_dict(json.loads(run["config"])), "spent": spent,
+                "created_at": run["created_at"], "updated_at": run["updated_at"], "last_call": call}
+
     # -- storage -----------------------------------------------------------------------------------------------
 
     def _connect(self) -> sqlite3.Connection:
