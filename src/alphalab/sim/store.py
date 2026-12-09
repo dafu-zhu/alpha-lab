@@ -282,11 +282,15 @@ class FeatureStore:
         return {year: self._pin(f"{directory}/year={year}.parquet", fp)
                 for year, fp in sorted(fingerprints.items())}
 
+    def _feature_caches(self) -> tuple[dict, ...]:
+        """Every cache holding feature data or what was computed from it: whatever drops cached feature reads drops
+        all of these together, so no value outlives the data it was computed from."""
+        return self._years, self._ykinds, self._arrays, self._frames, self._derived
+
     def _forget(self) -> None:
         """Drop cached reads while retaining pinned calendar sessions."""
         self._calendar = None
-        for cache in (self._uyears, self._urules, self._meta, self._years, self._ykinds, self._arrays, self._frames,
-                      self._derived):
+        for cache in (self._uyears, self._urules, self._meta, *self._feature_caches()):
             cache.clear()
 
     def _check_pin(self, rel: str, path: Path) -> None:
@@ -630,7 +634,7 @@ class FeatureStore:
                 if len(parts) == 4 and (m := _YEAR_FILE.fullmatch(parts[3])):
                     out.setdefault(parts[2], {})[int(m.group(1))] = info.etag
             self._s3_years = out
-            for cache in (self._years, self._ykinds, self._arrays, self._frames):
+            for cache in self._feature_caches():
                 cache.clear()
         return self._s3_years
 

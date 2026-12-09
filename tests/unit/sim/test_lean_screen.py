@@ -183,13 +183,24 @@ def test_a_screens_runs_give_mains_numbers_cold_or_warm(tmp_path_factory, data, 
         assert _same_run(new, old, weights=keep), (expr, s, conv, u)
 
 
+def _rows(q_max: int = 2):
+    """Row counts around whole blocks: q blocks of ``_BOOK_ROWS`` plus a remainder of 0-5 rows (a lone last row)."""
+    return st.builds(lambda q, r: max(1, q * E._BOOK_ROWS + r), st.integers(0, q_max), st.integers(0, 5))
+
+
+WIDE = (8193, 9001, 16385)  # rows wider than numpy's 8192-element buffer: a lone row is reduced in another order
+
+
 @hyp_settings(max_examples=80, deadline=None)
-@given(data=st.tuples(st.integers(1, 700), st.integers(1, 40), st.integers(0, 2**31 - 1)), lag=st.integers(0, 3),
-       first=st.integers(0, 720), vwap=st.booleans())
-@example(data=(600, 9001, 7), lag=1, first=300, vwap=True)  # several blocks, rows wider than numpy's buffers
-@example(data=(257, 3, 1), lag=0, first=0, vwap=False)
-def test_book_blocks_are_the_whole_matrix_formulas(data, lag, first, vwap):
-    n, k, seed = data
+@given(n=st.one_of(st.integers(1, 700), _rows()), k=st.one_of(st.integers(1, 40), st.sampled_from(WIDE)),
+       seed=st.integers(0, 2**31 - 1), lag=st.integers(0, 3), first=st.integers(0, 720), vwap=st.booleans())
+@example(n=600, k=9001, seed=7, lag=1, first=300, vwap=True)  # several blocks, rows wider than numpy's buffers
+@example(n=257, k=9001, seed=7, lag=1, first=256, vwap=True)  # review of PR #99: a one-row last block
+@example(n=513, k=16385, seed=1, lag=0, first=0, vwap=False)
+@example(n=257, k=3, seed=1, lag=0, first=0, vwap=False)
+def test_book_blocks_are_the_whole_matrix_formulas(n, k, seed, lag, first, vwap):
+    if k in WIDE and n > 2 * E._BOOK_ROWS + 5:  # keep the wide cases small: two blocks and a remainder
+        n = E._BOOK_ROWS + n % 6
     rng = np.random.default_rng(seed)
     w = rng.standard_normal((n, k)) * (rng.random((n, k)) < 0.6)
     w[rng.random((n, k)) < 0.05] = -0.0
@@ -200,6 +211,14 @@ def test_book_blocks_are_the_whole_matrix_formulas(data, lag, first, vwap):
     new = E._book(w, ret, fill, lag, min(first, n))
     old = _old_book(w, ret, fill, lag, min(first, n))
     assert _same(new[0], old[0]) and _same(new[1], old[1])
+
+
+@given(n=st.one_of(st.integers(1, 3 * E._BOOK_ROWS + 3), _rows(3)), size=st.integers(2, 300))
+def test_blocks_cover_every_row_once_and_never_leave_a_lone_row(n, size):
+    blocks = E._blocks(n, size)
+    assert [a for a, _ in blocks] == [0] + [b for _, b in blocks[:-1]] and blocks[-1][1] == n
+    assert all(1 <= b - a <= size + 1 for a, b in blocks)
+    assert all(b - a >= 2 for a, b in blocks) or n == 1
 
 
 @hyp_settings(max_examples=30, **SLOW)
@@ -264,3 +283,65 @@ def test_with_universes_view_of_a_lean_store_is_lean(tmp_path):
     store, _ = _build(tmp_path, 25, 3, 1)
     store.lean = True
     assert store.with_universes({}).lean and not FeatureStore(tmp_path).lean
+
+
+REFRESHED = ("returns", "close", "vwap")  # the PnL returns and the fill ratios are computed from these
+
+
+@hyp_settings(max_examples=12, **SLOW)
+@given(data=stores(max_secs=5), seed=st.integers(0, 2**31 - 1), lean=st.booleans(),
+       path=st.sampled_from(("first listing", "fingerprint", "calendar pin")), sub=st.booleans())
+def test_no_cached_value_outlives_the_feature_data_it_was_computed_from(tmp_path_factory, data, seed, lean, path,
+                                                                        sub):
+    """A store warmed on stale mirror copies, then made to drop its cached feature reads (its first S3 listing, a
+    fingerprint of the fields, a first pin), runs on the fresh objects as a store that only ever saw them: no PnL
+    return, fill ratio, array or frame from the stale copies is reused (review of PR #99: the first listing left
+    the PnL returns and fill ratios cached)."""
+    from alphalab.lake.client import mirror_etag
+    from tests.unit.sim.conftest import FakeLake
+
+    fresh_root = tmp_path_factory.mktemp("fresh")
+    fresh, _ = _build(fresh_root, *data)
+    stale_root = tmp_path_factory.mktemp("stale")
+    _build(stale_root, data[0], data[1], seed)  # other values for every field, same dates and securities
+    lake_root = tmp_path_factory.mktemp("lake")
+    remote = {}
+    for f in (fresh_root / "features").rglob("year=*.parquet"):
+        rel = f.relative_to(fresh_root).as_posix()
+        remote[f"alphalab/{rel}"] = (f.read_bytes(), f"e-{rel.replace('/', '-')}")
+    lake = FakeLake(lake_root, remote)
+    mirror = lake.local_path("alphalab")
+    for f in fresh_root.rglob("*"):  # the mirror: calendar and universes local, features as mirror copies
+        if f.is_dir():
+            continue
+        rel = f.relative_to(fresh_root).as_posix()
+        dst = mirror / rel
+        dst.parent.mkdir(parents=True, exist_ok=True)
+        field = rel.split("/")[1] if rel.startswith("features/") else None
+        old = field in REFRESHED and rel.endswith(".parquet")
+        dst.write_bytes((stale_root / rel).read_bytes() if old else f.read_bytes())
+        if f"alphalab/{rel}" in remote:
+            dst.with_name(dst.name + ".etag").write_text("e-old" if old else remote[f"alphalab/{rel}"][1])
+    store = FeatureStore(mirror, lake)
+    store.lean = lean
+    s = SimSettings(startDate="2020-12-15", endDate="2021-01-20", delay=1, neutralization="MARKET")
+    conv = Conventions(booksize=1000.0, excluded_windows=(), execution="vwap", pnl_lag=1,
+                       truncation_mode="clip_once_pre_neutralize")
+    expr, u = "rank(-ts_sum(returns, 5))", "TOP1000" if sub else None
+    simulate(expr, s, store, conv, u)  # no listing yet: the stale copies are read and cached
+    if path == "first listing":
+        store.year_files("returns", [1999])  # takes the listing, pins nothing
+    elif path == "fingerprint":
+        for f in REFRESHED:
+            store.year_files(f)
+    else:
+        store.calendar_fingerprint()
+    # a pin drops the cached reads but takes no listing: the mirror's stale copies are read again, as by a new store
+    ref = fresh if path != "calendar pin" else FeatureStore(mirror, lake)
+    got, want = simulate(expr, s, store, conv, u), simulate(expr, s, ref, conv, u)
+    if path != "calendar pin":  # the listing replaced the stale copies
+        assert all(mirror_etag(p) != "e-old" for f in REFRESHED for p in (mirror / "features" / f).glob("*.parquet"))
+    assert _same(got.pnl["pnl"].to_numpy(), want.pnl["pnl"].to_numpy())
+    assert _same(got.traded.to_numpy(), want.traded.to_numpy())
+    assert _same(got.weights.drop("date").to_numpy(), want.weights.drop("date").to_numpy())
+    assert len(store._derived) == 2  # the PnL returns and fill ratios, computed again from what the store reads now

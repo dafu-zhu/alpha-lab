@@ -223,13 +223,24 @@ def _truncate(w: np.ndarray, cap: float, booksize: float, mode: str) -> np.ndarr
 _BOOK_ROWS = 256  # rows per block in _book
 
 
+def _blocks(n: int, size: int) -> list[tuple[int, int]]:
+    """[a, b) row ranges of ``size`` rows covering ``n`` rows; a lone last row is added to the range before it, so
+    a range has one row only when ``n`` is 1."""
+    out = [(a, min(a + size, n)) for a in range(0, n, size)]
+    if len(out) > 1 and out[-1][1] - out[-1][0] == 1:
+        out[-2:] = [(out[-2][0], n)]
+    return out
+
+
 def _book(w: np.ndarray, ret: np.ndarray, fill: np.ndarray | None, lag: int, first: int
           ) -> tuple[np.ndarray, np.ndarray]:
     """Steps 10-11 on the weights ``w`` (sessions x columns, NaN-free): the PnL of each row, the held book h_t =
     w_{t-lag} (0 on the first ``lag`` rows) times ``ret``'s row t, plus with ``fill`` the vwap term (w_t - w_{t-1}) x
     fill_t (w_{-1} = 0); and the dollars traded, sum |b_t - b_{t-1}| of the book b = h, flat before row ``first``
     (b_{-1} = 0). Computed in blocks of rows, each row with the same numpy reduction as over the whole matrices,
-    so the numbers are those of the whole-matrix formulas without their full-size temporaries."""
+    so the numbers are those of the whole-matrix formulas without their full-size temporaries. No block has a single
+    row unless the matrix has one: numpy reduces a lone row (its row axis dropped) in another order than a row of a
+    larger array once rows are wider than its buffer, so a lone last row joins the block before it."""
     n, k = w.shape
     pnl, traded = np.empty(n), np.empty(n)
 
@@ -240,8 +251,7 @@ def _book(w: np.ndarray, ret: np.ndarray, fill: np.ndarray | None, lag: int, fir
             out[s - a:] = w[s - lag: b - lag]
         return out
 
-    for a in range(0, n, _BOOK_ROWS):
-        b = min(a + _BOOK_ROWS, n)
+    for a, b in _blocks(n, _BOOK_ROWS):
         pnl[a:b] = np.einsum("ij,ij->i", held(a, b), ret[a:b])
         if fill is not None:
             dw = np.diff(w[a - 1:b], axis=0) if a else np.diff(w[:b], axis=0, prepend=0.0)
