@@ -1,7 +1,8 @@
 """FeatureStore: BRAIN-named wide feature matrices for a date window, aligned and optionally back-adjusted.
 
 Year files are cached as numpy 2-D arrays (NaN = null); windows are assembled by numpy indexing and the
-polars frame is built once at the end.
+polars frame is built once at the end. A ``lean`` store (a search snapshot's) caches the windows only: not the year
+files and member lists they come from, nor a frame's array beside the frame.
 
 Back-adjustment (``adjust="backadjusted"``) is anchored at a FIXED date, the store's last calendar session
 ("as of data end", like BRAIN's adjfactor): on day t, a per-share field (``PRICE_FIELDS``) is
@@ -53,14 +54,16 @@ class _LRU(OrderedDict):
         super().__init__()
         self.size = size
 
-    def lookup(self, key, make):
+    def lookup(self, key, make, keep: bool = True):
+        """The cached value of ``key``, else ``make()``, kept for later lookups only when ``keep``."""
         if key in self:
             self.move_to_end(key)
             return self[key]
         val = make()
-        self[key] = val
-        if len(self) > self.size:
-            self.popitem(last=False)
+        if keep:
+            self[key] = val
+            if len(self) > self.size:
+                self.popitem(last=False)
         return val
 
 
@@ -176,6 +179,7 @@ class FeatureStore:
         self._arrays = _LRU(_WINDOW_CACHE)  # (field, start, end) -> (ndarray, dtype)
         self._frames = _LRU(_WINDOW_CACHE)  # (kind, name, start, end, adjust) -> DataFrame
         self._meta = _LRU(32)  # (start, end) -> (sessions, sec_ids)
+        self._derived = _LRU(_WINDOW_CACHE)  # what the simulator computes once per window (``derived``)
         self._calendar: np.ndarray | None = None
         self._pinned_calendar: np.ndarray | None = None
         self._memory: dict[str, pl.DataFrame] = {}  # universe name -> long (date, sec_id); see with_universes
@@ -184,6 +188,10 @@ class FeatureStore:
         self._urules: dict[tuple[str, int], dict | None] = {}  # (name, year) -> meta "rule" of the universe file
         self._pins: dict[str, str] = {}  # path under root -> the fingerprint reported for it; reads must match
         self._unverified: dict[str, str] = {}  # universe input -> failure refreshing it from S3
+        # lean: cache each window (its arrays, frames and masks) but not the year files and member lists a window is
+        # assembled from, nor a frame's array beside the frame: a search snapshot's store, which reads one window
+        # again and again. Off: those are kept too, for callers that assemble many windows (calibration's views).
+        self.lean = False
 
     @classmethod
     def from_env(cls) -> FeatureStore:
@@ -217,6 +225,7 @@ class FeatureStore:
         view._pinned_calendar = self._pinned_calendar
         view._kinds, view._ykinds, view._pins = self._kinds, self._ykinds, self._pins
         view._unverified = self._unverified
+        view.lean = self.lean
         return view
 
     def fields(self) -> set[str]:
@@ -277,10 +286,15 @@ class FeatureStore:
         return {year: self._pin(f"{directory}/year={year}.parquet", fp)
                 for year, fp in sorted(fingerprints.items())}
 
+    def _feature_caches(self) -> tuple[dict, ...]:
+        """Every cache holding feature data or what was computed from it: whatever drops cached feature reads drops
+        all of these together, so no value outlives the data it was computed from."""
+        return self._years, self._ykinds, self._arrays, self._frames, self._derived
+
     def _forget(self) -> None:
         """Drop cached reads while retaining pinned calendar sessions."""
         self._calendar = None
-        for cache in (self._uyears, self._urules, self._meta, self._years, self._ykinds, self._arrays, self._frames):
+        for cache in (self._uyears, self._urules, self._meta, *self._feature_caches()):
             cache.clear()
 
     def _check_pin(self, rel: str, path: Path) -> None:
@@ -383,7 +397,7 @@ class FeatureStore:
         days = self._sessions(start, end)
         return sorted({int(y) + 1970 for y in np.unique(days.astype("datetime64[Y]").astype(np.int64))})
 
-    def _year(self, field: str, year: int):
+    def _year(self, field: str, year: int, keep: bool = True):
         def make():
             path = self._file(field, f"year={year}.parquet")
             if not path.exists():
@@ -392,9 +406,9 @@ class FeatureStore:
             df = self._read_parquet(path)
             return _read(path.relative_to(self.root).as_posix(), lambda: _matrix(df))  # a decoding error names it
 
-        return self._years.lookup((field, year), make)
+        return self._years.lookup((field, year), make, keep)
 
-    def _uyear(self, name: str, year: int):
+    def _uyear(self, name: str, year: int, keep: bool = True):
         def make():
             if name in self._memory:
                 df = self._memory[name].filter(pl.col("date").dt.year() == year)
@@ -411,18 +425,18 @@ class FeatureStore:
                 return _read(rel, lambda: (df["date"].to_numpy(), df["sec_id"].to_numpy().astype(np.int64)))
             return df["date"].to_numpy(), df["sec_id"].to_numpy().astype(np.int64)
 
-        return self._uyears.lookup((name, year), make)
+        return self._uyears.lookup((name, year), make, keep)
 
-    def _uyear_or_previous(self, name: str, year: int):
+    def _uyear_or_previous(self, name: str, year: int, keep: bool = True):
         """``_uyear`` of a file-backed universe, except that a missing ``year`` file is replaced by the previous
         year's list: the members on that file's last session, held on every calendar session of ``year`` (logged
         as a warning). ``ValueError`` when the previous year's file is missing or empty too."""
-        u = self._uyear(name, year)
+        u = self._uyear(name, year, keep)
         if u is not None:
             return u
 
         def make():
-            prev = self._uyear(name, year - 1)
+            prev = self._uyear(name, year - 1, keep)
             if prev is None or not len(prev[0]):
                 raise ValueError(f"universe {name} has no member list for {year}, nor one for {year - 1} to use")
             last = prev[0].max()
@@ -435,7 +449,7 @@ class FeatureStore:
             )
             return np.repeat(days, len(secs)), np.tile(secs, len(days))
 
-        return self._uyears.lookup((name, year, "previous"), make)
+        return self._uyears.lookup((name, year, "previous"), make, keep)
 
     def _after(self, field: str, end: date, cols: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
         """Per column of ``cols``: the first and the last non-null ``field`` value on the sessions after ``end``
@@ -486,21 +500,23 @@ class FeatureStore:
             if "TOP3000" not in self._memory:
                 self._check_universe_inputs("TOP3000", years)
             for y in years:
-                u = self._uyear("TOP3000", y)
+                u = self._uyear("TOP3000", y, keep=not self.lean)
                 if u is not None:
                     ids.append(u[1][np.isin(u[0], sessions)])  # members on a session of the window
             return sessions, np.unique(np.concatenate(ids))
 
         return self._meta.lookup((start, end), make)
 
-    def _array(self, field: str, start: date, end: date) -> tuple[np.ndarray, pl.DataType]:
+    def _array(self, field: str, start: date, end: date, keep: bool = True) -> tuple[np.ndarray, pl.DataType]:
+        """``field`` on the window as a read-only float64 sessions x columns array (NaN = null) and the dtype of its
+        first year file; cached when ``keep``. A ``lean`` store does not keep the year files it is assembled from."""
         sessions, cols = self._window(start, end)
 
         def make():
             out = np.full((len(sessions), len(cols)), np.nan)
             dtype = None
             for y in self.session_years(start, end):
-                yr = self._year(field, y)
+                yr = self._year(field, y, keep=not self.lean)
                 if yr is None:
                     continue
                 dates, sec, vals, dt = yr
@@ -510,9 +526,10 @@ class FeatureStore:
                 rsel, csel = np.flatnonzero(rok), np.flatnonzero(cok)
                 if len(rsel) and len(csel):
                     out[np.ix_(ri[rsel], ci[csel])] = vals[np.ix_(rsel, csel)]
+            out.setflags(write=False)  # cached and shared: nobody may write into it
             return out, dtype or pl.Float64
 
-        return self._arrays.lookup((field, start, end), make)
+        return self._arrays.lookup((field, start, end), make, keep)
 
     def _frame(self, arr: np.ndarray, start: date, end: date, dtype) -> pl.DataFrame:
         sessions, cols = self._window(start, end)
@@ -535,6 +552,40 @@ class FeatureStore:
 
     def columns(self, start: date, end: date) -> list[str]:
         return [str(c) for c in self._window(start, end)[1]]
+
+    def matrix(self, field: str, start: date, end: date, columns: list[str] | None = None, *,
+               keep: bool | None = None) -> np.ndarray:
+        """``load(field, start, end)`` (raw) as a float64 sessions x ``columns`` array (default: every column of the
+        window; each must be one of them, else ``KeyError``), null -> NaN: the same numbers as converting that frame,
+        without building it. Read-only. ``keep``: cache the window's array for later calls (default: unless the store
+        is ``lean``)."""
+        if field not in self.fields():
+            raise KeyError(f"unknown field {field!r}")
+        if self.kind(field, start, end) == "VECTOR":
+            raise TypeError(f"{field!r} is a VECTOR field: use load_vector (or wrap it in vec_avg / vec_sum)")
+        arr, dtype = self._array(field, start, end, keep=not self.lean if keep is None else keep)
+        if dtype != pl.Float64:  # the frame casts to the file's dtype: convert exactly what it holds
+            frame = self._frame(arr, start, end, dtype)
+            names = frame.columns[1:] if columns is None else columns
+            out = np.array(frame.select(pl.col(names).cast(pl.Float64)).to_numpy(), dtype=np.float64, order="C")
+            out.setflags(write=False)
+            return out
+        if columns is None:
+            return arr
+        have = self._window(start, end)[1]
+        want = np.array(columns, dtype=np.int64)
+        idx, ok = _positions(want, have)
+        if not ok.all():
+            raise KeyError(f"{int((~ok).sum())} column(s) not in the window of {field!r}, e.g. {want[~ok][0]}")
+        out = np.ascontiguousarray(arr[:, idx])  # C order as the frame conversion gives: numpy's reductions over a
+        out.setflags(write=False)  # row (the engine's einsum) group their sums by the memory layout
+        return out
+
+    def derived(self, key: tuple, make):
+        """A value the simulator computes from this store's window data and reuses across simulations (the PnL
+        returns and the fill ratios of a window): ``make()`` once per ``key``, dropped with every other cached read
+        when an input is fingerprinted again. The value must not be changed by its users."""
+        return self._derived.lookup(key, make)
 
     # --- what a read uses: the files behind the calendar, a universe and a field, with fingerprints ---
     def sync(self, universes: Iterable[str] = ("TOP3000",)) -> None:
@@ -649,7 +700,7 @@ class FeatureStore:
                 if len(parts) == 4 and (m := _YEAR_FILE.fullmatch(parts[3])):
                     out.setdefault(parts[2], {})[int(m.group(1))] = info.etag
             self._s3_years = out
-            for cache in (self._years, self._ykinds, self._arrays, self._frames):
+            for cache in self._feature_caches():
                 cache.clear()
         return self._s3_years
 
@@ -792,7 +843,7 @@ class FeatureStore:
             adjust = "raw"
 
         def make():
-            arr, dtype = self._array(field, start, end)
+            arr, dtype = self._array(field, start, end, keep=not self.lean)  # lean: the frame, not its array too
             if adjust == "backadjusted":
                 arr = arr * self._adjustment(field, start, end)
             return self._frame(arr, start, end, dtype)
@@ -867,7 +918,8 @@ class FeatureStore:
             sessions, cols = self._window(start, end)
             mask = np.zeros((len(sessions), len(cols)), dtype=bool)
             for y in years:
-                u = self._uyear_or_previous(key, y) if fallback else self._uyear(key, y)
+                keep = not self.lean
+                u = self._uyear_or_previous(key, y, keep) if fallback else self._uyear(key, y, keep)
                 if u is None:
                     continue
                 ri, rok = _positions(u[0], sessions)

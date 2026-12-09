@@ -242,8 +242,9 @@ class SearchSnapshot:
             raise MissingFields(expr, missing)
 
     def simulate(self, expr: str, settings: SimSettings | None = None,
-                 universe_override: str | None = None) -> SimResult:
+                 universe_override: str | None = None, *, keep_weights: bool = True) -> SimResult:
         """Simulate ``expr`` under ``settings`` (default ``self.settings()``: the selection window).
+        ``keep_weights=False``: the result's ``weights`` hold only its dates (``alphalab.sim.engine.simulate``).
 
         The dates must lie inside the selection window or inside the holdout (one without problems), the universe
         must be the snapshot's and ``universe_override`` one of its sub-universes; then ``check`` for that window.
@@ -264,7 +265,8 @@ class SearchSnapshot:
         if window is self.holdout and self.holdout_problems:
             raise SnapshotError(f"the holdout cannot be run: {'; '.join(self.holdout_problems)}")
         self.check(expr, window.name)
-        return simulate(expr, s, self.store, self.conventions, universe_override, read_until=window.bound)
+        return simulate(expr, s, self.store, self.conventions, universe_override, read_until=window.bound,
+                        keep_weights=keep_weights)
 
 
 def _windows(store: FeatureStore, conv: Conventions, returns_unreadable: str | None = None
@@ -453,6 +455,7 @@ def load_snapshot(
         raise SnapshotError(f"universes {', '.join(names)} {where}: {SEARCH_UNIVERSE} must come first, as every "
                             f"window takes its securities from it")
     store = FeatureStore.from_env() if store is None else store.snapshot_view()
+    store.lean = True  # its own store, read for the same windows run after run: cache those, not their sources
     conv = Conventions.load() if conventions is None else conventions
     if conv.price_adjustment != "raw":
         raise SnapshotError(f"price_adjustment must be 'raw', got {conv.price_adjustment!r}: back-adjusted levels are "
