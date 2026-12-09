@@ -14,6 +14,7 @@ from botocore.exceptions import ClientError
 from hypothesis import HealthCheck, assume, given, settings
 from hypothesis import strategies as st
 
+from alphalab.lake import client as lake_client
 from alphalab.lake.client import InputChanged, KeyInfo, LakeClient, LakeMirrorIncomplete, LakeWriteError, mirror_etag
 from alphalab.sim.store import FeatureStore
 from tests.unit.sim.conftest import FakeLake
@@ -259,6 +260,21 @@ def test_sidecar_directory_does_not_turn_a_local_file_into_a_copy(operation, nam
         assert local.read_bytes() == b"local" and not nested.exists()
 
 
+def _link_directory(link: Path, target: Path, kind: str) -> None:
+    if kind == "junction":
+        if os.name != "nt":
+            pytest.skip("Windows junctions")
+        result = subprocess.run(["cmd.exe", "/d", "/c", "mklink", "/J", str(link), str(target)],
+                                capture_output=True)
+        if result.returncode:
+            pytest.skip("Cannot create a temporary directory junction")
+    else:
+        try:
+            link.symlink_to(target, target_is_directory=True)
+        except (NotImplementedError, OSError):
+            pytest.skip("Cannot create a temporary directory symlink")
+
+
 @pytest.mark.parametrize("operation", ("mirror", "evict", "prune", "mirror_prefix", "evict_prefix", "evict_mirrored"))
 @pytest.mark.parametrize("link_kind", ("symlink", "junction"))
 @settings(max_examples=8, deadline=None)
@@ -272,18 +288,7 @@ def test_cleanup_stays_in_real_mirror_directories(operation, link_kind, parent, 
         peer_key = parent + "linked-sibling/keep.parquet"
         peer = _put(root, peer_key)
         link = root / (parent + "linked")
-        if link_kind == "junction":
-            if os.name != "nt":
-                pytest.skip("Windows junctions")
-            result = subprocess.run(["cmd.exe", "/d", "/c", "mklink", "/J", str(link), str(unrelated)],
-                                    capture_output=True)
-            if result.returncode:
-                pytest.skip("Cannot create a temporary directory junction")
-        else:
-            try:
-                link.symlink_to(unrelated, target_is_directory=True)
-            except (NotImplementedError, OSError):
-                pytest.skip("Cannot create a temporary directory symlink")
+        _link_directory(link, unrelated, link_kind)
         lake = FakeLake(root, {})
         unlink = Path.unlink
 
@@ -316,6 +321,62 @@ def test_cleanup_stays_in_real_mirror_directories(operation, link_kind, parent, 
             assert (peer.read_bytes(), mirror_etag(peer)) == (payload, "new")
         else:
             assert not peer.exists()
+
+
+@pytest.mark.parametrize("phase", ("listing", "staging", "publication"))
+@pytest.mark.parametrize("link_kind", ("symlink", "junction"))
+@settings(max_examples=6, deadline=None)
+@given(inside=st.booleans(), payload=st.binary(min_size=1, max_size=6))
+def test_download_refuses_linked_destinations_without_stopping_siblings(phase, link_kind, inside, payload):
+    with tempfile.TemporaryDirectory() as tmp, pytest.MonkeyPatch.context() as patch:
+        root = Path(tmp) / "lake"
+        unrelated = (root if inside else Path(tmp)) / "independent"
+        target = _put(unrelated, "copy.parquet", b"independent")
+        key, peer = "data/linked/copy.parquet", "data/linked-sibling/copy.parquet"
+        lake = FakeLake(root, {key: (b"replacement", "replacement"), peer: (payload, "new")})
+        dest = root / key
+        dest.parent.parent.mkdir(parents=True)
+        tempfile_open, write_etag = lake_client.NamedTemporaryFile, lake_client._write_etag
+        get_object, publish = lake._s3.get_object, lake._publish_download
+
+        def link_now():
+            if dest.parent.exists():
+                dest.parent.rename(root / "detached")
+            _link_directory(dest.parent, unrelated, link_kind)
+
+        def get_then_link(**kwargs):
+            result = get_object(**kwargs)
+            if kwargs["Key"] == key:
+                link_now()
+            return result
+
+        def link_then_publish(part, path, etag):
+            if path == dest:
+                link_now()
+            publish(part, path, etag)
+
+        def stage(*args, **kwargs):
+            assert Path(kwargs["dir"]).resolve() != unrelated.resolve(), "staged through a linked directory"
+            return tempfile_open(*args, **kwargs)
+
+        def write(path, record):
+            assert path.resolve() != target.resolve(), "published through a linked directory"
+            return write_etag(path, record)
+
+        if phase == "listing":
+            link_now()
+        elif phase == "staging":
+            patch.setattr(lake._s3, "get_object", get_then_link)
+        else:
+            patch.setattr(lake, "_publish_download", link_then_publish)
+        patch.setattr(lake_client, "NamedTemporaryFile", stage)
+        patch.setattr(lake_client, "_write_etag", write)
+        with pytest.raises(LakeMirrorIncomplete) as err:
+            lake.mirror("data/linked")
+        assert key in err.value.failed
+        assert (target.read_bytes(), mirror_etag(target)) == (b"independent", "e")
+        assert ((root / peer).read_bytes(), mirror_etag(root / peer)) == (payload, "new")
+        assert not list(root.rglob("*.part"))
 
 
 @settings(max_examples=24, deadline=None)

@@ -22,7 +22,7 @@ import shutil
 from contextlib import closing, suppress
 from dataclasses import dataclass
 from pathlib import Path
-from stat import S_ISDIR, S_ISREG
+from stat import IO_REPARSE_TAG_MOUNT_POINT, S_ISDIR, S_ISLNK, S_ISREG
 from tempfile import NamedTemporaryFile
 from uuid import uuid4
 
@@ -30,6 +30,8 @@ import boto3
 from botocore.exceptions import ClientError
 from dotenv import load_dotenv
 from filelock import FileLock
+
+from alphalab.utils.private import refuse_inside_git
 
 DEFAULT_BUCKET = "qr-data-2026"
 DEFAULT_PROFILE = "hetzner-fsn1"
@@ -46,9 +48,16 @@ def _sidecar(path: Path) -> Path:
     return path.with_name(path.name + ".etag")
 
 
+def check_mirror_destinations(*paths: Path) -> None:
+    """Check local data and its sidecars before writing either of them."""
+    refuse_inside_git((dest for path in paths for dest in (path, _sidecar(path))), "the lake mirror")
+
+
 def clear_etag(path: Path) -> None:
     """Drop the ETag sidecar of mirror file ``path`` (call before rewriting it locally)."""
-    _sidecar(Path(path)).unlink(missing_ok=True)
+    sidecar = _sidecar(Path(path))
+    refuse_inside_git([sidecar], "the lake mirror")
+    sidecar.unlink(missing_ok=True)
 
 
 class InputChanged(RuntimeError):
@@ -91,6 +100,7 @@ def mirror_etag(path: Path) -> str | None:
 
 def _write_etag(path: Path, etag: bytes) -> None:
     """Atomically replace the sidecar so readers see one complete tag or the pending marker."""
+    check_mirror_destinations(path)
     part = None
     try:
         with NamedTemporaryFile(dir=path.parent, suffix=".part", delete=False) as out:
@@ -176,7 +186,9 @@ class LakeClient:
         return out
 
     def _mirror_lock(self) -> FileLock:
-        return FileLock(self.mirror_root / _LOCK_NAME)
+        path = self.mirror_root / _LOCK_NAME
+        refuse_inside_git([self.mirror_root, path], "the lake mirror")
+        return FileLock(path)
 
     def _entries(self, directory: Path, failed: dict[str, OSError]) -> list[os.DirEntry]:
         try:
@@ -233,6 +245,7 @@ class LakeClient:
         original = path.stat(follow_symlinks=False)
         if not S_ISREG(original.st_mode):
             return None
+        check_mirror_destinations(path)
         # Clear the trusted ETag before the filename becomes available for reuse.
         _sidecar(path).unlink()
         try:
@@ -367,6 +380,23 @@ class LakeClient:
             raise ValueError(f"key escapes mirror root: {key!r}")
         return self.mirror_root / key_path
 
+    def _download_path(self, key: str) -> Path:
+        """A download must use real path entries so each key owns its data and ETag."""
+        key_path = self._relative_key_path(key)
+        root = self.mirror_root.resolve()
+        path = root
+        for component in key_path.parts:
+            path /= component
+            try:
+                entry = path.lstat()
+            except (FileNotFoundError, NotADirectoryError):
+                break
+            if S_ISLNK(entry.st_mode) or getattr(entry, "st_reparse_tag", None) == IO_REPARSE_TAG_MOUNT_POINT:
+                raise OSError(f"mirror destination uses a symlink or junction: {path}")
+        if not (root / key_path).resolve().is_relative_to(root):
+            raise OSError(f"key escapes mirror root: {key!r}")
+        return self.mirror_root / key_path
+
     def _case_alias(self, key: str, names: dict[Path, list[str]]) -> str | None:
         """The mirror path (as a key) that ``key`` reaches through an existing folder or file named with other
         letter case, which a case-insensitive file system resolves to; None when every existing part of its path
@@ -431,21 +461,27 @@ class LakeClient:
         recorded in ``mirrored``, so ``evict_mirrored`` never deletes what it would have reached (another prefix's
         copies). A copy whose ETag sidecar is not text is downloaded again. Local I/O errors are reported by key in
         ``LakeMirrorIncomplete`` after the remaining keys have been handled."""
-        self._relative_key_path(prefix)
+        location = self.mirror_root / self._relative_key_path(prefix)
+        refuse_inside_git([self.mirror_root, location, self.mirror_root / _LOCK_NAME], "the lake mirror")
+        listed = self.list_keys(prefix)
+        held = {info.key for info in listed}
         failed = {}
+        accepted = []
+        for info in listed:
+            if info.key.endswith(suffixes):
+                path = self.mirror_root / self._relative_key_path(info.key)
+                try:
+                    check_mirror_destinations(path)
+                except OSError as e:
+                    failed[info.key] = e
+                else:
+                    accepted.append(info)
         downloads = []
         with self._mirror_lock():
-            listed = self.list_keys(prefix)
-            held = {info.key for info in listed}
             wanted = []
-            for info in listed:
-                if not info.key.endswith(suffixes):
-                    continue
-                self._relative_key_path(info.key)
+            for info in accepted:
                 try:
-                    wanted.append((info, self.local_path(info.key)))
-                except ValueError as e:
-                    failed[info.key] = OSError(str(e))
+                    wanted.append((info, self._download_path(info.key)))
                 except OSError as e:
                     failed[info.key] = e
             self._check_case([info.key for info, _ in wanted], failed)  # before any change
@@ -495,32 +531,45 @@ class LakeClient:
         part = None
         try:
             with closing(obj["Body"]) as body:
-                dest.parent.mkdir(parents=True, exist_ok=True)
-                with NamedTemporaryFile(dir=dest.parent, suffix=".part", delete=False) as out:
+                self._download_path(info.key)
+                staging = self.mirror_root.resolve()
+                refuse_inside_git([staging], "the lake mirror")
+                # Keep the temporary file independent of any rename of the destination directory.
+                with NamedTemporaryFile(dir=staging, suffix=".part", delete=False) as out:
                     part = Path(out.name)
                     shutil.copyfileobj(body, out)
             self._publish_download(part, dest, info.etag)
         finally:
-            if part is not None:
+            if part is not None and part.parent == self.mirror_root.resolve():
                 part.unlink(missing_ok=True)
 
     def _publish_download(self, part: Path, dest: Path, etag: str) -> None:
         # Downloads can run in parallel. Serialize publication across clients sharing this mirror.
         with self._mirror_lock():
-            self._check_case([dest.relative_to(self.mirror_root).as_posix()])
+            if part.parent != self.mirror_root.resolve():
+                raise OSError("mirror root changed before publication")
+            key = dest.relative_to(self.mirror_root).as_posix()
+            self._download_path(key)
+            self._check_case([key])
+            check_mirror_destinations(dest)
+            dest.parent.mkdir(parents=True, exist_ok=True)
+            self._download_path(key)
             previous = _read_etag(dest)
             # If interrupted before replacing untracked bytes, no later cache cleanup may discard them.
             had_local_data = previous == _PENDING_ETAG or (previous is None and dest.is_file())
             pending = _PENDING_ETAG if had_local_data else _PENDING_COPY
             _write_etag(dest, pending)
             try:
+                self._download_path(key)
                 part.replace(dest)
             except OSError:
+                self._download_path(key)
                 if previous is None:
                     clear_etag(dest)
                 else:
                     _write_etag(dest, previous)
                 raise
+            self._download_path(key)
             _write_etag(dest, f"{etag}\n{uuid4().hex}".encode())
 
     @staticmethod
@@ -534,23 +583,30 @@ class LakeClient:
 
     def _record_etag(self, key: str) -> None:
         """Write the uploaded object's ETag (head_object) to the mirror file's sidecar."""
+        path = self.local_path(key)
+        check_mirror_destinations(path)
         etag = self._s3.head_object(Bucket=self.bucket, Key=key)["ETag"].strip('"')
-        _sidecar(self.local_path(key)).write_text(etag)
+        _sidecar(path).write_text(etag)
 
     def put_file(self, local: Path, key: str) -> None:
         """Upload ``local`` to ``key``. When ``local`` is the mirror path of ``key``, record the new ETag in its
         sidecar, so the next ``mirror`` does not download the file back."""
         self._check_writable(key)
+        mirror = Path(local).resolve() == self.local_path(key).resolve()
+        if mirror:
+            check_mirror_destinations(self.mirror_root / key)
         self._s3.upload_file(str(local), self.bucket, key)
-        if Path(local).resolve() == self.local_path(key).resolve():
+        if mirror:
             self._record_etag(key)
 
     def put_bytes(self, data: bytes, key: str) -> None:
         """Upload ``data`` to ``key``. A mirror file of ``key`` holding exactly ``data`` gets the new ETag in its
         sidecar; one holding anything else loses its (now stale) sidecar."""
         self._check_writable(key)
-        self._s3.put_object(Bucket=self.bucket, Key=key, Body=data)
         mirror = self.local_path(key)
+        if mirror.is_file():
+            check_mirror_destinations(mirror)
+        self._s3.put_object(Bucket=self.bucket, Key=key, Body=data)
         if not mirror.is_file():
             return
         if mirror.read_bytes() == data:

@@ -27,7 +27,8 @@ from pathlib import Path
 import polars as pl
 
 from alphalab.build.master import FAR_FUTURE, _git_commit, symbol_expr
-from alphalab.lake.client import LakeClient, clear_etag
+from alphalab.lake.client import LakeClient, check_mirror_destinations, clear_etag
+from alphalab.utils.private import refuse_inside_git
 
 log = logging.getLogger(__name__)
 
@@ -223,6 +224,9 @@ def build_equity_daily(
 ) -> list[Path]:
     """Build the yearly panels locally, then upload all of them (never a half-updated prefix)."""
     out_root = Path(out_root) if out_root is not None else client.local_path(UPLOAD_PREFIX.rstrip("/"))
+    check_mirror_destinations(*(out_root / f"year={year}.{suffix}"
+                                for year in years for suffix in ("parquet", "meta.json")))
+    refuse_inside_git([out_root], "the equity panel")
     out_root.mkdir(parents=True, exist_ok=True)
     master_dir = Path(client.mirror(MASTER_PREFIX))
     id_map = pl.read_parquet(master_dir / "id_map.parquet")

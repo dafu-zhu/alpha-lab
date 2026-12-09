@@ -59,7 +59,8 @@ import polars as pl
 
 from alphalab.build.equity_daily import _permno_sec
 from alphalab.build.master import FAR_FUTURE, UTC_US, _git_commit, avail_at
-from alphalab.lake.client import LakeClient, clear_etag
+from alphalab.lake.client import LakeClient, check_mirror_destinations, clear_etag
+from alphalab.utils.private import refuse_inside_git
 
 log = logging.getLogger(__name__)
 
@@ -361,6 +362,7 @@ def _write_years(frames: dict[str, tuple[pl.DataFrame, dict]], client: LakeClien
     for name, (df, info) in frames.items():
         prefix = f"{UPLOAD_PREFIX}{name}/"
         out_dir = client.local_path(prefix.rstrip("/"))
+        refuse_inside_git([out_dir], "the lake mirror")
         out_dir.mkdir(parents=True, exist_ok=True)
         for year in years:
             part = df.filter(pl.col("date").dt.year() == year)
@@ -368,6 +370,7 @@ def _write_years(frames: dict[str, tuple[pl.DataFrame, dict]], client: LakeClien
                 continue
             path = out_dir / f"year={year}.parquet"
             meta = out_dir / f"year={year}.meta.json"
+            check_mirror_destinations(path, meta)
             clear_etag(path), clear_etag(meta)  # rewritten locally: the mirrored ETags no longer describe them
             part.write_parquet(path)
             stats = {"year": year, "rows": part.height, "sessions": part["date"].n_unique()}

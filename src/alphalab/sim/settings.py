@@ -93,9 +93,12 @@ class Conventions:
             d["universe_rule"] = UniverseRule(**u)
         return cls(**d)
 
-    def dump(self, path: str | Path) -> None:
+    def to_yaml(self) -> str:
         d = asdict(self)
         d["excluded_windows"] = [list(w) for w in self.excluded_windows]
         d["universe_rule"]["eligible_subtypes"] = sorted(self.universe_rule.eligible_subtypes)
         d["universe_rule"]["size_buffers"] = [[int(k), float(b)] for k, b in self.universe_rule.size_buffers]
-        Path(path).write_text(yaml.safe_dump(d, sort_keys=False), encoding="utf-8")
+        return yaml.safe_dump(d, sort_keys=False)
+
+    def dump(self, path: str | Path) -> None:
+        Path(path).write_text(self.to_yaml(), encoding="utf-8")

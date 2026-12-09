@@ -16,6 +16,7 @@ from pathlib import Path
 import polars as pl
 
 from alphalab.fields.field_map import FieldSpec, dump_field_map, load_field_map
+from alphalab.utils.private import refuse_inside_git
 
 REPLICATED_CORR = 0.95
 APPROXIMATED_CORR = 0.80
@@ -164,10 +165,10 @@ def combine_manifests(manifests: Sequence[pl.DataFrame]) -> pl.DataFrame:
     return df.filter(~pl.col("id").is_in(sorted(gone)))
 
 
-def probe_sheet(manifest: pl.DataFrame, name: str = "batch6") -> str:
+def probe_sheet(manifest: pl.DataFrame, name: str = "batch6", *, manifest_path: Path | None = None) -> str:
     n = manifest.height
     lines = [f"# BRAIN calibration {name.replace('batch', 'batch ')} ({n} simulations)", "",
-             "Local only (this folder is git-ignored). Simulate each row; do not submit. "
+             "Keep this batch private. Simulate each row; do not submit. "
              "No screenshots or renaming needed.", "",
              "**Default settings** (same as batches 1-5): Region USA · Universe TOP3000 · Delay 1 · Decay 0 · "
              "Neutralization Market · Truncation 0.08 · Pasteurization On · NaN handling Off · Unit handling "
@@ -182,8 +183,9 @@ def probe_sheet(manifest: pl.DataFrame, name: str = "batch6") -> str:
                   "|---|---|---|---|"]
         lines += [f"| [ ] | {r['id']} | `{r['expression']}` | default |" for r in sub.iter_rows(named=True)]
         lines.append("")
+    manifest_path = manifest_path or Path("configs/brain_calibration") / f"{name}.csv"
     lines += [f'When all rounds are done, say "{name} done" (and list any skipped IDs). I pull the results '
-              f"read-only with\n`scripts/brain_pnl.py --manifest configs/brain_calibration/{name}.csv`.", ""]
+              f'read-only with\n`scripts/brain_pnl.py --manifest "{manifest_path}" --out "{manifest_path.parent}"`.', ""]
     return "\n".join(lines)
 
 
@@ -316,9 +318,11 @@ def final_statuses(specs: dict[str, FieldSpec], scores: dict[str, str]) -> dict[
 def score_batch(manifest: pl.DataFrame, brain: Mapping, fit: Callable, field_map_path: Path,
                 report_path: Path, gap_dropped: Collection[str] = (), final: bool = False) -> int:
     """``alab fields score``: fit every probe BRAIN returned (``fit(brain_alpha) -> AlphaFit``), write the per-probe
-    report (``report_path``, git-ignored: it carries correlations) and, when at least one field was scored, the
+    report (``report_path``, outside Git because it carries correlations) and, when at least one field was scored, the
     statuses into ``field_map_path``. Returns the exit code: 1, with the YAML untouched, when no field was scored.
     ``final``: the fix round is over, so a still-failing family becomes ``brain_only`` (``final_statuses``)."""
+    refuse_inside_git([report_path], "the field scores",
+                      ". Set ALPHALAB_CALIB_DIR to a private folder outside the checkout.")
     fits = [fit(brain[pid]) for pid in manifest["id"] if pid in brain]
     scores = score_families(load_field_map(field_map_path), fits, manifest)
     notes = probe_notes(fits, manifest, brain, gap_dropped)
