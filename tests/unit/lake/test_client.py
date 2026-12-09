@@ -11,7 +11,7 @@ from unittest.mock import MagicMock
 
 import pytest
 from botocore.exceptions import ClientError
-from hypothesis import HealthCheck, given, settings
+from hypothesis import HealthCheck, assume, given, settings
 from hypothesis import strategies as st
 
 from alphalab.lake.client import InputChanged, KeyInfo, LakeClient, LakeMirrorIncomplete, LakeWriteError, mirror_etag
@@ -259,16 +259,18 @@ def test_sidecar_directory_does_not_turn_a_local_file_into_a_copy(operation, nam
         assert local.read_bytes() == b"local" and not nested.exists()
 
 
-@pytest.mark.parametrize("operation", ("mirror", "evict", "prune"))
+@pytest.mark.parametrize("operation", ("mirror", "evict", "prune", "mirror_prefix", "evict_prefix", "evict_mirrored"))
 @pytest.mark.parametrize("link_kind", ("symlink", "junction"))
-@settings(max_examples=4, deadline=None)
-@given(parent=st.sampled_from(("", "data/", "data/nested/")), payload=st.binary(min_size=1, max_size=6))
-def test_cleanup_stays_in_real_mirror_directories(operation, link_kind, parent, payload):
+@settings(max_examples=8, deadline=None)
+@given(parent=st.sampled_from(("", "data/", "data/nested/")), payload=st.binary(min_size=1, max_size=6),
+       listed=st.booleans())
+def test_cleanup_stays_in_real_mirror_directories(operation, link_kind, parent, payload, listed):
     with tempfile.TemporaryDirectory() as tmp, pytest.MonkeyPatch.context() as patch:
         root = Path(tmp) / "lake"
         unrelated = Path(tmp) / "unrelated"
         outside = _put(unrelated, "copy.parquet", payload)
-        peer = _put(root, parent + "keep.parquet")
+        peer_key = parent + "linked-sibling/keep.parquet"
+        peer = _put(root, peer_key)
         link = root / (parent + "linked")
         if link_kind == "junction":
             if os.name != "nt":
@@ -294,15 +296,31 @@ def test_cleanup_stays_in_real_mirror_directories(operation, link_kind, parent, 
             lake.mirror(parent)
         elif operation == "evict":
             lake.evict(parent)
-        else:
+        elif operation == "prune":
             lake.prune(0)
+        elif operation == "mirror_prefix":
+            if listed:
+                lake.remote[peer_key] = (payload, "new")
+                lake.remote[parent + "linked/copy.parquet"] = (b"outside", "refused")
+            with pytest.raises(LakeMirrorIncomplete) as err:
+                lake.mirror(parent + "linked")
+            assert parent + "linked" in err.value.failed
+        elif operation == "evict_prefix":
+            assert lake.evict(parent + "linked") == (1, 1)
+        else:
+            lake.mirrored.add(parent + "linked/")
+            lake.mirrored.add(parent + "linked-sibling/")
+            assert lake.evict_mirrored(under=parent) == (1, 1)
         assert outside.read_bytes() == payload
-        assert not peer.exists()
+        if operation == "mirror_prefix" and listed:
+            assert (peer.read_bytes(), mirror_etag(peer)) == (payload, "new")
+        else:
+            assert not peer.exists()
 
 
-@settings(max_examples=16, deadline=None)
+@settings(max_examples=24, deadline=None)
 @given(operation=st.sampled_from(("mirror", "evict", "prune")),
-       denied=st.sampled_from(("etag", "data", "data_reused")), payload=st.binary(min_size=1, max_size=8))
+       denied=st.sampled_from(("etag", "data", "data_reused", "data_link")), payload=st.binary(min_size=1, max_size=8))
 def test_interrupted_cleanup_keeps_the_file_and_its_provenance(operation, denied, payload):
     with tempfile.TemporaryDirectory() as tmp, pytest.MonkeyPatch.context() as patch:
         root = Path(tmp)
@@ -320,6 +338,13 @@ def test_interrupted_cleanup_keeps_the_file_and_its_provenance(operation, denied
                     local = path.with_suffix(".local")
                     local.write_bytes(b"local")
                     local.replace(path)
+                elif denied == "data_link":
+                    original = path.with_suffix(".original")
+                    path.replace(original)
+                    try:
+                        path.symlink_to(original)
+                    except (NotImplementedError, OSError):
+                        assume(False)
                 raise PermissionError("open in another process")
             return unlink(path_to_unlink, *args, **kwargs)
 
@@ -328,6 +353,13 @@ def test_interrupted_cleanup_keeps_the_file_and_its_provenance(operation, denied
             operations[operation]()
         assert set(err.value.failed) == {key}
         patch.undo()
+        if denied == "data_link":
+            assert path.is_symlink() and mirror_etag(path) is None
+            path.unlink()
+            path.write_bytes(b"local")
+            assert lake.evict(key) == (0, 0)
+            assert path.read_bytes() == b"local"
+            return
         if denied == "data_reused":
             assert (path.read_bytes(), mirror_etag(path)) == (b"local", None)
             assert lake.evict(key) == (0, 0)

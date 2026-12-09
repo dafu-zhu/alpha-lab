@@ -191,12 +191,8 @@ class LakeClient:
 
     def _files(self, prefix: str, failed: dict[str, OSError], *, exact: bool = False) -> list[Path]:
         """Mirror data files whose keys start with ``prefix``, using the exact names on disk as S3 does."""
+        self._relative_key_path(prefix)
         head, _, tail = prefix.rpartition("/")
-        try:
-            self.local_path(prefix)  # refuses a key escaping the mirror root
-        except OSError as e:
-            failed[prefix or "/"] = e
-            return []
         base = self.mirror_root
         for part in head.split("/") if head else ():
             entry = next((e for e in self._entries(base, failed) if e.name == part), None)
@@ -234,7 +230,9 @@ class LakeClient:
         record = _read_etag(path)
         if record in (None, _PENDING_ETAG):
             return None
-        original = path.stat()
+        original = path.stat(follow_symlinks=False)
+        if not S_ISREG(original.st_mode):
+            return None
         # Clear the trusted ETag before the filename becomes available for reuse.
         _sidecar(path).unlink()
         try:
@@ -243,7 +241,8 @@ class LakeClient:
             return None
         except OSError:
             with suppress(FileNotFoundError):
-                if os.path.samestat(original, path.stat()):
+                current = path.stat(follow_symlinks=False)
+                if S_ISREG(current.st_mode) and os.path.samestat(original, current):
                     _write_etag(path, record)
             raise
         return original.st_size
@@ -353,12 +352,20 @@ class LakeClient:
         data = self.get_bytes(key)
         return None if data is None else json.loads(data)
 
+    @staticmethod
+    def _relative_key_path(key: str) -> Path:
+        path = Path(key)
+        if path.anchor or ".." in path.parts:
+            raise ValueError(f"key escapes mirror root: {key!r}")
+        return path
+
     def local_path(self, key: str) -> Path:
+        key_path = self._relative_key_path(key)
         root = self.mirror_root.resolve()
-        path = (root / key).resolve()
+        path = (root / key_path).resolve()
         if not path.is_relative_to(root):
             raise ValueError(f"key escapes mirror root: {key!r}")
-        return self.mirror_root / key
+        return self.mirror_root / key_path
 
     def _case_alias(self, key: str, names: dict[Path, list[str]]) -> str | None:
         """The mirror path (as a key) that ``key`` reaches through an existing folder or file named with other
@@ -424,13 +431,24 @@ class LakeClient:
         recorded in ``mirrored``, so ``evict_mirrored`` never deletes what it would have reached (another prefix's
         copies). A copy whose ETag sidecar is not text is downloaded again. Local I/O errors are reported by key in
         ``LakeMirrorIncomplete`` after the remaining keys have been handled."""
+        self._relative_key_path(prefix)
         failed = {}
         downloads = []
         with self._mirror_lock():
             listed = self.list_keys(prefix)
             held = {info.key for info in listed}
-            wanted = [info for info in listed if info.key.endswith(suffixes)]
-            self._check_case([info.key for info in wanted], failed)  # before any change
+            wanted = []
+            for info in listed:
+                if not info.key.endswith(suffixes):
+                    continue
+                self._relative_key_path(info.key)
+                try:
+                    wanted.append((info, self.local_path(info.key)))
+                except ValueError as e:
+                    failed[info.key] = OSError(str(e))
+                except OSError as e:
+                    failed[info.key] = e
+            self._check_case([info.key for info, _ in wanted], failed)  # before any change
             self.mirrored.add(prefix)
             for path in self._files(prefix, failed):
                 key = path.relative_to(self.mirror_root).as_posix()
@@ -439,13 +457,8 @@ class LakeClient:
                         self._discard_copy(path)
                     except OSError as e:
                         failed[key] = e
-            for info in wanted:
+            for info, dest in wanted:
                 if info.key in failed:
-                    continue
-                try:
-                    dest = self.local_path(info.key)
-                except OSError as e:
-                    failed[info.key] = e
                     continue
                 try:
                     if mirror_etag(dest) == info.etag and dest.stat().st_size == info.size:
@@ -461,9 +474,15 @@ class LakeClient:
                 self._download_listed(info, dest)
             except OSError as e:
                 failed[info.key] = e
+        try:
+            result = self.local_path(prefix)
+        except ValueError as e:
+            failed[prefix] = OSError(str(e))
+        except OSError as e:
+            failed[prefix] = e
         if failed:
             raise LakeMirrorIncomplete(failed)
-        return self.local_path(prefix)
+        return result
 
     def _download_listed(self, info: KeyInfo, dest: Path) -> None:
         try:
