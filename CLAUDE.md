@@ -48,7 +48,11 @@ It applies to every agent (Claude Code, Codex, Antigravity, Cursor), interactive
    as a long job (`systemd-run --user --unit=al-job-<name> -p Nice=10 -p MemoryMax=3G --collect`,
    one compute job at a time; a download, a unit with `wrds` or `theta` in its name, doesn't
    count, so one compute job may run beside it when `ssh server free -m` shows 3.5 GB available);
-   on the PC, work on small samples only. If one of our own rules makes a task wait more than an
+   on the PC, work on small samples only. Tests on the PC run with at most 4 workers (`-n 4`;
+   `-n auto` starts 16 here): agents' `pytest -n 8` and `-n 4` runs beside other jobs froze the
+   PC on Dec 6 and Dec 9. Paperclip caps each process at 8 GB and all agent work at 18 GB, so a
+   `MemoryError` on the PC means the job is too big for it: move it to the server, don't retry
+   it. If one of our own rules makes a task wait more than an
    hour while others wait on it, ask the user with a card (what it waits for, how long, whether
    to relax the rule) instead of stopping with "no action needed". GitHub goes through
    Paperclip's own `gh` and `git` (the Paperclip GitHub connection): in bash just run them; in
@@ -263,7 +267,7 @@ uv run pytest --cov=src/alphalab     # All tests with coverage
 uv run pytest -m unit               # Unit tests only (fast)
 uv run pytest -m integration        # Integration tests only
 uv run pytest tests/unit/collection/test_fundamental.py  # Single file
-uv run pytest -n auto               # Parallel execution
+uv run pytest -n 4                  # Parallel: at most 4 workers on the PC (rule 8)
 ```
 
 ### Data Operations
