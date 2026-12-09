@@ -37,7 +37,7 @@ expressions and settings) and any traceback go, redacted, only to the private lo
 (``LOG``); the job's log gets this command's own lines.
 
 **Publication.** ``running`` at ``publish``; then the report, ``report-<attempt>-<id>.json`` and ``.md``
-(``<attempt>``: the start of the attempt's id, ``<id>``: of the JSON's sha256), each read back and compared; then
+(``<attempt>``: the full attempt id, ``<id>``: the start of the JSON's sha256), each read back and compared; then
 ``complete`` with the key, size and sha256 of both. So a complete status always names a whole report, wherever an
 attempt dies. Each status revision also gets its own page, ``status-r<revision>-<attempt>-<id>.md``, written before
 ``status.json`` names it. ``read_date`` trusts a status only when it is a well-formed record of the date, its page only
@@ -118,7 +118,7 @@ _MARKS = frozenset(" .,:'\"()!?%&–—‘’“”")
 _HYPHEN = re.compile(r"(?<=[^\W_])-(?=[^\W_])")
 # what plain words never hold even so: a call, a bare host name (example.invalid), an operator made of marks (&&, a ? b
 # : c), a settings line (Decay: 4)
-_NOT_WORDS = re.compile(r"[^\W\d_][\w.]*\(|[^\W_]{2,}\.[^\W\d_]{2,}|&&|\?[^?]*:|"
+_NOT_WORDS = re.compile(r"[^\W\d_][\w.]*\(|[^\W_]\.[^\W\d_]{2,}|&&|\?[^?]*:|"
                         r"\b(?:region|universe|delay|decay|neutrali[sz]ation|truncation|pasteuri[sz]ation|nan\s*handling|unit\s*handling|language|instrument\s*type|"
                         r"test\s*period|visuali[sz]ation|max\s*trade)\s*:", re.I)
 
@@ -193,17 +193,17 @@ def _digest(data: bytes) -> dict:
 
 def report_keys(base: str, attempt_id: str, js: bytes) -> tuple[str, str]:
     """The keys of an attempt's report under the dated prefix ``base``: ``report-<attempt>-<id>.json`` and ``.md``,
-    ``<attempt>`` the start of the attempt's id and ``<id>`` of the JSON's sha256. Only that attempt writes them, and
+    ``<attempt>`` the full attempt id and ``<id>`` the start of the JSON's sha256. Only that attempt writes them, and
     only with those bytes, so no other attempt's upload (identical bytes or not, landing whole or not) can change
     them."""
-    name = f"{base}report-{attempt_id[:12]}-{hashlib.sha256(js).hexdigest()[:16]}"
+    name = f"{base}report-{attempt_id}-{hashlib.sha256(js).hexdigest()[:16]}"
     return f"{name}.json", f"{name}.md"
 
 
 def page_key(base: str, revision: int, attempt_id: str, page: bytes) -> str:
     """The key of a status revision's page under ``base``: ``status-r<revision>-<attempt>-<id>.md`` (as
     ``report_keys``)."""
-    return f"{base}status-r{revision}-{attempt_id[:12]}-{hashlib.sha256(page).hexdigest()[:16]}.md"
+    return f"{base}status-r{revision}-{attempt_id}-{hashlib.sha256(page).hexdigest()[:16]}.md"
 
 
 def locks_dir() -> Path:
@@ -290,8 +290,8 @@ def _private(s: Mapping[str, Any]) -> list[str]:
     d, h = s.get("detail") or {}, s.get("held_out") or {}
     settings = d.get("settings") if isinstance(d.get("settings"), Mapping) else {}
     ui = d.get("settings_ui") if isinstance(d.get("settings_ui"), str) else ""
-    return [str(d.get("expression") or ""), *ui.splitlines(), *(v for v in settings.values() if isinstance(v, str)),
-            str(h.get("coverage") or "")]
+    return [str(d.get("expression") or ""), *ui.splitlines(),
+            *(str(v) for v in settings.values() if isinstance(v, (str, int, float))), str(h.get("coverage") or "")]
 
 
 def summarize(rep: Mapping[str, Any]) -> dict:
@@ -349,13 +349,17 @@ def _json_number(x: Any) -> Any:
 
 
 def _is_time(x: Any) -> bool:
-    """Whether ``x`` is an ISO-8601 time with its offset."""
+    """Whether ``x`` is an ISO-8601 time whose offset allows rendering in both UTC and Central time."""
     if not isinstance(x, str):
         return False
     try:
-        return datetime.fromisoformat(x).tzinfo is not None
-    except ValueError:
+        t = datetime.fromisoformat(x)
+        if t.tzinfo is None:
+            return False
+        t.astimezone(timezone.utc).astimezone(TIMEZONE)
+    except (ValueError, OverflowError):
         return False
+    return True
 
 
 def check_report(rep: Mapping[str, Any], state: RunState, markdown: str | None = None) -> None:
@@ -533,6 +537,10 @@ def _status_problem(s: Any, run_date: date, base: str) -> str:
     first field that is not (its name only, never its value)."""
     if not isinstance(s, dict):
         return "not a record"
+    try:
+        json.dumps(s, ensure_ascii=False).encode("utf-8")
+    except UnicodeEncodeError:
+        return "text is not valid UTF-8"
     complete = s.get("state") == "complete"
     rules: list[tuple[str, Callable[[], bool]]] = [
         ("format", lambda: type(s.get("format")) is int and s["format"] == FORMAT),

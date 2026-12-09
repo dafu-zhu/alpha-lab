@@ -31,6 +31,7 @@ from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 from types import SimpleNamespace
 from urllib.parse import quote
+from uuid import UUID, uuid4
 
 import pytest
 from filelock import FileLock
@@ -143,7 +144,7 @@ class Bucket:
 def _plain(key: str) -> str:
     """A key's last part without its attempt and content ids: report-<attempt>-<id>.json -> report.json,
     status-r3-<attempt>-<id>.md -> status-r3.md."""
-    return re.sub(r"-[0-9a-f]{12}-[0-9a-f]{16}(?=\.(?:json|md)$)", "", key.rsplit("/", 1)[-1])
+    return re.sub(r"-[0-9a-f]{32}-[0-9a-f]{16}(?=\.(?:json|md)$)", "", key.rsplit("/", 1)[-1])
 
 
 def parse(*argv: str):
@@ -287,7 +288,7 @@ def published(ns, day: date = DAY) -> dict:
     folder = ns.runs / pub.status["run_id"]  # the very files the report command wrote beside the records
     assert js == (folder / "report.json").read_bytes() and md == (folder / "report.md").read_bytes()
     base = nightly.date_prefix(day, nightly.PREFIX)
-    assert pub.status["report"]["json"]["key"] == (f"{base}report-{pub.status['attempt_id'][:12]}-"
+    assert pub.status["report"]["json"]["key"] == (f"{base}report-{pub.status['attempt_id']}-"
                                                    f"{nightly._digest(js)['sha256'][:16]}.json")
     assert pub.page == pub.status["page"]["key"] and _plain(pub.page) == f"status-r{pub.status['revision']}.md"
     assert ns.bucket.objects[pub.page].decode("utf-8") == nightly.render_status(pub.status)
@@ -980,8 +981,9 @@ WRITTEN = "2027-01-12T07:00:00+00:00"  # both writers' reports written "in the s
 def test_two_writers_for_one_date_never_leave_a_complete_status_naming_other_bytes(base, screened, draws, at,
                                                                                     elsewhere, fault, a_fault):
     """Writer A and writer B: attempts for the same date and run from two runs roots whose reports come out byte for
-    byte the same, each perhaps failing, interrupted, killed or stored wrong (other bytes, values or types, cut short)
-    at one of its puts. B runs in full just before A's ``at``-th bucket operation (after A, when A has fewer). On one
+    byte the same and whose full attempt ids differ despite sharing a prefix. Either may fail, be interrupted,
+    be killed or store wrong bytes at a put. B runs in full just before A's ``at``-th bucket operation (after A when A
+    has fewer). On one
     machine, B is refused while A runs, and writes nothing. On two (no lock in common): after every put, a complete
     status as written names a report that matches it; a writer that exits 0 leaves the date complete as it returns; a
     writer that looks at the date after the other replaced its status writes no record over it; the date before is
@@ -1006,6 +1008,10 @@ def test_two_writers_for_one_date_never_leave_a_complete_status_naming_other_byt
         assert _run(args(runs, old), bucket, locks=here) == 0
         older = dict(bucket.objects)
         bucket.check = lambda: _complete_names_its_report(bucket, DAY)
+        first = uuid4()
+        second = UUID(int=first.int ^ 1)  # distinct UUID4s with all but one bit in common
+        ids = iter((first, second))
+        mp.setattr(nightly, "uuid", SimpleNamespace(uuid4=lambda: next(ids, None) or uuid4()))
         b: dict = {}
 
         def writer_b() -> None:
@@ -1046,6 +1052,8 @@ def test_two_writers_for_one_date_never_leave_a_complete_status_naming_other_byt
         reports = [r / RUN_ID / nightly.REPORT_JSON for r in (runs, runs_b)]
         if all(r.is_file() for r in reports):  # the case of the review: the same bytes from both writers
             assert reports[0].read_bytes() == reports[1].read_bytes()
+        dest = nightly.date_prefix(DAY)
+        assert nightly.page_key(dest, 1, first.hex, b"same") != nightly.page_key(dest, 1, second.hex, b"same")
         assert {k: v for k, v in bucket.objects.items() if k in older} == older
         assert nightly.last_complete(bucket, DAY).run_date == old
         code = _run(args(runs), bucket, locks=here)
@@ -1102,6 +1110,7 @@ def test_a_status_with_any_value_or_type_corrupted_never_breaks_a_reader(dates_p
     pub = nightly.read_date(bucket, target)
     for day in (OLD, MID, DAY, NEXT, NEXT + timedelta(days=1)):
         rec = nightly.brief(bucket, day, now=t.now)
+        json.dumps(rec, ensure_ascii=False).encode("utf-8")
         private(rec, bucket=bucket)
         assert rec["state"] in ("complete", "running", "stopped", "failed", "missing")
         want = max((d for d in (OLD, MID) if d < day and (d != target or pub.complete)), default=None)
@@ -1120,6 +1129,36 @@ def test_a_status_with_any_value_or_type_corrupted_never_breaks_a_reader(dates_p
         assert _last_signed(bucket) == pub.page == pub.status["page"]["key"]
         assert bucket.objects[pub.page].decode("utf-8") == nightly.render_status(pub.status)
         assert rec["revision"] == pub.status["revision"] and f"revision {rec['revision']}" in rec["link"]["what"]
+
+
+@settings(PROPERTY, max_examples=30)
+@given(change=st.one_of(
+    st.integers(0, 1439).map(lambda n: ("updated_at", f"0001-01-01T00:00:00+{n // 60:02}:{n % 60:02}")),
+    st.integers(1, 1439).map(lambda n: ("updated_at", f"9999-12-31T23:59:59-{n // 60:02}:{n % 60:02}")),
+    st.tuples(st.sampled_from(["reason", "next_action", "detail"]),
+              st.characters(min_codepoint=0xd800, max_codepoint=0xdfff).map(lambda ch: f"Before {ch} after")),
+))
+@example(change=("updated_at", "0001-01-01T00:00:00+00:00"))
+@example(change=("reason", "\ud800"))
+def test_an_unrenderable_status_keeps_the_last_complete_report(dates_published, change):
+    """Timestamps that overflow during rendering and text that cannot be encoded make the status unreadable."""
+    t = dates_published
+    bucket = Bucket()
+    bucket.objects = dict(t.objects)
+    previous, fallback = nightly.read_date(bucket, DAY), nightly.last_complete(bucket, DAY)
+    attempt = nightly.Attempt(bucket, DAY, RUN_ID, nightly.PREFIX, previous, fallback, lambda: t.now)
+    status = attempt.write("running", "search")
+    field, value = change
+    status[field] = value
+    key = nightly.date_prefix(DAY) + nightly.STATUS_JSON
+    bucket.objects[key] = json.dumps(status).encode("utf-8")  # JSON can escape even a lone surrogate
+    pub = nightly.read_date(bucket, DAY)
+    rec = nightly.brief(bucket, DAY, now=t.now)
+    json.dumps(rec, ensure_ascii=False).encode("utf-8")
+    assert pub.status is None and rec["state"] == "missing" and rec["link"] is None
+    assert rec["last_complete"]["run_date"] == MID.isoformat()
+    before = dict(bucket.objects)
+    assert t.run(DAY, bucket) == nightly.EXIT_FAILED and bucket.objects == before
 
 
 def _last_signed(bucket: Bucket) -> str:
@@ -1177,16 +1216,21 @@ def test_an_idea_with_any_private_text_in_it_is_never_carried(words, at, data):
     settings value as written however short (``USA``), a settings line, its coverage reason; nor with arithmetic, a
     ternary, code, markup, a link or a bare host name, an address or a secret."""
     expr, region = data.draw(st.sampled_from(FIELDS), "expression"), data.draw(st.sampled_from(REGIONS), "region")
+    decay = data.draw(st.integers(0, 19), "decay")
+    truncation = data.draw(st.integers(1, 99), "truncation percent") / 100
     pick = {"detail": {"expression": expr,
                        "settings": {"region": region, "universe": "TOP3000", "neutralization": "SUBINDUSTRY",
-                                    "decay": 4, "nanHandling": "ON"},
-                       "settings_ui": f"Region: {region}\nUniverse: TOP3000\nNeutralization: Subindustry\nDecay: 4"},
+                                    "decay": decay, "truncation": truncation, "nanHandling": "ON"},
+                       "settings_ui": f"Region: {region}\nUniverse: TOP3000\nNeutralization: Subindustry\n"
+                                      f"Decay: {decay}\nTruncation: {truncation}"},
             "held_out": {"coverage": "returns has no year file for 2024"}}
     items = nightly._private(pick)
     plain = " ".join(words)
     assert nightly.public_text(plain, items) == plain
     marker = data.draw(st.one_of(MARKERS, st.sampled_from([expr, expr.upper(), expr.capitalize(), region])), "marker")
-    assert nightly.public_text(" ".join([*words[:at], marker, *words[at:]]), items) is None
+    host = data.draw(st.from_regex(r"[a-z0-9](?:[a-z0-9-]{0,10}[a-z0-9])?\.[a-z]{2,8}", fullmatch=True), "host")
+    for fragment in (host, str(decay), str(truncation), marker):
+        assert nightly.public_text(" ".join([*words[:at], fragment, *words[at:]]), items) is None
     assert nightly.public_text(plain + "\n" * 3 + "  ", items) == plain  # on one line
     assert nightly.public_text(None, items) is None and nightly.public_text("", items) is None
 
