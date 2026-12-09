@@ -10,6 +10,12 @@ src_path = Path(__file__).parent.parent / "src"
 sys.path.insert(0, str(src_path))
 
 
+@pytest.fixture(autouse=True)
+def isolate_calibration_directory(tmp_path, monkeypatch):
+    """Keep calibration commands in pytest storage even when a user has configured a folder."""
+    monkeypatch.setenv("ALPHALAB_CALIB_DIR", str(tmp_path / "brain_calibration"))
+
+
 @pytest.fixture
 def sample_ticker():
     """Provide a sample ticker for testing"""

@@ -47,6 +47,7 @@ import yaml
 from alphalab.build.features_pv1 import UPLOAD_PREFIX, write_wide
 from alphalab.build.master import _git_commit
 from alphalab.lake.client import LakeClient
+from alphalab.utils.private import private_temp_base
 
 log = logging.getLogger(__name__)
 
@@ -244,6 +245,7 @@ def _stage_facts(files: list[Path], tags: set[str], out_dir: Path) -> list[Path]
 def build_features_fnd2(client: LakeClient, years: range = DEFAULT_YEARS, fields: set[str] | None = None) -> list[str]:
     """Build the ``configs/fnd2_xbrl.yaml`` fields (optionally only ``fields``) into the local mirror, field by
     field and year by year, uploading every file written to the same key. Returns the ids written."""
+    base = private_temp_base("the fundamentals facts copy", base=client.mirror_root)
     cfg = load_config()
     unknown = sorted(set(fields or ()) - set(cfg))
     if unknown:
@@ -264,7 +266,7 @@ def build_features_fnd2(client: LakeClient, years: range = DEFAULT_YEARS, fields
              "inputs": {"facts": FACTS_PREFIX, "fx": FX_KEY, "id_map": ID_MAP_KEY, "company": COMPANY_PREFIX,
                         "calendar": CALENDAR_KEY}}
     written: dict[str, None] = {}
-    with tempfile.TemporaryDirectory(prefix="fnd2_", dir=client.mirror_root) as tmp:
+    with tempfile.TemporaryDirectory(prefix="fnd2_", dir=base) as tmp:
         staged = _stage_facts(files, {t for r in want.values() for t in r.tags}, Path(tmp))
         log.info("staged %d facts files for %d fields", len(staged), len(want))
         for field, recipe in want.items():

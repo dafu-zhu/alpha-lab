@@ -3,7 +3,10 @@ from __future__ import annotations
 import math
 
 import polars as pl
+import pytest
 import yaml
+from hypothesis import HealthCheck, given, settings as hyp_settings
+from hypothesis import strategies as st
 
 from alphalab.fields.field_map import FieldSpec, dump_field_map, load_field_map
 from alphalab.fields.validate import apply_statuses, probe_manifest, probe_notes, score_batch, score_probes
@@ -190,11 +193,32 @@ def test_score_batch_marks_gap_dropped_probe_unscored(tmp_path, capsys):
     assert "unscored: gap check: 1" in capsys.readouterr().out
 
 
-def test_cli_fields_score_without_a_manifest_exits_1(tmp_path, monkeypatch, capsys):
+@hyp_settings(max_examples=8, suppress_health_check=[HealthCheck.function_scoped_fixture])
+@given(batch_number=st.integers(min_value=1, max_value=999))
+def test_field_commands_use_the_test_calibration_directory(tmp_path, batch_number):
     from alphalab import cli
     from alphalab.sim import calibrate
 
-    monkeypatch.setattr(calibrate, "CALIB_DIR", tmp_path)
+    batch = f"batch{batch_number}"
+    default_dir = tmp_path / batch
+    default_dir.mkdir(exist_ok=True)
+    manifest = default_dir / f"{batch}.csv"
+    contents = b"id,field\nF001,synthetic\n"
+    manifest.write_bytes(contents)
+
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr(calibrate, "CALIB_DIR", default_dir)
+        assert calibrate.calibration_dir() == tmp_path / "brain_calibration"
+        assert cli._run_subcommand(["fields", "score", "--batch", batch]) == 1
+
+    assert list(default_dir.iterdir()) == [manifest]
+    assert manifest.read_bytes() == contents
+
+
+def test_cli_fields_score_without_a_manifest_exits_1(tmp_path, monkeypatch, capsys):
+    monkeypatch.setenv("ALPHALAB_CALIB_DIR", str(tmp_path))
+    from alphalab import cli
+
     assert cli._run_subcommand(["fields", "score"]) == 1
     assert "batch6.csv not found" in capsys.readouterr().out
 
@@ -220,7 +244,7 @@ def test_cli_fields_score_passes_the_trading_calendar(tmp_path, monkeypatch):
         seen["sessions"], seen["strict"] = sessions, strict
         return {}
 
-    monkeypatch.setattr(calibrate, "CALIB_DIR", tmp_path)
+    monkeypatch.setenv("ALPHALAB_CALIB_DIR", str(tmp_path))
     monkeypatch.setattr(calibrate, "load_brain", _load)
     monkeypatch.setattr(store.FeatureStore, "from_env", classmethod(lambda cls: _Store()))
     monkeypatch.setattr(settings.Conventions, "load", classmethod(lambda cls: None))
@@ -286,8 +310,6 @@ def test_manifest_cap_takes_fewer_fields_per_family(tmp_path):
 
 
 def test_manifest_only_listed_fields_with_prefix_and_supersedes(tmp_path):
-    import pytest
-
     from alphalab.fields.validate import probe_manifest as pm
 
     m = pm(_specs(), _catalog(tmp_path), only=["f0", "rs"], prefix="G", supersedes="F001,F002")
@@ -301,8 +323,6 @@ def test_manifest_only_listed_fields_with_prefix_and_supersedes(tmp_path):
 
 
 def test_combine_manifests_drops_superseded_probes():
-    import pytest
-
     from alphalab.fields.validate import combine_manifests
 
     six = pl.DataFrame({"id": ["F1", "F2", "F3"], "field": ["a", "a", "b"]})
@@ -358,7 +378,7 @@ def test_cli_fields_score_reads_several_batches(tmp_path, monkeypatch):
         seen.update(ids=manifest["id"].to_list(), report=report.name, final=final)
         return 0
 
-    monkeypatch.setattr(calibrate, "CALIB_DIR", tmp_path)
+    monkeypatch.setenv("ALPHALAB_CALIB_DIR", str(tmp_path))
     monkeypatch.setattr(calibrate, "load_brain", _load)
     monkeypatch.setattr(store.FeatureStore, "from_env", classmethod(lambda cls: _Store()))
     monkeypatch.setattr(settings.Conventions, "load", classmethod(lambda cls: None))
@@ -401,8 +421,6 @@ def test_a_failing_family_drops_a_stale_passing_status():
 
 
 def test_combine_manifests_rejects_an_unknown_superseded_id():
-    import pytest
-
     from alphalab.fields.validate import combine_manifests
 
     six = pl.DataFrame({"id": ["F001"], "field": ["a"]})
@@ -414,9 +432,8 @@ def test_combine_manifests_rejects_an_unknown_superseded_id():
 def test_cli_fields_probes_never_overwrites_a_batch(tmp_path, monkeypatch, capsys):
     from alphalab import cli
     from alphalab.fields import field_map, validate
-    from alphalab.sim import calibrate
 
-    monkeypatch.setattr(calibrate, "CALIB_DIR", tmp_path / "cal")
+    monkeypatch.setenv("ALPHALAB_CALIB_DIR", str(tmp_path / "cal"))
     (tmp_path / "cal").mkdir()
     monkeypatch.setattr(field_map, "load_field_map", lambda *a, **k: {})
     made = pl.DataFrame({"id": ["G001"], "round": [1], "group": ["g"], "expression": ["rank(x)"], "field": ["x"]})

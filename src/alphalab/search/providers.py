@@ -98,6 +98,7 @@ from alphalab.search.generation import (
     generate_for_run,
 )
 from alphalab.search.run_state import ProviderCall, RunClosed, RunState
+from alphalab.utils.private import private_temp_base
 
 GATE = 0.80  # utilization of a usage window at which the router stops using a provider until the window resets
 CLAUDE = "claude"
@@ -447,7 +448,8 @@ class _CliProvider:
         """Check the login, prepare the call, run ``before_send`` (the router's gate: it raises to stop the call),
         then send the prompt and read the answer."""
         report = self.last_report = CallReport(self.name)
-        with tempfile.TemporaryDirectory(prefix="alphalab-gen-", ignore_cleanup_errors=True) as td:
+        base = private_temp_base("the provider's working files")
+        with tempfile.TemporaryDirectory(dir=base, prefix="alphalab-gen-", ignore_cleanup_errors=True) as td:
             folder = Path(td)
             env = clean_env(self.env)
             self.check_login(folder, env, report)  # before anything is sent

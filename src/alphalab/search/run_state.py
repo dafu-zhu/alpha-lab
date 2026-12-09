@@ -89,7 +89,7 @@ from pathlib import Path
 from typing import Any
 
 from alphalab.sim.settings import Conventions, SimSettings
-from alphalab.utils.private import refuse_inside_git
+from alphalab.utils.private import private_temp_base, refuse_inside_git, sqlite_write_paths
 
 SCHEMA_VERSION = 1
 RUNS_PREFIX = "alphalab/search/runs"  # lake key prefix (and mirror folder) of the run records
@@ -400,8 +400,7 @@ class Trial:
 
 def run_paths(run_dir: Path | str) -> list[Path]:
     """Where a run's records are written: its folder, ``run.db`` and SQLite's side files beside it."""
-    run_dir = Path(run_dir)
-    return [run_dir, *(run_dir / f"run.db{s}" for s in ("", "-journal", "-wal", "-shm"))]
+    return sqlite_write_paths(Path(run_dir) / "run.db")
 
 
 def _refuse_public(run_dir: Path) -> None:
@@ -512,6 +511,7 @@ class RunState:
     # -- storage -----------------------------------------------------------------------------------------------
 
     def _connect(self) -> sqlite3.Connection:
+        refuse_inside_git(sqlite_write_paths(self.path), "the run record")
         c = sqlite3.connect(self.path, isolation_level=None)  # transactions are explicit (_tx)
         c.row_factory = sqlite3.Row
         return c
@@ -1024,9 +1024,9 @@ class RunState:
         """Upload a consistent copy of ``run.db`` to ``alphalab/search/runs/<run_id>/run.db`` in the private bucket
         and return that key."""
         key = f"{RUNS_PREFIX}/{self.config.run_id}/run.db"
-        with tempfile.TemporaryDirectory() as td:
+        with tempfile.TemporaryDirectory(dir=private_temp_base("the run backup")) as td:
             snap = Path(td) / "run.db"
-            with closing(sqlite3.connect(self.path)) as src, closing(sqlite3.connect(snap)) as dst:
+            with closing(self._connect()) as src, closing(sqlite3.connect(snap)) as dst:
                 src.backup(dst)
             client.put_file(snap, key)
         return key
