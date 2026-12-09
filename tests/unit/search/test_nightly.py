@@ -1161,6 +1161,36 @@ def test_a_status_with_any_value_or_type_corrupted_never_breaks_a_reader(dates_p
         assert rec["revision"] == pub.status["revision"] and f"revision {rec['revision']}" in rec["link"]["what"]
 
 
+@settings(PROPERTY, max_examples=30)
+@given(change=st.one_of(
+    st.integers(0, 1439).map(lambda n: ("updated_at", f"0001-01-01T00:00:00+{n // 60:02}:{n % 60:02}")),
+    st.integers(1, 1439).map(lambda n: ("updated_at", f"9999-12-31T23:59:59-{n // 60:02}:{n % 60:02}")),
+    st.tuples(st.sampled_from(["reason", "next_action", "detail"]),
+              st.characters(min_codepoint=0xd800, max_codepoint=0xdfff).map(lambda ch: f"Before {ch} after")),
+))
+@example(change=("updated_at", "0001-01-01T00:00:00+00:00"))
+@example(change=("reason", "\ud800"))
+def test_an_unrenderable_status_keeps_the_last_complete_report(dates_published, change):
+    """Timestamps that overflow during rendering and text that cannot be encoded make the status unreadable."""
+    t = dates_published
+    bucket = Bucket()
+    bucket.objects = dict(t.objects)
+    previous, fallback = nightly.read_date(bucket, DAY), nightly.last_complete(bucket, DAY)
+    attempt = nightly.Attempt(bucket, DAY, RUN_ID, nightly.PREFIX, previous, fallback, lambda: t.now)
+    status = attempt.write("running", "search")
+    field, value = change
+    status[field] = value
+    key = nightly.date_prefix(DAY) + nightly.STATUS_JSON
+    bucket.objects[key] = json.dumps(status).encode("utf-8")  # JSON can escape even a lone surrogate
+    pub = nightly.read_date(bucket, DAY)
+    rec = nightly.brief(bucket, DAY, now=t.now)
+    json.dumps(rec, ensure_ascii=False).encode("utf-8")
+    assert pub.status is None and rec["state"] == "missing" and rec["link"] is None
+    assert rec["last_complete"]["run_date"] == MID.isoformat()
+    before = dict(bucket.objects)
+    assert t.run(DAY, bucket) == nightly.EXIT_FAILED and bucket.objects == before
+
+
 def _last_signed(bucket: Bucket) -> str:
     """The key of the brief's last signed link: the run status page's, signed after the fallback's."""
     return bucket.signed[-1][0]
@@ -1240,7 +1270,9 @@ def test_an_idea_with_any_private_text_in_it_is_never_carried(words, at, data):
     assert {v if isinstance(v, str) else json.dumps(v) for v in (decay, truncation, flag)} <= set(written)
     marker = data.draw(st.one_of(MARKERS, st.sampled_from([expr, expr.upper(), expr.capitalize(), region, *written])),
                        "marker")
-    assert nightly.public_text(" ".join([*words[:at], marker, *words[at:]]), items) is None
+    host = data.draw(st.from_regex(r"[a-z0-9](?:[a-z0-9-]{0,10}[a-z0-9])?\.[a-z]{2,8}", fullmatch=True), "host")
+    for fragment in (host, *written, marker):
+        assert nightly.public_text(" ".join([*words[:at], fragment, *words[at:]]), items) is None, fragment
     assert nightly.public_text(plain + "\n" * 3 + "  ", items) == plain  # on one line
     assert nightly.public_text(None, items) is None and nightly.public_text("", items) is None
 
