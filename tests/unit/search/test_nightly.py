@@ -75,6 +75,7 @@ class Bucket:
     def __init__(self):
         self.objects: dict[str, bytes] = {}
         self.puts: list[str] = []
+        self.log: list[tuple[str, str]] = []  # ("get", key) and ("put", key) for each put stored, in order
         self.ops = 0
         self.fail_at: int | None = None
         self.fault: BaseException = BucketDown("synthetic bucket failure")
@@ -105,11 +106,13 @@ class Bucket:
             self.garble_at, stored = None, self.garble(stored)
         (self.wrong.add if stored != data else self.wrong.discard)(key)
         self.objects[key] = stored
+        self.log.append(("put", key))
         if self.check is not None:
             self.check()
 
     def get_bytes(self, key: str) -> bytes | None:
         self._op()
+        self.log.append(("get", key))
         return self.objects.get(key)
 
     def view(self) -> SimpleNamespace:
@@ -863,6 +866,7 @@ def test_wherever_an_attempt_dies_no_complete_status_points_to_another_report(ba
 @example(draws=[(1.0, 0)] * 6, at=21, elsewhere=True, fault=(9, "kill"))  # B's report up, B killed before its record
 @example(draws=[(1.0, 0)] * 6, at=21, elsewhere=False, fault=None)
 @example(draws=[(1.0, 0)] * 6, at=12, elsewhere=True, fault=(7, "interrupt"))
+@example(draws=[(1.0, 0)] * 6, at=1, elsewhere=True, fault=(3, "fail"))  # B fails before A reads: A resumes it
 def test_two_writers_for_one_date_never_leave_a_complete_status_naming_other_bytes(base, screened, draws, at,
                                                                                     elsewhere, fault):
     """Writer A (a clean attempt) and writer B (an attempt for the same date and run from another runs root, perhaps
@@ -889,13 +893,16 @@ def test_two_writers_for_one_date_never_leave_a_complete_status_naming_other_byt
         b: dict = {}
 
         def writer_b() -> None:
-            puts, during = len(bucket.puts), "a" not in b
+            puts, start, during = len(bucket.puts), len(bucket.log), "a" not in b
+            b["a_read"] = ("get", key) in bucket.log  # A had read the date's status (before B, only A reads it)
+            last = bucket.log[-1] if bucket.log else ("", "")  # A's last operation before B: was A mid-write?
+            b["mid_write"] = last == ("get", key) or (last[0] == "put" and _plain(last[1]).startswith("status-r"))
             if fault is not None:
                 _arm(bucket, *fault)
             b["code"] = _run(args(runs_b), bucket, locks=there)
             _arm(bucket, None, None)
-            b["puts"], b["during"], b["end"] = len(bucket.puts) - puts, during, len(bucket.puts)
-            b["records"] = bucket.puts[puts:].count(key)  # the date's status records B wrote
+            b["puts"], b["during"], b["end"] = len(bucket.puts) - puts, during, len(bucket.log)
+            b["records"] = bucket.log[start:].count(("put", key))  # the date's status records B stored
             if b["code"] == 0:
                 assert nightly.read_date(bucket.view(), DAY).complete
 
@@ -905,8 +912,10 @@ def test_two_writers_for_one_date_never_leave_a_complete_status_naming_other_byt
         assert a in (0, nightly.EXIT_FAILED)  # failed only when B wrote the date's status meanwhile (Superseded)
         if a == 0:
             assert nightly.read_date(bucket.view(), DAY).complete
-        if b.get("during") and b["records"]:  # B wrote the date's status while A ran: A owns it no more
-            assert bucket.puts[b["end"]:].count(key) <= 1  # A finishes at most the write it was in, then stops
+        if b.get("during") and b["a_read"] and b["records"] and not b["mid_write"]:
+            # B replaced the status A had read, and A looks at the date next only after that: A stops, writing no
+            # record over B's (mid-write, A's write in flight replaces B's record and A goes on as its owner)
+            assert ("put", key) not in bucket.log[b["end"]:]
         if bucket.hook is not None:  # A was done first: B runs after it
             bucket.hook = None
             writer_b()
