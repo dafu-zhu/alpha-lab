@@ -127,7 +127,8 @@ def _build(root, n_days, n_secs, seed, fields=("returns", "close", "vwap", "_vwa
         v = rng.standard_normal((n_days, n_secs)) * scale
         v = np.abs(v) + 1.0 if positive else v
         v[rng.random((n_days, n_secs)) < 0.02] = 0.0  # exact zeros: signs of zero products
-        return [[None if rng.random() < null else float(x) for x in row] for row in v]
+        # the first security is never null: every field has a file for every year of the calendar
+        return [[None if j and rng.random() < null else float(x) for j, x in enumerate(row)] for row in v]
 
     for f in fields:
         put_matrix(root, f, days, mat(0.02) if f == "returns" else mat(10.0, positive=True), secs)
@@ -286,62 +287,81 @@ def test_with_universes_view_of_a_lean_store_is_lean(tmp_path):
 
 
 REFRESHED = ("returns", "close", "vwap")  # the PnL returns and the fill ratios are computed from these
+PATHS = ("first listing", "pin after listing", "sync")
 
 
-@hyp_settings(max_examples=12, **SLOW)
-@given(data=stores(max_secs=5), seed=st.integers(0, 2**31 - 1), lean=st.booleans(),
-       path=st.sampled_from(("first listing", "fingerprint", "calendar pin")), sub=st.booleans())
-def test_no_cached_value_outlives_the_feature_data_it_was_computed_from(tmp_path_factory, data, seed, lean, path,
-                                                                        sub):
-    """A store warmed on stale mirror copies, then made to drop its cached feature reads (its first S3 listing, a
-    fingerprint of the fields, a first pin), runs on the fresh objects as a store that only ever saw them: no PnL
-    return, fill ratio, array or frame from the stale copies is reused (review of PR #99: the first listing left
-    the PnL returns and fill ratios cached)."""
-    from alphalab.lake.client import mirror_etag
+def _lake_store(tmp_path_factory, data, seed, path):
+    """A lake-backed store whose mirror holds version A of ``REFRESHED`` (stale values: another seed), and a plain
+    store holding version B (``data``'s values), with the same calendar, universes and other fields. ``path`` sets
+    where B comes from once the store drops its reads: "first listing", S3 holds B and the mirror stale copies of
+    it; "pin after listing", the A files are local-only, rebuilt as B by ``refresh``; "sync", S3 holds A until
+    ``refresh`` publishes B. Returns (store, B store, refresh)."""
     from tests.unit.sim.conftest import FakeLake
 
-    fresh_root = tmp_path_factory.mktemp("fresh")
-    fresh, _ = _build(fresh_root, *data)
-    stale_root = tmp_path_factory.mktemp("stale")
-    _build(stale_root, data[0], data[1], seed)  # other values for every field, same dates and securities
-    lake_root = tmp_path_factory.mktemp("lake")
-    remote = {}
-    for f in (fresh_root / "features").rglob("year=*.parquet"):
-        rel = f.relative_to(fresh_root).as_posix()
-        remote[f"alphalab/{rel}"] = (f.read_bytes(), f"e-{rel.replace('/', '-')}")
+    b_root, a_root, lake_root = (tmp_path_factory.mktemp(n) for n in ("b", "a", "lake"))
+    b_store, _ = _build(b_root, *data)
+    _build(a_root, data[0], data[1], seed)  # other values for every field, same dates and securities
+    files = sorted(f.relative_to(b_root).as_posix() for f in b_root.rglob("*") if f.is_file())
+    refreshed = [r for r in files if r.split("/")[0] == "features" and r.split("/")[1] in REFRESHED
+                 and r.endswith(".parquet")]
+    assert all((a_root / r).is_file() for r in refreshed)  # the fixture holds every year file on both sides
+    etag = {r: f"e-{r.replace('/', '-')}" for r in files}
+    remote = {f"alphalab/{r}": ((b_root / r).read_bytes(), etag[r]) for r in files
+              if r.startswith("features/") and r.endswith(".parquet") and (path != "pin after listing"
+                                                                       or r not in refreshed)}
+    if path == "sync":  # S3 holds A for now
+        remote.update({f"alphalab/{r}": ((a_root / r).read_bytes(), "a" + etag[r]) for r in refreshed})
     lake = FakeLake(lake_root, remote)
     mirror = lake.local_path("alphalab")
-    for f in fresh_root.rglob("*"):  # the mirror: calendar and universes local, features as mirror copies
-        if f.is_dir():
-            continue
-        rel = f.relative_to(fresh_root).as_posix()
-        dst = mirror / rel
+    for r in files:  # calendar and universes local-only; features as mirror copies, A for the refreshed fields
+        dst = mirror / r
         dst.parent.mkdir(parents=True, exist_ok=True)
-        field = rel.split("/")[1] if rel.startswith("features/") else None
-        old = field in REFRESHED and rel.endswith(".parquet")
-        dst.write_bytes((stale_root / rel).read_bytes() if old else f.read_bytes())
-        if f"alphalab/{rel}" in remote:
-            dst.with_name(dst.name + ".etag").write_text("e-old" if old else remote[f"alphalab/{rel}"][1])
-    store = FeatureStore(mirror, lake)
+        dst.write_bytes(((a_root if r in refreshed else b_root) / r).read_bytes())
+        if f"alphalab/{r}" in remote:
+            tag = {"first listing": "e-old", "sync": "a" + etag[r]}.get(path) if r in refreshed else etag[r]
+            dst.with_name(dst.name + ".etag").write_text(tag)
+
+    def refresh():
+        if path == "pin after listing":  # a local rebuild of the local-only files
+            for r in refreshed:
+                (mirror / r).write_bytes((b_root / r).read_bytes())
+        elif path == "sync":  # B published in S3
+            remote.update({f"alphalab/{r}": ((b_root / r).read_bytes(), etag[r]) for r in refreshed})
+
+    return FeatureStore(mirror, lake), b_store, refresh
+
+
+@hyp_settings(max_examples=15, **SLOW)
+@given(data=stores(max_secs=5), seed=st.integers(0, 2**31 - 1), lean=st.booleans(), path=st.sampled_from(PATHS),
+       sub=st.booleans())
+@example(data=(25, 2, 0), seed=872, lean=False, path="first listing", sub=False)  # re-check of PR #99: a null year
+def test_no_cached_value_outlives_the_feature_data_it_was_computed_from(tmp_path_factory, data, seed, lean, path,
+                                                                        sub):
+    """A store warmed on version A of the PnL returns, close and vwap inputs, whose inputs then become version B and
+    which then drops its cached reads, by each path independently (its first S3 listing; a fingerprint of the
+    rebuilt files after a listing; ``sync`` after S3 changed), runs as a store that only ever saw B: no PnL
+    return, fill ratio, array or frame of A is reused (review of PR #99: the first listing left the PnL returns
+    and fill ratios cached)."""
+    store, b_store, refresh = _lake_store(tmp_path_factory, data, seed, path)
     store.lean = lean
+    if path != "first listing":
+        store.year_files("returns", [1999])  # the listing first: only the path under test can drop the reads
     s = SimSettings(startDate="2020-12-15", endDate="2021-01-20", delay=1, neutralization="MARKET")
     conv = Conventions(booksize=1000.0, excluded_windows=(), execution="vwap", pnl_lag=1,
                        truncation_mode="clip_once_pre_neutralize")
     expr, u = "rank(-ts_sum(returns, 5))", "TOP1000" if sub else None
-    simulate(expr, s, store, conv, u)  # no listing yet: the stale copies are read and cached
+    simulate(expr, s, store, conv, u)  # reads A and caches it, the PnL returns and fill ratios included
+    assert len(store._derived) == 2
+    refresh()
     if path == "first listing":
         store.year_files("returns", [1999])  # takes the listing, pins nothing
-    elif path == "fingerprint":
+    elif path == "pin after listing":
         for f in REFRESHED:
             store.year_files(f)
     else:
-        store.calendar_fingerprint()
-    # a pin drops the cached reads but takes no listing: the mirror's stale copies are read again, as by a new store
-    ref = fresh if path != "calendar pin" else FeatureStore(mirror, lake)
-    got, want = simulate(expr, s, store, conv, u), simulate(expr, s, ref, conv, u)
-    if path != "calendar pin":  # the listing replaced the stale copies
-        assert all(mirror_etag(p) != "e-old" for f in REFRESHED for p in (mirror / "features" / f).glob("*.parquet"))
+        store.sync()
+    got, want = simulate(expr, s, store, conv, u), simulate(expr, s, b_store, conv, u)
     assert _same(got.pnl["pnl"].to_numpy(), want.pnl["pnl"].to_numpy())
+    assert _same(got.pnl_extended["pnl"].to_numpy(), want.pnl_extended["pnl"].to_numpy())
     assert _same(got.traded.to_numpy(), want.traded.to_numpy())
     assert _same(got.weights.drop("date").to_numpy(), want.weights.drop("date").to_numpy())
-    assert len(store._derived) == 2  # the PnL returns and fill ratios, computed again from what the store reads now
