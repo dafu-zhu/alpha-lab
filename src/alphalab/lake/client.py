@@ -19,7 +19,7 @@ from __future__ import annotations
 import json
 import os
 import shutil
-from contextlib import closing, suppress
+from contextlib import ExitStack, closing, contextmanager, suppress
 from dataclasses import dataclass
 from pathlib import Path
 from stat import S_ISDIR, S_ISLNK, S_ISREG
@@ -32,6 +32,21 @@ from dotenv import load_dotenv
 from filelock import FileLock
 
 from alphalab.utils.private import refuse_inside_git
+
+if os.name == "nt":
+    import ctypes
+    from ctypes import wintypes
+
+    _kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+    _create_file = _kernel32.CreateFileW
+    _create_file.argtypes = (
+        wintypes.LPCWSTR, wintypes.DWORD, wintypes.DWORD, wintypes.LPVOID,
+        wintypes.DWORD, wintypes.DWORD, wintypes.HANDLE,
+    )
+    _create_file.restype = wintypes.HANDLE
+    _close_handle = _kernel32.CloseHandle
+    _close_handle.argtypes = (wintypes.HANDLE,)
+    _close_handle.restype = wintypes.BOOL
 
 DEFAULT_BUCKET = "qr-data-2026"
 DEFAULT_PROFILE = "hetzner-fsn1"
@@ -71,11 +86,17 @@ def _replaced(exc: ClientError) -> bool:
     return code in ("PreconditionFailed", "412", "NoSuchKey", "404") or status in (404, 412)
 
 
-def _read_etag(path: Path) -> bytes | None:
+def _read_etag(path: Path, *, directory: int | None = None) -> bytes | None:
     sidecar = _sidecar(path)
     try:
-        if S_ISREG(sidecar.stat(follow_symlinks=False).st_mode):
-            return sidecar.read_bytes()
+        if directory is None:
+            if S_ISREG(sidecar.stat(follow_symlinks=False).st_mode):
+                return sidecar.read_bytes()
+        elif S_ISREG(os.stat(sidecar.name, dir_fd=directory, follow_symlinks=False).st_mode):
+            fd = os.open(sidecar.name, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=directory)
+            with os.fdopen(fd, "rb") as source:
+                if S_ISREG(os.fstat(fd).st_mode):
+                    return source.read()
     except FileNotFoundError:
         pass
     return None
@@ -98,18 +119,81 @@ def mirror_etag(path: Path) -> str | None:
     return version[0] if version is not None else None
 
 
-def _write_etag(path: Path, etag: bytes) -> None:
+def _replace_file(source: Path, target: Path, *, source_dir: int | None = None,
+                  target_dir: int | None = None) -> None:
+    os.replace(source if source_dir is None else source.name, target if target_dir is None else target.name,
+               src_dir_fd=source_dir, dst_dir_fd=target_dir)
+
+
+def _check_directory(path: Path, directory: int | None) -> None:
+    if directory is not None and not os.path.samestat(path.lstat(), os.fstat(directory)):
+        raise OSError(f"mirror directory changed during publication: {path}")
+
+
+def _write_etag(path: Path, etag: bytes, *, directory: int | None = None) -> None:
     """Atomically replace the sidecar so readers see one complete tag or the pending marker."""
+    _check_directory(path.parent, directory)
     check_mirror_destinations(path)
+    if directory is not None:
+        part = path.with_name(f"{uuid4().hex}.part")
+        fd = os.open(part.name, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600, dir_fd=directory)
+        try:
+            with os.fdopen(fd, "wb") as out:
+                out.write(etag)
+            _replace_file(part, _sidecar(path), source_dir=directory, target_dir=directory)
+        finally:
+            with suppress(FileNotFoundError):
+                os.unlink(part.name, dir_fd=directory)
+        return
+
     part = None
     try:
         with NamedTemporaryFile(dir=path.parent, suffix=".part", delete=False) as out:
             part = Path(out.name)
             out.write(etag)
-        part.replace(_sidecar(path))
+        _replace_file(part, _sidecar(path))
     finally:
         if part is not None:
             part.unlink(missing_ok=True)
+
+
+@contextmanager
+def _windows_directory(path: Path):
+    # Open the directory itself, even for a reparse point. Share read/write access without sharing delete.
+    handle = _create_file(str(path), 1, 3, None, 3, 0x02200000, None)
+    if handle == ctypes.c_void_p(-1).value:
+        raise ctypes.WinError(ctypes.get_last_error())
+    try:
+        if not S_ISDIR(path.lstat().st_mode) or path.is_junction():
+            raise OSError(f"mirror publication requires a real directory: {path}")
+        yield
+    finally:
+        _close_handle(handle)
+
+
+@contextmanager
+def _publication_directories(root: Path, directory: Path):
+    """Keep the staging root and each destination directory bound for the entire publication."""
+    components = directory.relative_to(root).parts
+    with ExitStack() as resources:
+        if os.name == "nt":
+            resources.enter_context(_windows_directory(root))
+            parent = root
+            for component in components:
+                parent /= component
+                parent.mkdir(exist_ok=True)
+                resources.enter_context(_windows_directory(parent))
+            yield None, None
+        else:
+            flags = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW
+            source_dir = target_dir = os.open(root, flags)
+            resources.callback(os.close, source_dir)
+            for component in components:
+                with suppress(FileExistsError):
+                    os.mkdir(component, dir_fd=target_dir)
+                target_dir = os.open(component, flags, dir_fd=target_dir)
+                resources.callback(os.close, target_dir)
+            yield source_dir, target_dir
 
 
 class LakeWriteError(Exception):
@@ -551,26 +635,33 @@ class LakeClient:
             key = dest.relative_to(self.mirror_root).as_posix()
             self._download_path(key)
             self._check_case([key])
+            dest = part.parent / self._relative_key_path(key)
             check_mirror_destinations(dest)
-            dest.parent.mkdir(parents=True, exist_ok=True)
-            self._download_path(key)
-            previous = _read_etag(dest)
-            # If interrupted before replacing untracked bytes, no later cache cleanup may discard them.
-            had_local_data = previous == _PENDING_ETAG or (previous is None and dest.is_file())
-            pending = _PENDING_ETAG if had_local_data else _PENDING_COPY
-            _write_etag(dest, pending)
-            try:
+            with _publication_directories(part.parent, dest.parent) as (source_dir, target_dir):
                 self._download_path(key)
-                part.replace(dest)
-            except OSError:
-                self._download_path(key)
+                previous = _read_etag(dest, directory=target_dir)
+                name = dest if target_dir is None else dest.name
+                had_local_data = previous == _PENDING_ETAG
                 if previous is None:
-                    clear_etag(dest)
-                else:
-                    _write_etag(dest, previous)
-                raise
-            self._download_path(key)
-            _write_etag(dest, f"{etag}\n{uuid4().hex}".encode())
+                    with suppress(FileNotFoundError):
+                        held = os.stat(name, dir_fd=target_dir, follow_symlinks=False)
+                        had_local_data = S_ISREG(held.st_mode)
+                pending = _PENDING_ETAG if had_local_data else _PENDING_COPY
+                _write_etag(dest, pending, directory=target_dir)
+                try:
+                    _check_directory(dest.parent, target_dir)
+                    _replace_file(part, dest, source_dir=source_dir, target_dir=target_dir)
+                except OSError:
+                    _check_directory(dest.parent, target_dir)
+                    if previous is not None:
+                        _write_etag(dest, previous, directory=target_dir)
+                    elif target_dir is None:
+                        clear_etag(dest)
+                    else:
+                        with suppress(FileNotFoundError):
+                            os.unlink(_sidecar(dest).name, dir_fd=target_dir)
+                    raise
+                _write_etag(dest, f"{etag}\n{uuid4().hex}".encode(), directory=target_dir)
 
     @staticmethod
     def _check_writable(key: str) -> None:

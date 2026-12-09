@@ -359,9 +359,9 @@ def test_download_refuses_linked_destinations_without_stopping_siblings(phase, l
             assert Path(kwargs["dir"]).resolve() != unrelated.resolve(), "staged through a linked directory"
             return tempfile_open(*args, **kwargs)
 
-        def write(path, record):
+        def write(path, record, **kwargs):
             assert path.resolve() != target.resolve(), "published through a linked directory"
-            return write_etag(path, record)
+            return write_etag(path, record, **kwargs)
 
         if phase == "listing":
             link_now()
@@ -374,6 +374,51 @@ def test_download_refuses_linked_destinations_without_stopping_siblings(phase, l
         with pytest.raises(LakeMirrorIncomplete) as err:
             lake.mirror("data/linked")
         assert key in err.value.failed
+        assert (target.read_bytes(), mirror_etag(target)) == (b"independent", "e")
+        assert ((root / peer).read_bytes(), mirror_etag(root / peer)) == (payload, "new")
+        assert not list(root.rglob("*.part"))
+
+
+@pytest.mark.parametrize("phase", ("pending", "final"))
+@pytest.mark.parametrize("link_kind", ("symlink", "junction"))
+@settings(max_examples=6, deadline=None)
+@given(move_parent=st.booleans(), payload=st.binary(min_size=1, max_size=6))
+def test_publication_stays_bound_to_the_validated_directory(phase, link_kind, move_parent, payload):
+    with tempfile.TemporaryDirectory() as tmp, pytest.MonkeyPatch.context() as patch:
+        root = Path(tmp) / "lake"
+        key, peer = "data/linked/partition/copy.parquet", "data/linked-sibling/copy.parquet"
+        dest = _put(root, key, b"old")
+        moving = dest.parent if move_parent else dest.parent.parent
+        independent = root / "independent"
+        target = _put(independent, dest.relative_to(moving).as_posix(), b"independent")
+        lake = FakeLake(root, {key: (b"download", "replacement"), peer: (payload, "new")})
+        write_etag = lake_client._write_etag
+        attempted = moved = False
+
+        def redirect_during_write(path, record, **kwargs):
+            nonlocal attempted, moved
+            pending = record.startswith(lake_client._PENDING_ETAG)
+            if path == dest and pending == (phase == "pending") and not attempted:
+                attempted = True
+                try:
+                    moving.rename(root / "detached")
+                except PermissionError:
+                    # On Windows an open directory handle can prevent the rename.
+                    pass
+                else:
+                    _link_directory(moving, independent, link_kind)
+                    moved = True
+            write_etag(path, record, **kwargs)
+
+        patch.setattr(lake_client, "_write_etag", redirect_during_write)
+        try:
+            lake.mirror("data/linked")
+        except LakeMirrorIncomplete as err:
+            assert moved and key in err.failed
+        else:
+            assert not moved
+            assert (dest.read_bytes(), mirror_etag(dest)) == (b"download", "replacement")
+        assert attempted
         assert (target.read_bytes(), mirror_etag(target)) == (b"independent", "e")
         assert ((root / peer).read_bytes(), mirror_etag(root / peer)) == (payload, "new")
         assert not list(root.rglob("*.part"))
@@ -486,7 +531,7 @@ def test_mirror_mutations_take_turns_with_reading_and_publishing_a_copy(operatio
         writer = FakeLake(root, {key: (b"old", "e") if stage == "currentness" else (b"new", "new")})
         cleaner = FakeLake(root, {})
         paused, resume, second_started = Event(), Event(), Event()
-        real_unlink, real_replace, real_read = Path.unlink, Path.replace, Path.read_bytes
+        real_unlink, real_replace, real_read = Path.unlink, lake_client._replace_file, Path.read_bytes
 
         def pause():
             paused.set()
@@ -497,8 +542,8 @@ def test_mirror_mutations_take_turns_with_reading_and_publishing_a_copy(operatio
             if stage == "delete" and path == dest:
                 pause()
 
-        def replace(path, target):
-            result = real_replace(path, target)
+        def replace(path, target, **kwargs):
+            result = real_replace(path, target, **kwargs)
             if stage == "replace" and target == dest:
                 pause()
             return result
@@ -519,7 +564,7 @@ def test_mirror_mutations_take_turns_with_reading_and_publishing_a_copy(operatio
             return second()
 
         patch.setattr(Path, "unlink", unlink)
-        patch.setattr(Path, "replace", replace)
+        patch.setattr(lake_client, "_replace_file", replace)
         patch.setattr(Path, "read_bytes", read)
         with ThreadPoolExecutor(max_workers=2) as threads:
             initial = threads.submit(first)
@@ -553,12 +598,12 @@ def test_inaccessible_mirror_key_is_reported_after_other_keys(failure, present, 
         lake = FakeLake(root, remote)
         dest = _put(root, key, b"old", etag=present or failure == "drop")
         sidecar = dest.with_name(dest.name + ".etag")
-        real_replace, real_stat, real_unlink = Path.replace, Path.stat, Path.unlink
+        real_replace, real_stat, real_unlink = lake_client._replace_file, Path.stat, Path.unlink
 
-        def replace(path, target):
+        def replace(path, target, **kwargs):
             if failure == "replace" and target == dest:
                 raise PermissionError("locked data")
-            return real_replace(path, target)
+            return real_replace(path, target, **kwargs)
 
         def stat(path, *args, **kwargs):
             if failure == "sidecar_stat" and path == sidecar:
@@ -570,7 +615,7 @@ def test_inaccessible_mirror_key_is_reported_after_other_keys(failure, present, 
                 raise PermissionError("locked stale copy")
             return real_unlink(path, *args, **kwargs)
 
-        patch.setattr(Path, "replace", replace)
+        patch.setattr(lake_client, "_replace_file", replace)
         patch.setattr(Path, "stat", stat)
         patch.setattr(Path, "unlink", unlink)
         with pytest.raises(LakeMirrorIncomplete) as err:
@@ -589,17 +634,17 @@ def test_interrupted_publication_cannot_make_local_only_data_evictable(operation
         root = Path(tmp)
         lake = FakeLake(root, {key: (b"remote", "new")})
         local = _put(root, key, original, etag=False)
-        real_replace = Path.replace
+        real_replace = lake_client._replace_file
 
         class Interrupted(BaseException):
             pass
 
-        def interrupt(path, target):
+        def interrupt(path, target, **kwargs):
             if target == local:
                 raise Interrupted
-            return real_replace(path, target)
+            return real_replace(path, target, **kwargs)
 
-        patch.setattr(Path, "replace", interrupt)
+        patch.setattr(lake_client, "_replace_file", interrupt)
         with pytest.raises(Interrupted):
             lake.mirror(key)
         patch.undo()
@@ -795,10 +840,10 @@ def test_overlapping_downloads_publish_matching_bytes_and_etag(first, second):
         b = FakeLake(Path(tmp), {key: (second, "second")})
         dest = a.local_path(key)
         first_requested, first_installed, resume_first, second_requested = Event(), Event(), Event(), Event()
-        real_replace, first_get, second_get = Path.replace, a._s3.get_object, b._s3.get_object
+        real_replace, first_get, second_get = lake_client._replace_file, a._s3.get_object, b._s3.get_object
 
-        def replace_then_pause(path, target):
-            result = real_replace(path, target)
+        def replace_then_pause(path, target, **kwargs):
+            result = real_replace(path, target, **kwargs)
             if target == dest and not first_installed.is_set():
                 first_installed.set()
                 assert resume_first.wait(15)
@@ -815,7 +860,7 @@ def test_overlapping_downloads_publish_matching_bytes_and_etag(first, second):
             assert first_installed.wait(10)
             return obj
 
-        patch.setattr(Path, "replace", replace_then_pause)
+        patch.setattr(lake_client, "_replace_file", replace_then_pause)
         patch.setattr(a._s3, "get_object", get_first)
         patch.setattr(b._s3, "get_object", get_second)
         with ThreadPoolExecutor(max_workers=2) as threads:
@@ -846,15 +891,15 @@ def test_failed_mirror_replace_preserves_or_invalidates_the_cached_pair(previous
         sidecar = dest.with_name(dest.name + ".etag")
         if previous != "missing":
             _put(lake.mirror_root, key, b"old", etag=previous == "cached")
-        real_replace = Path.replace
+        real_replace = lake_client._replace_file
 
-        def fail_replace(path, target):
+        def fail_replace(path, target, **kwargs):
             if ((point == "data" and target == dest)
                     or (point == "etag" and target == sidecar and path.read_bytes().splitlines()[0] == b"new")):
                 raise PermissionError("destination is open")
-            return real_replace(path, target)
+            return real_replace(path, target, **kwargs)
 
-        patch.setattr(Path, "replace", fail_replace)
+        patch.setattr(lake_client, "_replace_file", fail_replace)
         with pytest.raises(LakeMirrorIncomplete, match="destination is open"):
             lake.mirror(key)
         if point == "data":

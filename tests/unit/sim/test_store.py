@@ -9,6 +9,7 @@ from hypothesis import HealthCheck, given, settings
 from hypothesis import strategies as st
 
 from alphalab.build.universe import UniverseRule
+from alphalab.lake import client as lake_client
 from alphalab.lake.client import _PENDING_ETAG, mirror_etag
 from alphalab.sim.store import FeatureStore, InputChanged, UnreadableInput
 from tests.unit.sim.conftest import FakeLake
@@ -91,14 +92,14 @@ def test_universe_preflight_includes_failed_keys_without_local_files(offset, suf
         lake = FakeLake(lake_root, {f"alphalab/{rel}": (dest.read_bytes(), "newer")})
         if not present:
             dest.unlink()
-        real_replace = Path.replace
+        real_replace = lake_client._replace_file
 
-        def deny(path, target):
+        def deny(path, target, **kwargs):
             if target == dest:
                 raise PermissionError("open in another process")
-            return real_replace(path, target)
+            return real_replace(path, target, **kwargs)
 
-        patch.setattr(Path, "replace", deny)
+        patch.setattr(lake_client, "_replace_file", deny)
         store = FeatureStore(root, lake)
         store.sync()
         assert set(store.universe_files("TOP3000", fingerprint_years={older.year})) == {older.year}
