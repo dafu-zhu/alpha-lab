@@ -364,7 +364,9 @@ def screen(candidate: Candidate, snapshot: SearchSnapshot, pool: Pool | None = N
                          f"{end}: screening reads only the selection window ({SELECTION_START} -> {SELECTION_END})")
     cfg = load_config() if cfg is None else cfg
     result = snapshot.simulate(candidate.expression, s)
-    sub = {u: snapshot.simulate(candidate.expression, s, universe_override=u) for u in cfg["sub_universes"]}
+    # the sub-universe runs are read for their PnL, turnover and counts only: no weights frame is built for them
+    sub = {u: snapshot.simulate(candidate.expression, s, universe_override=u, keep_weights=False)
+           for u in cfg["sub_universes"]}
     return evaluate(result, sub, pool=pool, view=view, cfg=cfg)
 
 

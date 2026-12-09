@@ -103,7 +103,7 @@ def fake(outcome=lambda expr, s: (1.0, 0), *, sharpe=selection_sharpe, calls: li
     call raises; ``calls`` collects (expression, settings) of each call."""
     log = [] if calls is None else calls
 
-    def simulate(self, expr, settings=None, universe_override=None):
+    def simulate(self, expr, settings=None, universe_override=None, keep_weights=True):
         s = settings if settings is not None else self.settings()
         log.append((expr, s))
         if len(log) == fail_at:

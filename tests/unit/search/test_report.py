@@ -206,7 +206,7 @@ class Simulator:
     def __init__(self, outcome, sharpe=sharpe_of):
         self.selection, self.outcome, self.calls, self.stop_at = Sim(sharpe=sharpe), outcome, 0, None
 
-    def __call__(self, snapshot, expr, settings=None, universe_override=None):
+    def __call__(self, snapshot, expr, settings=None, universe_override=None, keep_weights=True):
         self.calls += 1
         if self.calls == self.stop_at:
             raise KeyboardInterrupt("synthetic interruption")
