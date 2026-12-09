@@ -715,6 +715,33 @@ def test_the_brief_never_links_the_page_of_another_revision(env):
     b = env.brief()
     assert (b["revision"], b["link"]) == (2, None)
     assert b["lines"][-1] == "The run status page of this revision is not available; there is no complete report yet."
+    s["revision"] = 1  # the record's own bytes, but under the key of another revision or attempt: not its page
+    page = env.bucket.objects[s["page"]["key"]]
+    for revision, attempt_id in ((2, s["attempt_id"]), (1, "f" * 32)):
+        s["page"]["key"] = nightly.page_key(nightly.date_prefix(DAY), revision, attempt_id, page)
+        env.bucket.objects[s["page"]["key"]] = page
+        env.bucket.objects[key] = json.dumps(s).encode("utf-8")
+        pub = nightly.read_date(env.bucket, DAY)
+        assert pub.status["revision"] == 1 and pub.page is None and env.brief()["link"] is None
+
+
+def test_a_complete_status_naming_another_attempts_report_files_is_not_trusted(env):
+    """Report files only their own attempt writes: a complete status naming files at another attempt's keys, even
+    with their very bytes and hashes, is not trusted, since that attempt could still write over them."""
+    assert env.night() == 0
+    key = nightly.date_prefix(DAY) + nightly.STATUS_JSON
+    s = json.loads(env.bucket.objects[key])
+    other = "f" * 32
+    for kind, moved in zip(("json", "markdown"), nightly.report_keys(nightly.date_prefix(DAY), other,
+                                                                     env.bucket.objects[s["report"]["json"]["key"]])):
+        env.bucket.objects[moved] = env.bucket.objects[s["report"][kind]["key"]]
+        s["report"][kind]["key"] = moved
+    env.bucket.objects[key] = json.dumps(s).encode("utf-8")
+    pub = nightly.read_date(env.bucket, DAY)
+    assert not pub.complete and pub.problem == "the report files are not the ones its attempt wrote"
+    assert env.brief()["state"] == "failed"
+    assert nightly.last_complete(env.bucket, DAY + timedelta(days=1)) is None
+    assert env.night() == 0 and published(env)  # the next attempt publishes its own
 
 
 def test_a_finished_run_replayed_for_a_date_keeps_its_snapshot_date(env, monkeypatch):
