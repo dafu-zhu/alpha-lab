@@ -55,6 +55,7 @@ import polars as pl
 from alphalab.build.features_pv1 import UPLOAD_PREFIX, _write, write_wide
 from alphalab.build.master import _git_commit
 from alphalab.lake.client import LakeClient
+from alphalab.utils.private import private_temp_base
 
 log = logging.getLogger(__name__)
 
@@ -418,9 +419,10 @@ def skew_year(client: LakeClient, year: int, id_map: pl.DataFrame, tenors: tuple
     spot_keys = [k.key for k in client.list_keys(f"{OM_PREFIX}secprd{year}/") if k.key.endswith(".parquet")]
     if not parts or not spot_keys:
         return None
+    base = private_temp_base("the options skew staging files")
     spot = pl.concat([spot_prices(pl.read_parquet(io.BytesIO(client.get_bytes(k)), columns=["secid", "date", "close"]))
                       for k in spot_keys]).unique(["secid", "date"], keep="first")  # a name-day split across parts
-    with tempfile.TemporaryDirectory(prefix="option8_skew_") as tmp, ThreadPoolExecutor(1) as fetch:
+    with tempfile.TemporaryDirectory(prefix="option8_skew_", dir=base) as tmp, ThreadPoolExecutor(1) as fetch:
         def one(i: int, opts: list[pl.DataFrame]) -> None:
             opt = opts.pop()
             # only this part's names: the per-slice spot join then hashes thousands of rows, not the year's 2.5M

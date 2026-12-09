@@ -48,7 +48,8 @@ from typing import Any
 from alphalab.brain.pool.export import fmt, fmt_pct, format_entry, max_corr_to_submitted
 from alphalab.search.holdout import MIN_SESSIONS, HoldoutResult, Shortlisted, check_pool, ranked, results, shortlist
 from alphalab.search.run import REPORT, _failure
-from alphalab.search.run_state import RunState, RunStateError, refuse_inside_git
+from alphalab.search.run_state import RunState, RunStateError
+from alphalab.utils.private import refuse_inside_git
 from alphalab.search.snapshot import SELECTION_END, SELECTION_START
 
 FORMAT = 1  # the report record's format

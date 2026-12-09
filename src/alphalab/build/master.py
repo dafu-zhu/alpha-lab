@@ -19,7 +19,7 @@ from pathlib import Path
 
 import polars as pl
 
-from alphalab.lake.client import LakeClient, clear_etag
+from alphalab.lake.client import LakeClient, check_mirror_destinations, clear_etag
 from alphalab.lake.sessions import crsp_sessions
 
 log = logging.getLogger(__name__)
@@ -552,6 +552,9 @@ def build_master(client: LakeClient, out_root: Path | None = None) -> dict[str, 
     Default ``out_root`` is the mirror path of ``alphalab/master/`` so local files match S3 keys.
     """
     out_root = Path(out_root) if out_root is not None else client.local_path(UPLOAD_PREFIX.rstrip("/"))
+    check_mirror_destinations(*(out_root / f"{name}.{suffix}"
+                                for name in ("securities", "listings", "id_map", "classification", "calendar")
+                                for suffix in ("parquet", "meta.json")))
     out_root.mkdir(parents=True, exist_ok=True)
     dirs = {name: client.mirror(key) for name, key in RAW_KEYS.items()}
     lake_sec = pl.read_parquet(dirs["lake_securities"])

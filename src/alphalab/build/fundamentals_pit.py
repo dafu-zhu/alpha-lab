@@ -46,7 +46,8 @@ from pathlib import Path
 import polars as pl
 
 from alphalab.build.master import UTC_US, _git_commit, avail_at
-from alphalab.lake.client import LakeClient, clear_etag
+from alphalab.lake.client import LakeClient, check_mirror_destinations, clear_etag
+from alphalab.utils.private import refuse_inside_git
 
 log = logging.getLogger(__name__)
 
@@ -294,8 +295,10 @@ def _write_parts(df: pl.DataFrame, parts_dir: Path, tag: str) -> None:
         "table", "_y", as_dict=True
     ).items():
         d = parts_dir / f"table={table}" / f"year={year}"
+        path = d / f"{tag}.parquet"
+        refuse_inside_git([path], "the fundamentals staging file")
         d.mkdir(parents=True, exist_ok=True)
-        part.drop("_y").write_parquet(d / f"{tag}.parquet")
+        part.drop("_y").write_parquet(path)
 
 
 def _publish_parts(parts_dir: Path, client: LakeClient, inputs: dict, items: dict[str, list[str]]) -> list[Path]:
@@ -307,8 +310,9 @@ def _publish_parts(parts_dir: Path, client: LakeClient, inputs: dict, items: dic
         table, year = ydir.parent.name.split("=")[1], int(ydir.name.split("=")[1])
         prefix = f"{UPLOAD_PREFIX}table={table}/"
         out_dir = client.local_path(prefix.rstrip("/"))
-        out_dir.mkdir(parents=True, exist_ok=True)
         path, meta = out_dir / f"year={year}.parquet", out_dir / f"year={year}.meta.json"
+        check_mirror_destinations(path, meta)
+        out_dir.mkdir(parents=True, exist_ok=True)
         clear_etag(path), clear_etag(meta)  # rewritten locally: the mirrored ETags no longer describe them
         pl.scan_parquet(str(ydir / "*.parquet")).sink_parquet(path)
         rows = pl.scan_parquet(path).select(pl.len()).collect().item()
@@ -330,6 +334,8 @@ def build_fundamentals(client: LakeClient, items: dict[str, list[str]] | None = 
     to a temp dir), then one output file at a time when slices are concatenated with ``sink_parquet``. The whole
     long table is never held.
     """
+    tmp = client.local_path(TMP_KEY)
+    refuse_inside_git([tmp], "the fundamentals staging folder")
     if items is None:
         from alphalab.fields.field_map import load_field_map
 
@@ -350,7 +356,6 @@ def build_fundamentals(client: LakeClient, items: dict[str, list[str]] | None = 
     inputs = {"snapshot_q": SNAP_Q_PREFIX, "snapshot_a": SNAP_A_PREFIX, "fundq": FUNDQ_PREFIX, "funda": FUNDA_PREFIX,
               "id_map": ID_MAP_KEY, "calendar": CALENDAR_KEY}
     counts = {"q": 0, "a": 0}
-    tmp = client.local_path(TMP_KEY)
     shutil.rmtree(tmp, ignore_errors=True)
     tmp.mkdir(parents=True)
     try:
