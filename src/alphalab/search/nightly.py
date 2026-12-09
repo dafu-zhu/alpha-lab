@@ -20,8 +20,9 @@ left as it is.
 the machine (``LOCKS``, default ``~/.local/state/alphalab/nightly-locks``), so attempts with other run ids or runs
 roots wait their turn, and one beside the run's records. The bucket has no compare-and-swap, so across machines each
 status write first checks that ``status.json`` is still the one the attempt last read or wrote; when another attempt
-wrote it meanwhile, this one stops (``Superseded``) without writing. Report files are named by their content and never
-change, so even overlapping writers on two machines cannot make a complete status name other bytes, and an attempt
+wrote it meanwhile, this one stops (``Superseded``) without writing. An attempt's report files and pages are named by
+the attempt and their content, so no other attempt ever writes them: even overlapping writers on two machines, with
+identical bytes or an upload that lands cut short, cannot make a complete status name other bytes, and an attempt
 says complete only when its own complete status reads back as written.
 
 **The steps** (``STAGES``): ``setup`` and ``search`` (``alab search run``), ``holdout`` and ``report`` (``alab search
@@ -35,12 +36,14 @@ brief says when it was last updated and calls it stale after ``STALE_HOURS``. Th
 expressions and settings) and any traceback go, redacted, only to the private log beside the run's records
 (``LOG``); the job's log gets this command's own lines.
 
-**Publication.** ``running`` at ``publish``; then the report, ``report-<id>.json`` and ``report-<id>.md`` (``<id>``:
-the start of the JSON's sha256), each read back and compared; then ``complete`` with the key, size and sha256 of both.
-So a complete status always names a whole report, wherever an attempt dies. Each status revision also gets its own
-page, ``status-r<revision>-<id>.md``, written before ``status.json`` names it, so a link to it shows that revision and
-no other. ``read_date`` trusts a status only when it is a well-formed record of the date, and a complete one only when
-both report files match it, the Markdown renders from the JSON and the status's summary is the report's. A date's
+**Publication.** ``running`` at ``publish``; then the report, ``report-<attempt>-<id>.json`` and ``.md``
+(``<attempt>``: the start of the attempt's id, ``<id>``: of the JSON's sha256), each read back and compared; then
+``complete`` with the key, size and sha256 of both. So a complete status always names a whole report, wherever an
+attempt dies. Each status revision also gets its own page, ``status-r<revision>-<attempt>-<id>.md``, written before
+``status.json`` names it. ``read_date`` trusts a status only when it is a well-formed record of the date, its page only
+when it is that revision's and attempt's and shows that very record (so a link to it shows the revision the brief read
+and no other), and a complete status only when both report files are its attempt's and match it, the Markdown renders
+from the JSON and the status's summary is the report's. A date's
 objects are written only by its own attempts and never deleted, so the last complete date stays the fallback
 (``last_complete``), whatever a later date holds.
 
@@ -85,7 +88,7 @@ from alphalab.utils.private import refuse_inside_git
 TIMEZONE = ZoneInfo("America/Chicago")  # the schedule's clock: run dates are Central dates
 PREFIX = "alphalab/reports"  # the private dated reports: <PREFIX>/date=<run date>/
 FORMAT = 1  # the status and brief records' format
-STATUS_JSON = "status.json"  # the date's status: the record readers trust (its pages: status-r<n>-<id>.md)
+STATUS_JSON = "status.json"  # the date's status: the record readers trust (its pages: status-r<n>-<attempt>-<id>.md)
 REPORT_MD, REPORT_JSON = report_module.MARKDOWN, report_module.JSON  # beside the run's records
 RUN_PREFIX = "nightly-"  # a date's run id: nightly-<run date>
 LOCK = "nightly.lock"  # beside the run's records: one attempt per run at a time
@@ -108,10 +111,16 @@ STATES = ("running", "stopped", "failed", "complete")
 PUBLIC_CHARS = 300  # the longest idea or source a brief carries
 _DATE_DIR = re.compile(r"date=(\d{4}-\d{2}-\d{2})")
 _HEX = re.compile(r"[0-9a-f]{64}")
-_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,127}")  # a run, snapshot or hypothesis id as a brief carries it
-# what plain words never hold: a call, code or markup characters, a link, a settings line
-_NOT_WORDS = re.compile(r"[A-Za-z_][A-Za-z0-9_.]*\(|[_{}\[\]<>=;|\\`$#@~^]|://|\bwww\.|\b(?:region|universe|delay|decay|"
-                        r"neutrali[sz]ation|truncation|pasteuri[sz]ation|nan\s*handling|unit\s*handling)\s*:", re.I)
+_ATTEMPT = re.compile(r"[0-9a-f]{32}")  # an attempt id (uuid4 hex)
+_ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,127}")  # a run, snapshot or hypothesis id: the CLI's rule (run_state)
+# plain words: letters and digits, spaces, these marks, and a hyphen inside a word (mean-reversion, 2014-2023)
+_MARKS = frozenset(" .,:'\"()!?%&–—‘’“”")
+_HYPHEN = re.compile(r"(?<=[^\W_])-(?=[^\W_])")
+# what plain words never hold even so: a call, a bare host name (example.invalid), an operator made of marks (&&, a ? b
+# : c), a settings line (Decay: 4)
+_NOT_WORDS = re.compile(r"[^\W\d_][\w.]*\(|[^\W_]{2,}\.[^\W\d_]{2,}|&&|\?[^?]*:|"
+                        r"\b(?:region|universe|delay|decay|neutrali[sz]ation|truncation|pasteuri[sz]ation|nan\s*handling|unit\s*handling|language|instrument\s*type|"
+                        r"test\s*period|visuali[sz]ation|max\s*trade)\s*:", re.I)
 
 
 class ReportMismatch(ValueError):
@@ -182,16 +191,19 @@ def _digest(data: bytes) -> dict:
     return {"sha256": hashlib.sha256(data).hexdigest(), "bytes": len(data)}
 
 
-def report_keys(base: str, js: bytes) -> tuple[str, str]:
-    """The keys of a report under the dated prefix ``base``: ``report-<id>.json`` and ``report-<id>.md``, ``<id>``
-    the start of the JSON's sha256, so a key never holds other bytes."""
-    name = f"{base}report-{hashlib.sha256(js).hexdigest()[:16]}"
+def report_keys(base: str, attempt_id: str, js: bytes) -> tuple[str, str]:
+    """The keys of an attempt's report under the dated prefix ``base``: ``report-<attempt>-<id>.json`` and ``.md``,
+    ``<attempt>`` the start of the attempt's id and ``<id>`` of the JSON's sha256. Only that attempt writes them, and
+    only with those bytes, so no other attempt's upload (identical bytes or not, landing whole or not) can change
+    them."""
+    name = f"{base}report-{attempt_id[:12]}-{hashlib.sha256(js).hexdigest()[:16]}"
     return f"{name}.json", f"{name}.md"
 
 
-def page_key(base: str, revision: int, page: bytes) -> str:
-    """The key of a status revision's page under ``base``: ``status-r<revision>-<id>.md``, ``<id>`` from its bytes."""
-    return f"{base}status-r{revision}-{hashlib.sha256(page).hexdigest()[:16]}.md"
+def page_key(base: str, revision: int, attempt_id: str, page: bytes) -> str:
+    """The key of a status revision's page under ``base``: ``status-r<revision>-<attempt>-<id>.md`` (as
+    ``report_keys``)."""
+    return f"{base}status-r{revision}-{attempt_id[:12]}-{hashlib.sha256(page).hexdigest()[:16]}.md"
 
 
 def locks_dir() -> Path:
@@ -222,34 +234,54 @@ def _coverage(h: Mapping[str, Any] | None) -> str:
     return "short" if h["short"] else "full"
 
 
+def _word(p: str, t: str, flags: int = 0) -> bool:
+    """Whether ``p`` stands in ``t`` as a word of its own (no letter, digit or ``_`` either side)."""
+    return re.search(rf"(?<![^\W_]){re.escape(p)}(?![^\W_])", t, flags) is not None
+
+
 def public_text(text: Any, private: Iterable[str] = ()) -> str | None:
-    """``text`` on one line when it reads as plain words a brief may carry, else None: a string of 1 to
-    ``PUBLIC_CHARS`` characters with no call, code or markup character (``_ { } [ ] < > = ; | \\ ` $ # @ ~ ^``), link
-    or settings line (``Decay: 4``), nothing that looks like a key, token or password, and none of the ``private``
-    strings (a pick's expression, settings and coverage reason) in it: a settings value of four or more letters as a
-    word, as written; anything else of four or more characters in any case."""
+    """``text`` on one line when it reads as plain words a brief may carry, else None. Plain words: a string of 1 to
+    ``PUBLIC_CHARS`` characters, each a letter, a digit, a space or one of ``. , : ' " ( ) ! ? % &`` (and curly quotes
+    and dashes), a hyphen only inside a word; no call (``rank(``), bare host name (``example.invalid``) or settings
+    line (``Decay: 4``); nothing that looks like a key, token or password; and none of the ``private`` strings (a
+    pick's expression, settings and coverage reason) in it, whatever their length: a settings value (``USA``, ``ON``,
+    ``TOP3000``) as a word, as written; any other single word or short string (``low``) as a word, in any case;
+    anything longer anywhere, in any case. So no arithmetic (``close + returns``), link, address or code passes."""
     if not isinstance(text, str):
         return None
     t = " ".join(text.split())
-    if not t or len(t) > PUBLIC_CHARS or _NOT_WORDS.search(t) or _redact(t, limit=10 * PUBLIC_CHARS) != t:
+    if not t or len(t) > PUBLIC_CHARS:
+        return None
+    if any(not (c.isalnum() or c in _MARKS) for c in _HYPHEN.sub(" ", t)):
+        return None
+    if _NOT_WORDS.search(t) or _redact(t, limit=10 * PUBLIC_CHARS) != t:
         return None
     folded = t.casefold()
     for p in private:
         p = " ".join(str(p).split())
-        if len(p) < 4:
+        if not p:
             continue
-        if p.isalnum() and p.upper() == p:  # a settings value (SUBINDUSTRY, TOP3000): the word as written
-            if re.search(rf"\b{re.escape(p)}\b", t):
-                return None
-        elif p.casefold() in folded:
+        if p.isalnum() and p.upper() == p:  # a settings value: the word as written
+            hit = _word(p, t)
+        elif p.isalnum() or len(p) < 4:  # a field or other short value: the word in any case
+            hit = _word(p, t, re.I)
+        else:
+            hit = p.casefold() in folded
+        if hit:
             return None
     return t
 
 
+def valid_id(text: Any) -> str | None:
+    """A run, snapshot or hypothesis id when it follows the CLI's rule (1-128 letters, digits, ``.``, ``_`` or ``-``,
+    not starting with ``.``, ``_`` or ``-``), else None."""
+    return text if isinstance(text, str) and _ID.fullmatch(text) else None
+
+
 def public_name(text: Any) -> str | None:
-    """A run, snapshot or hypothesis id when it is a plain name (letters, digits, ``.``, ``_``, ``-``; at most 128)
-    with nothing that looks like a secret, else None."""
-    return text if isinstance(text, str) and _NAME.fullmatch(text) and _redact(text) == text else None
+    """A provider's name as a brief carries it: an id (``valid_id``) with nothing that looks like a secret, else
+    None."""
+    return text if valid_id(text) and _redact(text) == text else None
 
 
 def _private(s: Mapping[str, Any]) -> list[str]:
@@ -271,7 +303,7 @@ def summarize(rep: Mapping[str, Any]) -> dict:
     for s in rep["survivors"]:
         h, d, private = s["held_out"], s["detail"], _private(s)
         picks.append({
-            "rank": s["rank"], "hypothesis_id": public_name(s["hypothesis_id"]),
+            "rank": s["rank"], "hypothesis_id": valid_id(s["hypothesis_id"]),
             "idea": public_text(d["statement"], private), "source": public_text(d["source"], private),
             "reason": s["reason"], "in_sample_sharpe": s["in_sample"]["sharpe"],
             "held_out": {"coverage": _coverage(h),
@@ -307,6 +339,13 @@ def _differences(got: Any, want: Any, path: str = "") -> list[str]:
             return [f"{path} (length)"]
         return [x for i, (g, w) in enumerate(zip(got, want)) for x in _differences(g, w, f"{path}[{i}]")]
     return [] if type(got) is type(want) and got == want else [path or "the report"]
+
+
+def _json_number(x: Any) -> Any:
+    """A numpy number as the Python number JSON writes for it (``json.dumps``'s ``default``)."""
+    if hasattr(x, "item"):
+        return x.item()
+    raise TypeError(f"{type(x).__name__} is not a JSON value")
 
 
 def _is_time(x: Any) -> bool:
@@ -361,8 +400,9 @@ def check_report(rep: Mapping[str, Any], state: RunState, markdown: str | None =
     per_hyp = Counter(r.candidate.hypothesis_id for r in eligible)
     bad: list[str] = []
 
-    def same(what: str, got: Any, want: Any) -> None:
-        if got != want:
+    def same(what: str, got: Any, want: Any) -> None:  # as JSON values, types too: 21.0 is not 21, True is not 1
+        got, want = (json.loads(json.dumps(x, default=_json_number)) for x in (got, want))
+        if _differences(got, want):
             bad.append(f"{what}: the report has {got!r}, the checkpoint {want!r}")
 
     same("run", rep.get("run_id"), cfg.run_id)
@@ -434,7 +474,7 @@ class Published:
     """A date's prefix as read (``read_date``): its status (None: nothing published, or not readable: ``problem``
     says), whether that status is complete with report files that match it, why a status is not trusted, the report
     record when it is complete, the bytes of ``status.json`` as read (None: there is none) and the key of the status's
-    page when that page is there as its status names it (None otherwise)."""
+    page when that page is there as its status names it and shows that record (``_page``; None otherwise)."""
 
     run_date: date
     status: dict | None
@@ -472,7 +512,7 @@ def _is_window(x: Any, *extra: str) -> bool:
 
 
 def _is_snapshot(x: Any) -> bool:
-    return x is None or (isinstance(x, dict) and public_name(x.get("snapshot_id")) is not None
+    return x is None or (isinstance(x, dict) and valid_id(x.get("snapshot_id")) is not None
                          and (x.get("date") is None or _is_day(x["date"]))
                          and (x.get("selection") is None or _is_window(x["selection"]))
                          and (x.get("holdout") is None or (_is_window(x["holdout"], "ready")
@@ -480,7 +520,7 @@ def _is_snapshot(x: Any) -> bool:
 
 
 def _is_step(x: Any, state: Any) -> bool:
-    return x is None if state == "complete" else x in STAGES
+    return x is None if state == "complete" else isinstance(x, str) and x in STAGES
 
 
 def _is_attempt(a: Any) -> bool:
@@ -498,8 +538,8 @@ def _status_problem(s: Any, run_date: date, base: str) -> str:
         ("format", lambda: type(s.get("format")) is int and s["format"] == FORMAT),
         ("brief_id", lambda: s.get("brief_id") == brief_id_for(run_date)),
         ("run_date", lambda: s.get("run_date") == run_date.isoformat()),
-        ("run_id", lambda: public_name(s.get("run_id")) is not None),
-        ("attempt_id", lambda: isinstance(s.get("attempt_id"), str) and bool(s["attempt_id"])),
+        ("run_id", lambda: valid_id(s.get("run_id")) is not None),
+        ("attempt_id", lambda: isinstance(s.get("attempt_id"), str) and _ATTEMPT.fullmatch(s["attempt_id"]) is not None),
         ("revision", lambda: _count(s.get("revision"), 1)),
         ("attempt", lambda: _count(s.get("attempt"), 1)),
         ("state", lambda: s.get("state") in STATES),
@@ -534,14 +574,17 @@ def _fetch(client: Any, f: Mapping[str, Any]) -> tuple[bytes | None, str]:
     return data, ""
 
 
-def _verified(client: Any, status: Mapping[str, Any]) -> tuple[str, dict | None]:
-    """Why the complete, well-formed ``status`` is not trusted ("" when it is), and its report record."""
+def _verified(client: Any, status: Mapping[str, Any], base: str) -> tuple[str, dict | None]:
+    """Why the complete, well-formed ``status`` under ``base`` is not trusted ("" when it is), and its report record.
+    Never fails: a report that cannot be read is not trusted."""
     js, why = _fetch(client, status["report"]["json"])
     if js is None:
         return why, None
     md, why = _fetch(client, status["report"]["markdown"])
     if md is None:
         return why, None
+    if [status["report"][k]["key"] for k in ("json", "markdown")] != list(report_keys(base, status["attempt_id"], js)):
+        return "the report files are not the ones its attempt wrote", None
     try:
         rep = json.loads(js)
         if not isinstance(rep, dict):
@@ -552,9 +595,22 @@ def _verified(client: Any, status: Mapping[str, Any]) -> tuple[str, dict | None]
             return "the report is of another run than its status", None
         if summarize(rep) != status["summary"]:
             return "the status's summary is not the report's", None
-    except (ValueError, KeyError, TypeError, AttributeError, IndexError, RecursionError) as e:
+    except Exception as e:  # noqa: BLE001 - whatever the bytes hold, the report is only not trusted
         return f"the report's JSON is not a readable report ({type(e).__name__})", None
     return "", rep
+
+
+def _page(client: Any, status: Mapping[str, Any], base: str) -> str | None:
+    """The key of the page of the well-formed ``status`` when that page is there as its status names it and shows
+    this very record: the page of its revision and attempt, its bytes ``render_status`` of it. Else None."""
+    f = status["page"]
+    data = _fetch(client, f)[0]
+    if data is None or f["key"] != page_key(base, status["revision"], status["attempt_id"], data):
+        return None
+    try:
+        return f["key"] if data == render_status(status).encode("utf-8") else None
+    except Exception:  # noqa: BLE001 - a record its page cannot show has no page
+        return None
 
 
 def read_date(client: Any, run_date: date, prefix: str = PREFIX) -> Published:
@@ -568,14 +624,17 @@ def read_date(client: Any, run_date: date, prefix: str = PREFIX) -> Published:
         status, why = json.loads(raw), ""
     except (ValueError, RecursionError):
         status, why = None, "not JSON"
-    why = why or _status_problem(status, run_date, base)
+    try:
+        why = why or _status_problem(status, run_date, base)
+    except Exception:  # noqa: BLE001 - a record the check cannot read is not readable
+        why = "not a record"
     if why:
         return Published(run_date, None, False, f"{STATUS_JSON} is not a readable status of this date ({why})",
                          raw=raw)
-    page = status["page"]["key"] if _fetch(client, status["page"])[0] is not None else None
+    page = _page(client, status, base)
     if status["state"] != "complete":
         return Published(run_date, status, False, raw=raw, page=page)
-    problem, rep = _verified(client, status)
+    problem, rep = _verified(client, status, base)
     return Published(run_date, status, not problem, problem, rep, raw, page)
 
 
@@ -816,7 +875,7 @@ class Attempt:
             "last_complete": self.last, "report": None if report is None else dict(report),
             "summary": None if summary is None else dict(summary)}
         page = render_status(status).encode("utf-8")
-        status["page"] = {"key": page_key(self.base, self.revision, page), **_digest(page)}
+        status["page"] = {"key": page_key(self.base, self.revision, self.attempt_id, page), **_digest(page)}
         js = (json.dumps(status, indent=2, sort_keys=True, ensure_ascii=False) + "\n").encode("utf-8")
         self.client.put_bytes(page, status["page"]["key"])
         self.client.put_bytes(js, self.base + STATUS_JSON)
@@ -828,7 +887,7 @@ class Attempt:
         as complete (``read_date``) and as this attempt wrote it."""
         self.write("running", "publish", progress=progress)
         files = {}
-        for kind, key, data in zip(("json", "markdown"), report_keys(self.base, js), (js, md)):
+        for kind, key, data in zip(("json", "markdown"), report_keys(self.base, self.attempt_id, js), (js, md)):
             self.client.put_bytes(data, key)
             if self.client.get_bytes(key) != data:
                 raise OSError(f"{key} reads back other bytes than were published")

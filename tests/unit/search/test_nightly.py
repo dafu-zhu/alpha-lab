@@ -34,7 +34,7 @@ from urllib.parse import quote
 
 import pytest
 from filelock import FileLock
-from hypothesis import example, given
+from hypothesis import example, given, settings
 from hypothesis import strategies as st
 
 from alphalab import cli as alab
@@ -141,8 +141,9 @@ class Bucket:
 
 
 def _plain(key: str) -> str:
-    """A key's last part without its content id: report-<id>.json -> report.json, status-r3-<id>.md -> status-r3.md."""
-    return re.sub(r"-[0-9a-f]{16}(?=\.(?:json|md)$)", "", key.rsplit("/", 1)[-1])
+    """A key's last part without its attempt and content ids: report-<attempt>-<id>.json -> report.json,
+    status-r3-<attempt>-<id>.md -> status-r3.md."""
+    return re.sub(r"-[0-9a-f]{12}-[0-9a-f]{16}(?=\.(?:json|md)$)", "", key.rsplit("/", 1)[-1])
 
 
 def parse(*argv: str):
@@ -157,7 +158,7 @@ def machine_locks(tmp_path, monkeypatch):
 
 # -- stored other bytes: a value or a type changed anywhere in a JSON record, or a file cut short --------------------
 
-HOW = ("space", "truncate", "value", "drop")
+HOW = ("space", "truncate", "value", "drop", "bump")
 VALUES = st.one_of(st.none(), st.booleans(), st.integers(-3, 10 ** 13), st.floats(), st.text(max_size=12),
                    st.sampled_from([[], {}, [1], {"key": "alphalab/x"}, "complete", "running", "2027-01-12",
                                     "2027-01-12T07:00:00+00:00", "publish", "nightly-2027-01-12", "a" * 64]))
@@ -175,7 +176,8 @@ def _paths(x, at=()):
 
 def corrupt(data: bytes, how: str, i: int, value) -> bytes:
     """``data`` stored wrong: a space appended, cut in half, or (a JSON record) its ``i``-th node (in document order,
-    the record itself first) given ``value`` or dropped; a byte flipped in anything else."""
+    the record itself first) given ``value``, dropped, or bumped (a number one more, a string one character longer:
+    a record that still looks valid, e.g. another revision); a byte flipped in anything else."""
     if how == "space":
         return data + b" "
     if how == "truncate":
@@ -192,8 +194,13 @@ def corrupt(data: bytes, how: str, i: int, value) -> bytes:
     node = doc
     for p in at[:-1]:
         node = node[p]
+    old = node[at[-1]]
     if how == "drop":
         del node[at[-1]]
+    elif how == "bump" and isinstance(old, (int, float)) and not isinstance(old, bool):
+        node[at[-1]] = old + 1
+    elif how == "bump" and isinstance(old, str):
+        node[at[-1]] = old + ("0" if old[-1:].isdigit() else "x")
     else:
         node[at[-1]] = value
     return json.dumps(doc).encode("utf-8")
@@ -251,7 +258,8 @@ def private(rec: dict, ns=None, bucket: Bucket | None = None) -> None:
         if not isinstance(doc, dict):
             continue
         if key.endswith("/status.json") and isinstance(doc.get("detail"), str) and doc["detail"]:
-            assert doc["detail"] not in text
+            # a short one ("x", "running") is in any brief, so look for it only when long enough to be the detail
+            assert len(doc["detail"]) < 12 or json.dumps(doc["detail"])[1:-1] not in text
         for s in doc.get("survivors") or () if isinstance(doc.get("survivors"), list) else ():
             d = s.get("detail") if isinstance(s, dict) else None
             for k in ("statement", "source"):
@@ -279,7 +287,8 @@ def published(ns, day: date = DAY) -> dict:
     folder = ns.runs / pub.status["run_id"]  # the very files the report command wrote beside the records
     assert js == (folder / "report.json").read_bytes() and md == (folder / "report.md").read_bytes()
     base = nightly.date_prefix(day, nightly.PREFIX)
-    assert pub.status["report"]["json"]["key"] == f"{base}report-{nightly._digest(js)['sha256'][:16]}.json"
+    assert pub.status["report"]["json"]["key"] == (f"{base}report-{pub.status['attempt_id'][:12]}-"
+                                                   f"{nightly._digest(js)['sha256'][:16]}.json")
     assert pub.page == pub.status["page"]["key"] and _plain(pub.page) == f"status-r{pub.status['revision']}.md"
     assert ns.bucket.objects[pub.page].decode("utf-8") == nightly.render_status(pub.status)
     return rep
@@ -642,6 +651,72 @@ def test_an_idea_or_source_carrying_private_text_stays_in_the_private_report(env
     assert b["lines"][3].startswith("**Synthetic idea H2.** · ")
 
 
+def test_the_reviews_private_text_arithmetic_bare_links_and_short_values_stay_in_the_private_report(env):
+    path = Path(env.new[env.new.index("--hypotheses") + 1])
+    cards = json.loads(path.read_text("utf-8"))
+    cards[0]["statement"] = "Trend in close + returns"  # arithmetic
+    cards[0]["source"] = "See example.invalid/paper"  # a bare link
+    path.write_text(json.dumps(cards), encoding="utf-8")
+    assert env.night() == 0
+    rep = published(env)
+    s = rep["survivors"][0]
+    assert s["detail"]["statement"] == cards[0]["statement"] and s["hypothesis_id"] == "H1"
+    b = env.brief()
+    assert (b["picks"][0]["idea"], b["picks"][0]["source"]) == (None, None)
+    assert "close + returns" not in json.dumps(b) and "example.invalid" not in json.dumps(b)
+    region = s["detail"]["settings"]["region"]  # a short settings value, and an expression of three characters
+    assert nightly.public_text(f"Works in {region} stocks", nightly._private(s)) is None
+    assert nightly.public_text("Buy low names", ["low"]) is None and nightly.public_text("Buy slow names", ["low"])
+
+
+def test_a_status_with_a_malformed_stage_or_a_long_valid_run_id(env, capsys):
+    """A stage of another type, at the status or at one of its attempts, makes the record not readable (no reader
+    fails, the fallback holds, no attempt writes over it); a 128-character run id the CLI accepts is readable."""
+    env.sim.outcome = lambda expr, s: (1.5, 0)
+    older = DAY - timedelta(days=2)
+    assert env.night(older) == 0
+    key = nightly.date_prefix(DAY) + nightly.STATUS_JSON
+    att = nightly.Attempt(env.bucket, DAY, nightly.run_id_for(DAY), nightly.PREFIX, None, None, lambda: NIGHT)
+    att.write("stopped", "search", reason="A synthetic stop", next_action="Rerun it")
+    good = env.bucket.objects[key]
+    for change in (lambda s: s.__setitem__("stage", ["search"]), lambda s: s.__setitem__("stage", {"a": 1}),
+                   lambda s: s["attempts"][0].__setitem__("stage", {"a": 1}),
+                   lambda s: s["attempts"][0].__setitem__("stage", ["search"])):
+        s = json.loads(good)
+        change(s)
+        env.bucket.objects[key] = json.dumps(s).encode("utf-8")
+        pub = nightly.read_date(env.bucket, DAY)
+        assert pub.status is None and pub.problem.endswith(("(stage)", "(attempts)"))
+        b = env.brief()
+        assert b["state"] == "missing" and b["last_complete"]["run_date"] == older.isoformat()
+        before = dict(env.bucket.objects)
+        assert env.night(new=False) == nightly.EXIT_FAILED and env.bucket.objects == before
+    assert capsys.readouterr().out.count("is not readable") == 4
+    long_id = "r" + "0123456789abcdef" * 7 + "x" * 15  # 128 characters, a run id the CLI accepts
+    assert len(long_id) == 128 and nightly.valid_id(long_id) and nightly.public_name(long_id) is None  # "secret"
+    day = DAY - timedelta(days=1)
+    att = nightly.Attempt(env.bucket, day, long_id, nightly.PREFIX, None, None, lambda: NIGHT)
+    att.write("stopped", "search", reason="A synthetic stop", next_action="Rerun it")
+    pub = nightly.read_date(env.bucket, day)
+    assert pub.status is not None and pub.status["run_id"] == long_id and pub.page is not None
+    assert env.brief(day)["run_id"] == long_id
+
+
+def test_the_brief_never_links_the_page_of_another_revision(env):
+    att = nightly.Attempt(env.bucket, DAY, nightly.run_id_for(DAY), nightly.PREFIX, None, None, lambda: NIGHT)
+    att.write("running", "search")
+    key = nightly.date_prefix(DAY) + nightly.STATUS_JSON
+    s = json.loads(env.bucket.objects[key])
+    assert nightly.read_date(env.bucket, DAY).page == s["page"]["key"]
+    s["revision"] = 2  # only status.json changed: its page is revision 1's
+    env.bucket.objects[key] = json.dumps(s).encode("utf-8")
+    pub = nightly.read_date(env.bucket, DAY)
+    assert pub.status["revision"] == 2 and pub.page is None
+    b = env.brief()
+    assert (b["revision"], b["link"]) == (2, None)
+    assert b["lines"][-1] == "The run status page of this revision is not available; there is no complete report yet."
+
+
 def test_a_finished_run_replayed_for_a_date_keeps_its_snapshot_date(env, monkeypatch):
     env.sim.selection.sharpe = lambda expr: WEAK  # zero picks: the report measures nothing, so opens no snapshot
     earlier = DAY - timedelta(days=1)
@@ -857,30 +932,44 @@ def test_wherever_an_attempt_dies_no_complete_status_points_to_another_report(ba
             assert final.status is None or final.status["run_id"] != RUN_ID
 
 
+WRITE_FAULT = st.one_of(st.none(), st.tuples(st.integers(1, 10), st.sampled_from(["fail", "interrupt", "kill", "garble"]),
+                                             st.sampled_from(HOW), st.integers(0, 2000), VALUES))
+WRITTEN = "2027-01-12T07:00:00+00:00"  # both writers' reports written "in the same second": identical bytes
+
+
 @PROPERTY
-@given(draws=OUTCOMES, at=st.integers(1, 30), elsewhere=st.booleans(),
-       fault=st.one_of(st.none(), st.tuples(st.integers(1, 10), st.sampled_from(["fail", "interrupt", "kill"]))))
-# a clean attempt's 21st bucket operation is the put of its complete status.json: B runs just before it (the review's
-# interleaving: another writer's report goes up just before the first writer names its own)
-@example(draws=[(1.0, 0)] * 6, at=21, elsewhere=True, fault=None)
-@example(draws=[(1.0, 0)] * 6, at=21, elsewhere=True, fault=(9, "kill"))  # B's report up, B killed before its record
-@example(draws=[(1.0, 0)] * 6, at=21, elsewhere=False, fault=None)
-@example(draws=[(1.0, 0)] * 6, at=12, elsewhere=True, fault=(7, "interrupt"))
-@example(draws=[(1.0, 0)] * 6, at=1, elsewhere=True, fault=(3, "fail"))  # B fails before A reads: A resumes it
+@given(draws=OUTCOMES, at=st.integers(1, 30), elsewhere=st.booleans(), fault=WRITE_FAULT, a_fault=WRITE_FAULT)
+# a clean attempt's operations: 1-5 reads, then each status write is a check (get), its page and status.json (puts);
+# 15 report.json put, 16 its read-back, 17 report.md put, 18 its read-back, 19-21 the complete status, 22-25 read-back
+@example(draws=[(1.0, 0)] * 6, at=21, elsewhere=True, fault=None, a_fault=None)  # B just before A names its report
+@example(draws=[(1.0, 0)] * 6, at=21, elsewhere=True, fault=(9, "kill", "space", 0, None), a_fault=None)
+@example(draws=[(1.0, 0)] * 6, at=21, elsewhere=False, fault=None, a_fault=None)
+@example(draws=[(1.0, 0)] * 6, at=12, elsewhere=True, fault=(7, "interrupt", "space", 0, None), a_fault=None)
+@example(draws=[(1.0, 0)] * 6, at=1, elsewhere=True, fault=(3, "fail", "space", 0, None), a_fault=None)
+# the review's case: B completes while A's report.md upload (A's 8th put) is in flight; A's upload lands cut short
+@example(draws=[(1.0, 0)] * 6, at=17, elsewhere=True, fault=None, a_fault=(8, "garble", "truncate", 0, None))
+@example(draws=[(1.0, 0)] * 6, at=15, elsewhere=True, fault=(8, "garble", "truncate", 0, None), a_fault=None)
+@example(draws=[(1.0, 0)] * 6, at=17, elsewhere=True, fault=(10, "garble", "bump", 3, None), a_fault=None)
 def test_two_writers_for_one_date_never_leave_a_complete_status_naming_other_bytes(base, screened, draws, at,
-                                                                                    elsewhere, fault):
-    """Writer A (a clean attempt) and writer B (an attempt for the same date and run from another runs root, perhaps
-    refused, interrupted or killed at one of its puts) overlap: B runs in full just before A's ``at``-th bucket
-    operation (after A, when A has fewer). On one machine, B is refused while A runs, and writes nothing. On two
-    machines (no lock in common): after every put, a complete status names a report that matches it; a writer that
-    exits 0 leaves the date complete as it returns; the date before is untouched and stays the fallback; and one more
-    clean attempt leaves the date complete, its report matching the run's checkpoint."""
-    with tempfile.TemporaryDirectory() as tmp:
+                                                                                    elsewhere, fault, a_fault):
+    """Writer A and writer B: attempts for the same date and run from two runs roots whose reports come out byte for
+    byte the same, each perhaps failing, interrupted, killed or stored wrong (other bytes, values or types, cut short)
+    at one of its puts. B runs in full just before A's ``at``-th bucket operation (after A, when A has fewer). On one
+    machine, B is refused while A runs, and writes nothing. On two (no lock in common): after every put, a complete
+    status as written names a report that matches it; a writer that exits 0 leaves the date complete as it returns; a
+    writer that looks at the date after the other replaced its status writes no record over it; the date before is
+    untouched and stays the fallback; and one more clean attempt leaves the date complete, its report matching the
+    run's checkpoint, unless a status was stored so wrong that no reader can trust it: no attempt writes over that."""
+    real_build = report_module.build
+    with tempfile.TemporaryDirectory() as tmp, pytest.MonkeyPatch.context() as mp:
+        mp.setattr(report_module, "build", lambda state, pool=None, *, written_at=None: real_build(
+            state, pool, written_at=WRITTEN))
         root = Path(tmp)
         runs = _measured(base, screened, root, draws)
         runs_b = root / "runs-b"
         shutil.copytree(runs, runs_b)  # the same run's records in another runs root
         bucket, old = Bucket(), date(2027, 1, 5)
+        key = nightly.date_prefix(DAY) + nightly.STATUS_JSON
 
         def args(where: Path, day: date = DAY):
             return parse("--date", day.isoformat(), "--run-id", RUN_ID, "--runs-root", str(where), "--pool-root",
@@ -897,19 +986,23 @@ def test_two_writers_for_one_date_never_leave_a_complete_status_naming_other_byt
             b["a_read"] = ("get", key) in bucket.log  # A had read the date's status (before B, only A reads it)
             last = bucket.log[-1] if bucket.log else ("", "")  # A's last operation before B: was A mid-write?
             b["mid_write"] = last == ("get", key) or (last[0] == "put" and _plain(last[1]).startswith("status-r"))
-            if fault is not None:
-                _arm(bucket, *fault)
+            pending = (bucket.fail_at, bucket.fault, bucket.garble_at, bucket.garble)  # A's own fault, if not yet hit
+            _arm(bucket, *(fault or (None, None)))
             b["code"] = _run(args(runs_b), bucket, locks=there)
-            _arm(bucket, None, None)
-            b["puts"], b["during"], b["end"] = len(bucket.puts) - puts, during, len(bucket.log)
+            n = len(bucket.puts) - puts
+            bucket.fail_at, bucket.fault, bucket.garble_at, bucket.garble = pending
+            bucket.fail_at = None if bucket.fail_at is None else bucket.fail_at + n  # still A's k-th put
+            bucket.garble_at = None if bucket.garble_at is None else bucket.garble_at + n
+            b["puts"], b["during"], b["end"] = n, during, len(bucket.log)
             b["records"] = bucket.log[start:].count(("put", key))  # the date's status records B stored
             if b["code"] == 0:
                 assert nightly.read_date(bucket.view(), DAY).complete
 
-        key = nightly.date_prefix(DAY) + nightly.STATUS_JSON
+        _arm(bucket, *(a_fault or (None, None)))
         bucket.hook = (bucket.ops + at, writer_b)
         b["a"] = a = _run(args(runs), bucket, locks=here)
-        assert a in (0, nightly.EXIT_FAILED)  # failed only when B wrote the date's status meanwhile (Superseded)
+        _arm(bucket, None, None)
+        assert a in (None, 0, nightly.EXIT_FAILED, nightly.EXIT_INTERRUPTED)
         if a == 0:
             assert nightly.read_date(bucket.view(), DAY).complete
         if b.get("during") and b["a_read"] and b["records"] and not b["mid_write"]:
@@ -919,13 +1012,22 @@ def test_two_writers_for_one_date_never_leave_a_complete_status_naming_other_byt
         if bucket.hook is not None:  # A was done first: B runs after it
             bucket.hook = None
             writer_b()
+            _arm(bucket, None, None)
         if not elsewhere and b["during"]:  # one machine: one writer per destination
-            assert (a, b["code"], b["puts"]) == (0, nightly.EXIT_FAILED, 0)
+            assert (b["code"], b["puts"]) == (nightly.EXIT_FAILED, 0)
         assert b["code"] in (None, 0, nightly.EXIT_FAILED, nightly.EXIT_INTERRUPTED)
+        reports = [r / RUN_ID / nightly.REPORT_JSON for r in (runs, runs_b)]
+        if all(r.is_file() for r in reports):  # the case of the review: the same bytes from both writers
+            assert reports[0].read_bytes() == reports[1].read_bytes()
         assert {k: v for k, v in bucket.objects.items() if k in older} == older
-        assert _run(args(runs), bucket, locks=here) == 0
+        assert nightly.last_complete(bucket, DAY).run_date == old
+        code = _run(args(runs), bucket, locks=here)
         pub = nightly.read_date(bucket, DAY)
-        assert pub.complete and nightly.last_complete(bucket, DAY).run_date == old
+        if not pub.complete:  # only a status stored wrong stops the date, and no attempt writes over it blindly
+            assert code == nightly.EXIT_FAILED and key in bucket.wrong
+            assert pub.status is None or pub.status["run_id"] != RUN_ID
+            return
+        assert code == 0
         rep, _, md = report_files(bucket, pub)
         nightly.check_report(rep, RunState.resume(RUN_ID, runs), md.decode("utf-8"))
         rec = nightly.brief(bucket, DAY, now=NIGHT)
@@ -954,20 +1056,22 @@ def dates_published(base, screened, tmp_path):
     return SimpleNamespace(objects=dict(bucket.objects), runs=runs, run=run, now=night + timedelta(hours=1))
 
 
-@PROPERTY
-@given(target=st.sampled_from([MID, DAY, NEXT]), how=st.sampled_from(HOW), i=st.integers(0, 2000), value=VALUES)
-@example(target=MID, how="value", i=0, value=[])  # the record itself replaced
-def test_a_status_with_any_value_or_type_corrupted_never_breaks_a_reader(dates_published, target, how, i, value):
-    """Any one value or type changed or dropped anywhere in a date's status record (or the record cut short, or
-    with a space more): reading the date, and the brief of every date, never fail and stay private; the date is
-    trusted complete only with a report that matches it (its brief's picks are that report's); a page the brief links
-    is the page its record names, as named; the latest verified date before each morning stays its fallback; and a
-    record no reader can trust is never written over by an attempt."""
+@settings(PROPERTY, max_examples=200)
+@given(target=st.sampled_from([MID, DAY, NEXT]), data=st.data())
+def test_a_status_with_any_value_or_type_corrupted_never_breaks_a_reader(dates_published, target, data):
+    """Any one node of a date's status record (any field, at the record or in one of its attempts, its page or report
+    manifest, its summary) given another value or type, dropped or bumped to a valid-looking neighbour (another
+    revision, attempt or count), or the record cut short or with a space more: reading the date, and the brief of
+    every date, never fail and stay private; the date is trusted complete only with a report that matches it (its
+    brief's picks are that report's); a page the brief links shows the very record the brief read; the latest
+    verified date before each morning stays its fallback; and a record no reader can trust is never written over."""
     t = dates_published
     bucket = Bucket()
     bucket.objects = dict(t.objects)
     key = nightly.date_prefix(target) + nightly.STATUS_JSON
-    bucket.objects[key] = corrupt(bucket.objects[key], how, i, value)
+    paths = list(_paths(json.loads(bucket.objects[key])))
+    how, i = data.draw(st.sampled_from(HOW), "how"), data.draw(st.integers(0, len(paths) - 1), "node")
+    bucket.objects[key] = corrupt(bucket.objects[key], how, i, data.draw(VALUES, "value"))
     pub = nightly.read_date(bucket, target)
     for day in (OLD, MID, DAY, NEXT, NEXT + timedelta(days=1)):
         rec = nightly.brief(bucket, day, now=t.now)
@@ -985,34 +1089,76 @@ def test_a_status_with_any_value_or_type_corrupted_never_breaks_a_reader(dates_p
         assert rec["state"] == "missing" and rec["reason"].endswith("is not readable") and rec["link"] is None
         before = dict(bucket.objects)
         assert t.run(target, bucket) == nightly.EXIT_FAILED and bucket.objects == before
-    elif rec["link"] is not None:  # the page of the revision the brief read, as its record names it
-        assert pub.page == pub.status["page"]["key"]
-        assert nightly._digest(bucket.objects[pub.page]) == {k: pub.status["page"][k] for k in ("sha256", "bytes")}
+    elif rec["link"] is not None:  # the page of the very record the brief read
+        assert _last_signed(bucket) == pub.page == pub.status["page"]["key"]
+        assert bucket.objects[pub.page].decode("utf-8") == nightly.render_status(pub.status)
+        assert rec["revision"] == pub.status["revision"] and f"revision {rec['revision']}" in rec["link"]["what"]
 
 
-# what a pick's private detail looks like, and words an idea may hold
-SURVIVOR = {"detail": {"expression": "ts_rank(close, 20) - rank(volume)",
-                       "settings": {"region": "USA", "universe": "TOP3000", "neutralization": "SUBINDUSTRY",
-                                    "decay": 4, "nanHandling": "ON"},
-                       "settings_ui": "Region: USA\nUniverse: TOP3000\nNeutralization: Subindustry\nDecay: 4"},
-            "held_out": {"coverage": "returns has no year file for 2024"}}
+def _last_signed(bucket: Bucket) -> str:
+    """The key of the brief's last signed link: the run status page's, signed after the fallback's."""
+    return bucket.signed[-1][0]
+
+
+@given(run_id=st.from_regex(r"[A-Za-z0-9][A-Za-z0-9._-]{0,127}", fullmatch=True))
+@example(run_id="r" + "0123456789abcdef" * 7 + "x" * 15)  # 128 characters, which look like a secret to the redactor
+@example(run_id="a" * 40)
+@example(run_id="Z")
+def test_any_run_id_the_cli_accepts_is_a_readable_status(run_id):
+    """Every run id ``alab search run`` accepts (``run_state._check_id``), of any length it allows, makes a status
+    record readers accept and its attempt can go on writing; the brief carries it."""
+    from alphalab.search.run_state import _check_id
+
+    _check_id("run id", run_id)
+    bucket = Bucket()
+    att = nightly.Attempt(bucket, DAY, run_id, nightly.PREFIX, None, None, lambda: NIGHT)
+    att.write("running", "search")
+    att.write("stopped", reason="A synthetic stop", next_action="Rerun it")
+    pub = nightly.read_date(bucket, DAY)
+    assert pub.status is not None and pub.status["run_id"] == run_id and pub.page is not None, pub.problem
+    assert nightly.brief(bucket, DAY, now=NIGHT)["run_id"] == run_id
+
+
+# a pick's private detail (its expression and region drawn), and words an idea may hold
+FIELDS = ("low", "cap", "vwap", "open", "adv20", "ts_rank(close, 20) - rank(volume)")
+REGIONS = ("USA", "CHN", "EUR", "JPN", "KOR")
 WORDS = ("Momentum", "in", "small", "firms", "reverses", "after", "earnings", "news,", "and", "value", "spreads",
-         "widen", "Doe", "Roe", "(2001),", "card", "H1", "over", "20", "days.", "subindustry", "peers")
-MARKERS = ("ts_rank(close, 20) - rank(volume)", "rank(volume)", "SUBINDUSTRY", "TOP3000", "Region: USA",
-           "Neutralization: Subindustry", "decay: 4", "Returns has no year file for 2024", "https://example.invalid/p",
-           "www.example.com", "sk-synthetic0key0abcdef", "password=hunter22", "close_price", "{x}", "a <b>", "$5",
-           "#3", "me@example.com", "x|y", "a;b", "`x`", "A" * 44)
+         "widen", "Doe", "Roe", "(2001),", "card", "H1", "over", "20", "days.", "subindustry", "peers", "R&D",
+         "mean-reversion", "2014-2023", "U.S.", "e.g.", "20%", "lower", "capital", "opened", "Is", "it", "real?")
+TERMS = ("close", "returns", "volume", "x", "2", "rank")
+OPS = ("+", "*", "/", "^", "<", ">", "==", "!=", ">=", "<=", "&&", "||", "-")
+MARKERS = st.one_of(
+    st.sampled_from(["SUBINDUSTRY", "TOP3000", "Region: USA", "Neutralization: Subindustry", "decay: 4",
+                     "Returns has no year file for 2024", "https://example.invalid/p", "www.example.com",
+                     "sk-synthetic0key0abcdef", "password=hunter22", "close_price", "{x}", "a <b>", "$5", "#3",
+                     "me@example.com", "x|y", "a;b", "`x`", "A" * 44, "rank(volume)"]),
+    st.builds(lambda a, op, b: f"{a} {op} {b}", st.sampled_from(TERMS), st.sampled_from(OPS),
+              st.sampled_from(TERMS)),  # arithmetic
+    st.builds(lambda a, op, b: f"{a}{op}{b}", st.sampled_from(TERMS), st.sampled_from(OPS[:-1]),
+              st.sampled_from(TERMS)),
+    st.builds(lambda a, b, c: f"{a} ? {b} : {c}", st.sampled_from(TERMS), st.sampled_from(TERMS),
+              st.sampled_from(TERMS)),
+    st.builds(lambda h, tld, p: f"{h}.{tld}{p}", st.sampled_from(["example", "arxiv", "ssrn", "my-site", "x2"]),
+              st.sampled_from(["invalid", "org", "com", "io"]), st.sampled_from(["", "/paper", "/a/b?x=1"])),  # bare
+)
 
 
-@given(words=st.lists(st.sampled_from(WORDS), min_size=1, max_size=12), marker=st.sampled_from(MARKERS),
-       at=st.integers(0, 12))
-def test_an_idea_with_any_private_text_in_it_is_never_carried(words, marker, at):
-    """Plain words are carried as written; the same words with any of a pick's private detail (its expression,
-    a settings line or value, its coverage reason) or code, markup, a link, an address or a secret anywhere in them
-    are not."""
-    items = nightly._private(SURVIVOR)
+@given(words=st.lists(st.sampled_from(WORDS), min_size=1, max_size=12), at=st.integers(0, 12), data=st.data())
+def test_an_idea_with_any_private_text_in_it_is_never_carried(words, at, data):
+    """Plain words (with a hyphen inside a word, R&D, 20%, a question) are carried as written; the same words with
+    any of the pick's private detail anywhere in them are not: its expression, however short and in any case, a
+    settings value as written however short (``USA``), a settings line, its coverage reason; nor with arithmetic, a
+    ternary, code, markup, a link or a bare host name, an address or a secret."""
+    expr, region = data.draw(st.sampled_from(FIELDS), "expression"), data.draw(st.sampled_from(REGIONS), "region")
+    pick = {"detail": {"expression": expr,
+                       "settings": {"region": region, "universe": "TOP3000", "neutralization": "SUBINDUSTRY",
+                                    "decay": 4, "nanHandling": "ON"},
+                       "settings_ui": f"Region: {region}\nUniverse: TOP3000\nNeutralization: Subindustry\nDecay: 4"},
+            "held_out": {"coverage": "returns has no year file for 2024"}}
+    items = nightly._private(pick)
     plain = " ".join(words)
     assert nightly.public_text(plain, items) == plain
+    marker = data.draw(st.one_of(MARKERS, st.sampled_from([expr, expr.upper(), expr.capitalize(), region])), "marker")
     assert nightly.public_text(" ".join([*words[:at], marker, *words[at:]]), items) is None
     assert nightly.public_text(plain + "\n" * 3 + "  ", items) == plain  # on one line
     assert nightly.public_text(None, items) is None and nightly.public_text("", items) is None
@@ -1042,7 +1188,16 @@ MUTATIONS = (  # (what, change, caught by the fields read straight from the run'
     ("count", _count("hypotheses_generated"), True),
     ("count", _count("hypotheses_shortlisted"), True),
     ("count", _count("budget"), True),
-    ("count", lambda r, i: r["counts"].__setitem__("survivors", float(r["counts"]["survivors"])), False),  # its type
+    # a value of another type that compares equal (21.0 == 21, True == 1), even when the builder emits it
+    ("count", lambda r, i: r["counts"].__setitem__("survivors", float(r["counts"]["survivors"])), True),
+    ("count", lambda r, i: r["counts"].__setitem__("variants_declared", float(r["counts"]["variants_declared"])),
+     True),
+    ("count", lambda r, i: r["counts"].__setitem__("budget", float(r["counts"]["budget"])), True),
+    ("rank", lambda r, i: r["survivors"][i].__setitem__("rank", float(r["survivors"][i]["rank"])), True),
+    ("held-out", lambda r, i: r["survivors"][i]["held_out"].__setitem__(
+        "sessions", float(r["survivors"][i]["held_out"]["sessions"])), True),
+    ("held-out", lambda r, i: r["survivors"][i]["held_out"].__setitem__(
+        "short", int(r["survivors"][i]["held_out"]["short"])), True),
     ("ranking", lambda r, i: r["survivors"].insert((i + 1) % len(r["survivors"]), r["survivors"].pop(i)), True),
     ("ranking", lambda r, i: r["survivors"].pop(i), True),
     ("reason", lambda r, i: r["survivors"][i].__setitem__("reason", "an invented reason"), True),
@@ -1077,7 +1232,8 @@ MUTATIONS = (  # (what, change, caught by the fields read straight from the run'
 @PROPERTY
 @given(draws=OUTCOMES, which=st.integers(0, len(MUTATIONS) - 1), pick=st.integers(0, 5))
 @example(draws=[(1.0, 0)] * 6, which=2, pick=3)  # the review's wrong variants_declared
-@example(draws=[(1.0, 0)] * 6, which=12, pick=0)  # the review's invented reason
+@example(draws=[(1.0, 0)] * 6, which=10, pick=0)  # the review's float variants_declared, emitted by the builder
+@example(draws=[(1.0, 0)] * 6, which=17, pick=0)  # the review's invented reason
 def test_any_change_to_a_report_is_caught_against_its_checkpoint(base, screened, draws, which, pick):
     """The report as built matches its checkpoint (and its Markdown); any one change to a field (a count or its type,
     the ranking, a pick's reason, idea, source, expression, settings, numbers, coverage, pool entry or copy block, the
