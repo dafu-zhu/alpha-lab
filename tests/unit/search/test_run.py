@@ -148,7 +148,7 @@ class Sim:
     def __init__(self, stop_at: int | None = None, fail: str | None = None, sharpe=sharpe_of):
         self.calls, self.stop_at, self.fail, self.sharpe = 0, stop_at, fail, sharpe
 
-    def __call__(self, snapshot, expr, settings=None, universe_override=None):
+    def __call__(self, snapshot, expr, settings=None, universe_override=None, keep_weights=True):
         self.calls += 1
         if self.calls == self.stop_at:
             raise KeyboardInterrupt("synthetic interruption")
