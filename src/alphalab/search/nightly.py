@@ -5,15 +5,24 @@ date>/`` (``alab search nightly``); and the Reporter's input for a date (``alab 
 **Dates.** The run date is the scheduled date in Central time (``TIMEZONE``), the night a job belongs to: the
 scheduler passes it (``--date``; default today in Central time, never a later day), so a retry after midnight keeps
 its night. The snapshot's date is the last session of the data the run reads (its holdout's, else its selection
-window's), recorded when the run opens its snapshot. The two stay apart: the dated prefix, the brief and its id carry
-the run date; the status's ``snapshot`` carries the snapshot's id and date.
+window's), recorded when the run opens its snapshot (a finished run replayed for a date opens it once more, as its
+records pinned it). The two stay apart: the dated prefix, the brief and its id carry the run date; the status's
+``snapshot`` carries the snapshot's id and date.
 
 **One checkpoint and one brief per date.** A date's run is ``nightly-<run date>`` (``--run-id`` names another, e.g. a
 finished run replayed for a date); the first status binds the date to it, and another run for that date is refused.
 Every attempt (a retry, a resume after a stop) reopens that checkpoint with ``alab search run --resume`` (the
 configuration and plan it recorded, whatever the new-run options say) and rewrites the date's one ``status.json``
 under the same ``brief_id`` with the next ``revision``, so the Reporter updates one brief. A date already complete is
-left as it is. One attempt per run at a time: a lock beside the run's records.
+left as it is.
+
+**One writer per date.** An attempt holds two locks: one for its destination (bucket, prefix and date) in a folder of
+the machine (``LOCKS``, default ``~/.local/state/alphalab/nightly-locks``), so attempts with other run ids or runs
+roots wait their turn, and one beside the run's records. The bucket has no compare-and-swap, so across machines each
+status write first checks that ``status.json`` is still the one the attempt last read or wrote; when another attempt
+wrote it meanwhile, this one stops (``Superseded``) without writing. Report files are named by their content and never
+change, so even overlapping writers on two machines cannot make a complete status name other bytes, and an attempt
+says complete only when its own complete status reads back as written.
 
 **The steps** (``STAGES``): ``setup`` and ``search`` (``alab search run``), ``holdout`` and ``report`` (``alab search
 report``: measure the frozen shortlist on the holdout and write ``report.md`` and ``report.json`` beside the run's
@@ -22,27 +31,33 @@ records), ``check`` (``check_report``: the report against the checkpoint, and it
 (no provider could answer, or an interruption: the run resumes from its checkpoint on the next attempt) or ``failed``
 (refused, an error, a report that does not match its checkpoint: the private status says why), with the stage, the
 next action, the progress the records hold and the last complete date. A job killed outright leaves ``running``; the
-brief says when it was last updated and calls it stale after ``STALE_HOURS``.
+brief says when it was last updated and calls it stale after ``STALE_HOURS``. The steps' own output (it names
+expressions and settings) and any traceback go, redacted, only to the private log beside the run's records
+(``LOG``); the job's log gets this command's own lines.
 
-**Publication.** ``running`` at ``publish``; then ``report.json`` and ``report.md``, each read back and compared; then
-``complete`` with the size and sha256 of both. So a complete status always names a whole report, wherever an attempt
-dies. ``read_date`` trusts a complete status only when both report files match it, the Markdown renders from the
-JSON and the status's summary is the report's. A date's objects are written only by its own attempts and never
-deleted, so the last complete date stays the fallback (``last_complete``). ``status.md`` is written before
-``status.json``, the record readers trust.
+**Publication.** ``running`` at ``publish``; then the report, ``report-<id>.json`` and ``report-<id>.md`` (``<id>``:
+the start of the JSON's sha256), each read back and compared; then ``complete`` with the key, size and sha256 of both.
+So a complete status always names a whole report, wherever an attempt dies. Each status revision also gets its own
+page, ``status-r<revision>-<id>.md``, written before ``status.json`` names it, so a link to it shows that revision and
+no other. ``read_date`` trusts a status only when it is a well-formed record of the date, and a complete one only when
+both report files match it, the Markdown renders from the JSON and the status's summary is the report's. A date's
+objects are written only by its own attempts and never deleted, so the last complete date stays the fallback
+(``last_complete``), whatever a later date holds.
 
 **The Reporter's input** (``brief``): the date's state (``complete``, ``stopped``, ``failed``, ``running`` or
-``missing`` when nothing was published for it), the outcome (``picks`` or ``zero_picks``), the holdout coverage
-(``full`` or ``partial``), counts, each pick's idea, reason, in-sample Sharpe and held-out Sharpe, turnover and
-sessions (None: unavailable), the stage, reason and next action in fixed words, the last complete date, suggested
-brief lines, and signed links that expire (``LakeClient.presign``): to the private report, or to the private run
-status when the date is not complete, and to the last complete report. It holds no expression, setting, field id,
-PnL series, error text or source diagnostic; those stay in the private report and status.
+``missing`` when nothing readable was published for it), the outcome (``picks`` or ``zero_picks``), the holdout
+coverage (``full`` or ``partial``), counts, each pick's idea, source, reason, in-sample Sharpe and held-out Sharpe,
+turnover and sessions (None: unavailable), the stage, reason and next action in fixed words, the last complete date,
+suggested brief lines, and signed links that expire (``LakeClient.presign``): to the private report, or to the page of
+the run status revision it read when the date is not complete, and to the last complete report. An idea, source or
+hypothesis id is carried only when it reads as plain words (``public_text``): no code, settings, link, secret or text
+of the pick's private detail; else it is None and the line says the idea is in the private report. It holds no
+expression, setting, PnL series, error text or source diagnostic; those stay in the private report and status.
 
-PRIVATE: the report and the status hold expressions, settings, field ids and PnL-derived numbers; they go only to the
-private bucket and the run's records folder, never into git or a public channel. A signed link opens one private
-object until it expires: it goes only to the intended reader. The user runs any BRAIN simulation and decides any
-submission; nothing here calls BRAIN.
+PRIVATE: the report, the status and the log hold expressions, settings, field ids and PnL-derived numbers; they go
+only to the private bucket and the run's records folder, never into git or a public channel. A signed link opens one
+private object until it expires: it goes only to the intended reader. The user runs any BRAIN simulation and decides
+any submission; nothing here calls BRAIN.
 """
 from __future__ import annotations
 
@@ -51,10 +66,12 @@ import contextlib
 import hashlib
 import json
 import math
+import os
 import re
 import sys
 import traceback
-from collections.abc import Callable, Iterator, Mapping, Sequence
+import uuid
+from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
@@ -67,10 +84,12 @@ from alphalab.search.run_state import RunState, RunStateError, refuse_inside_git
 TIMEZONE = ZoneInfo("America/Chicago")  # the schedule's clock: run dates are Central dates
 PREFIX = "alphalab/reports"  # the private dated reports: <PREFIX>/date=<run date>/
 FORMAT = 1  # the status and brief records' format
-STATUS_MD, STATUS_JSON = "status.md", "status.json"
-REPORT_MD, REPORT_JSON = report_module.MARKDOWN, report_module.JSON
+STATUS_JSON = "status.json"  # the date's status: the record readers trust (its pages: status-r<n>-<id>.md)
+REPORT_MD, REPORT_JSON = report_module.MARKDOWN, report_module.JSON  # beside the run's records
 RUN_PREFIX = "nightly-"  # a date's run id: nightly-<run date>
 LOCK = "nightly.lock"  # beside the run's records: one attempt per run at a time
+LOG = "nightly.log"  # beside the run's records: the steps' output and tracebacks, redacted (PRIVATE)
+LOCKS: Path | None = None  # the machine's date locks (None: $XDG_STATE_HOME or ~/.local/state, alphalab/nightly-locks)
 LINK_HOURS, MAX_LINK_HOURS = 24, 7 * 24  # how long a brief's links open their objects
 STALE_HOURS = 3  # a running status not updated for this long: the job may have died
 TEXT = "text/plain; charset=utf-8"  # how a link serves Markdown: as text, in any browser
@@ -84,11 +103,22 @@ STAGES = {
     "check": "checking the report against its checkpoint",
     "publish": "publishing the report",
 }
+STATES = ("running", "stopped", "failed", "complete")
+PUBLIC_CHARS = 300  # the longest idea or source a brief carries
 _DATE_DIR = re.compile(r"date=(\d{4}-\d{2}-\d{2})")
+_HEX = re.compile(r"[0-9a-f]{64}")
+_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,127}")  # a run, snapshot or hypothesis id as a brief carries it
+# what plain words never hold: a call, code or markup characters, a link, a settings line
+_NOT_WORDS = re.compile(r"[A-Za-z_][A-Za-z0-9_.]*\(|[_{}\[\]<>=;|\\`$#@~^]|://|\bwww\.|\b(?:region|universe|delay|decay|"
+                        r"neutrali[sz]ation|truncation|pasteuri[sz]ation|nan\s*handling|unit\s*handling)\s*:", re.I)
 
 
 class ReportMismatch(ValueError):
     """A report that does not say what its run's checkpoint holds."""
+
+
+class Superseded(RuntimeError):
+    """Another attempt wrote the date's status since this attempt last read or wrote it: that one owns the date."""
 
 
 def _out(text: str = "") -> None:
@@ -107,6 +137,13 @@ def _iso(t: datetime) -> str:
 
 def _finite(x: Any) -> Any:
     return None if isinstance(x, float) and not math.isfinite(x) else x
+
+
+def _redact(text: str, limit: int = 1000) -> str:
+    """``text`` on one line without anything that looks like a key, token or password (``providers.redact``)."""
+    from alphalab.search.providers import redact
+
+    return redact(text, limit=limit)
 
 
 # -- names --------------------------------------------------------------------------------------------------------------
@@ -144,6 +181,34 @@ def _digest(data: bytes) -> dict:
     return {"sha256": hashlib.sha256(data).hexdigest(), "bytes": len(data)}
 
 
+def report_keys(base: str, js: bytes) -> tuple[str, str]:
+    """The keys of a report under the dated prefix ``base``: ``report-<id>.json`` and ``report-<id>.md``, ``<id>``
+    the start of the JSON's sha256, so a key never holds other bytes."""
+    name = f"{base}report-{hashlib.sha256(js).hexdigest()[:16]}"
+    return f"{name}.json", f"{name}.md"
+
+
+def page_key(base: str, revision: int, page: bytes) -> str:
+    """The key of a status revision's page under ``base``: ``status-r<revision>-<id>.md``, ``<id>`` from its bytes."""
+    return f"{base}status-r{revision}-{hashlib.sha256(page).hexdigest()[:16]}.md"
+
+
+def locks_dir() -> Path:
+    """Where the machine's date locks live: ``LOCKS``, else ``$XDG_STATE_HOME`` (default ``~/.local/state``)
+    ``/alphalab/nightly-locks``."""
+    if LOCKS is not None:
+        return Path(LOCKS)
+    state = os.environ.get("XDG_STATE_HOME")
+    return (Path(state) if state else Path.home() / ".local" / "state") / "alphalab" / "nightly-locks"
+
+
+def date_lock(client: Any, prefix: str, run_date: date, locks: Path) -> Path:
+    """The lock file of one destination, the bucket (its endpoint and name), prefix and date, under ``locks``."""
+    where = "|".join([str(getattr(client, "endpoint", "")), str(getattr(client, "bucket", "")), check_prefix(prefix),
+                      run_date.isoformat()])
+    return Path(locks) / f"{run_date.isoformat()}-{hashlib.sha256(where.encode('utf-8')).hexdigest()[:16]}.lock"
+
+
 # -- what a brief says of a report ---------------------------------------------------------------------------------------
 
 
@@ -156,15 +221,57 @@ def _coverage(h: Mapping[str, Any] | None) -> str:
     return "short" if h["short"] else "full"
 
 
+def public_text(text: Any, private: Iterable[str] = ()) -> str | None:
+    """``text`` on one line when it reads as plain words a brief may carry, else None: a string of 1 to
+    ``PUBLIC_CHARS`` characters with no call, code or markup character (``_ { } [ ] < > = ; | \\ ` $ # @ ~ ^``), link
+    or settings line (``Decay: 4``), nothing that looks like a key, token or password, and none of the ``private``
+    strings (a pick's expression, settings and coverage reason) in it: a settings value of four or more letters as a
+    word, as written; anything else of four or more characters in any case."""
+    if not isinstance(text, str):
+        return None
+    t = " ".join(text.split())
+    if not t or len(t) > PUBLIC_CHARS or _NOT_WORDS.search(t) or _redact(t, limit=10 * PUBLIC_CHARS) != t:
+        return None
+    folded = t.casefold()
+    for p in private:
+        p = " ".join(str(p).split())
+        if len(p) < 4:
+            continue
+        if p.isalnum() and p.upper() == p:  # a settings value (SUBINDUSTRY, TOP3000): the word as written
+            if re.search(rf"\b{re.escape(p)}\b", t):
+                return None
+        elif p.casefold() in folded:
+            return None
+    return t
+
+
+def public_name(text: Any) -> str | None:
+    """A run, snapshot or hypothesis id when it is a plain name (letters, digits, ``.``, ``_``, ``-``; at most 128)
+    with nothing that looks like a secret, else None."""
+    return text if isinstance(text, str) and _NAME.fullmatch(text) and _redact(text) == text else None
+
+
+def _private(s: Mapping[str, Any]) -> list[str]:
+    """The strings of a pick's private detail a brief never repeats: its expression, its settings (the block's
+    lines and every value) and its held-out coverage reason."""
+    d, h = s.get("detail") or {}, s.get("held_out") or {}
+    settings = d.get("settings") if isinstance(d.get("settings"), Mapping) else {}
+    ui = d.get("settings_ui") if isinstance(d.get("settings_ui"), str) else ""
+    return [str(d.get("expression") or ""), *ui.splitlines(), *(v for v in settings.values() if isinstance(v, str)),
+            str(h.get("coverage") or "")]
+
+
 def summarize(rep: Mapping[str, Any]) -> dict:
     """What a brief says of a report record (``report.build``): the outcome, the holdout coverage, the counts, the
-    windows, the first failures and each pick's idea, reason and numbers. No expression, setting, field id or PnL."""
+    windows, the first failures and each pick's idea, source, reason and numbers. The idea, source and hypothesis id
+    only as plain words (``public_text``, ``public_name``; else None). No expression, setting, field id or PnL."""
     c = rep["counts"]
     picks = []
     for s in rep["survivors"]:
-        h, d = s["held_out"], s["detail"]
+        h, d, private = s["held_out"], s["detail"], _private(s)
         picks.append({
-            "rank": s["rank"], "hypothesis_id": s["hypothesis_id"], "idea": d["statement"], "source": d["source"],
+            "rank": s["rank"], "hypothesis_id": public_name(s["hypothesis_id"]),
+            "idea": public_text(d["statement"], private), "source": public_text(d["source"], private),
             "reason": s["reason"], "in_sample_sharpe": s["in_sample"]["sharpe"],
             "held_out": {"coverage": _coverage(h),
                          **{k: None if h is None else h[k]
@@ -186,21 +293,71 @@ def summarize(rep: Mapping[str, Any]) -> dict:
 # -- the report against its checkpoint -----------------------------------------------------------------------------------
 
 
+def _differences(got: Any, want: Any, path: str = "") -> list[str]:
+    """The paths where ``got`` and ``want`` (JSON values) differ, in value or in type."""
+    if isinstance(got, dict) and isinstance(want, dict):
+        out = []
+        for k in sorted(set(got) | set(want), key=str):
+            at = f"{path}.{k}" if path else str(k)
+            out += [at] if k not in got or k not in want else _differences(got[k], want[k], at)
+        return out
+    if isinstance(got, list) and isinstance(want, list):
+        if len(got) != len(want):
+            return [f"{path} (length)"]
+        return [x for i, (g, w) in enumerate(zip(got, want)) for x in _differences(g, w, f"{path}[{i}]")]
+    return [] if type(got) is type(want) and got == want else [path or "the report"]
+
+
+def _is_time(x: Any) -> bool:
+    """Whether ``x`` is an ISO-8601 time with its offset."""
+    if not isinstance(x, str):
+        return False
+    try:
+        return datetime.fromisoformat(x).tzinfo is not None
+    except ValueError:
+        return False
+
+
 def check_report(rep: Mapping[str, Any], state: RunState, markdown: str | None = None) -> None:
-    """``ReportMismatch`` naming each way the report record ``rep`` differs from the checkpoint of its run ``state``,
-    read from the records themselves (not from ``report.build``): the run, snapshot, budget and counts; the frozen
-    ranking; each pick's hypothesis, attempt, variant, expression, settings, settings block, in-sample Sharpe and
-    turnover, its recorded held-out dates, sessions, coverage, Sharpe and turnover, its pool entry and copy block; the
-    run's holdout; and, given ``markdown``, that it is ``rep`` rendered. ``RunStateError`` when the run is not
-    finished or has no frozen shortlist. Reads only."""
+    """``ReportMismatch`` naming each way the report record ``rep`` differs from the checkpoint of its run ``state``.
+
+    First, every field is compared with the report the run's records give now (``report.build`` without a pool),
+    except two the pool gives, not the checkpoint: each pick's pool status and copy block (the block is checked
+    below); ``written_at`` must be a time. Then the fields the brief and the copy block use are read again straight
+    from the records, not through ``report.build``: the run, snapshot, budget and every count; the frozen ranking;
+    the selection window and the first failures; each pick's hypothesis, attempt, variant, idea, source, reason,
+    expression, settings, settings block, in-sample Sharpe and turnover, its recorded held-out dates, sessions,
+    coverage, Sharpe and turnover, its pool entry and copy block; the run's holdout; and, given ``markdown``, that it
+    is ``rep`` rendered. ``RunStateError`` when the run is not finished or has no frozen shortlist. Reads only."""
+    import copy
     from collections import Counter
 
-    from alphalab.search.holdout import shortlist
+    from alphalab.search.holdout import ranked, shortlist
+    from alphalab.search.run import _failure
 
     cfg = state.config
     if state.status != "finished":
         raise RunStateError(f"run {cfg.run_id} is {state.status}; only a finished run has a report to check")
+    fail = f"the report of run {cfg.run_id} does not match its checkpoint: "
+    if not isinstance(rep, Mapping):
+        raise ReportMismatch(fail + "it is not a report record")
+    written = rep.get("written_at")
+    want = json.loads(json.dumps(report_module.build(state, None, written_at=written if _is_time(written) else
+                                                     "not a time")))
+    got = copy.deepcopy(dict(rep))
+    for s in got.get("survivors") if isinstance(got.get("survivors"), list) else ():
+        if isinstance(s, dict) and isinstance(s.get("pool"), dict):
+            s["pool"]["status"] = None  # the pool's, not the checkpoint's
+        if isinstance(s, dict) and isinstance(s.get("detail"), dict):
+            s["detail"]["pool_export"] = None  # checked below
+    if diff := _differences(got, want):
+        raise ReportMismatch(fail + "these fields are not what the run's records give: " + ", ".join(diff[:8]) +
+                             (f" and {len(diff) - 8} more" if len(diff) > 8 else ""))
+
     frozen, trials, done = shortlist(state), state.trials(), state.holdout()
+    rows, gens = ranked(state), state.generations()
+    eligible = [r for r in rows if r.rank is not None]
+    per_hyp = Counter(r.candidate.hypothesis_id for r in eligible)
     bad: list[str] = []
 
     def same(what: str, got: Any, want: Any) -> None:
@@ -213,11 +370,17 @@ def check_report(rep: Mapping[str, Any], state: RunState, markdown: str | None =
     measured = [k for k in frozen.keys if k in done]
     counts = rep.get("counts") or {}
     for k, v in {"hypotheses": len(cfg.hypotheses), "budget": cfg.budget, "trials_charged": len(trials),
+                 "attempts": len(gens), "hypotheses_generated": len({g["hypothesis_id"] for g in gens}),
+                 "hypotheses_shortlisted": len({e.candidate.hypothesis_id for e in frozen.entries}),
+                 "variants_declared": len(rows), "variants_eligible": len(eligible),
                  "variants_screened": status.get("done", 0), "variants_failed": status.get("failed", 0),
                  "survivors": len(frozen.entries), "measured": len(measured),
                  "short_coverage": sum(done[k]["held_out"]["coverage"] != "" for k in measured),
                  "not_measured": len(frozen.entries) - len(measured)}.items():
         same(f"count {k}", counts.get(k), v)
+    same("selection window", rep.get("selection_window"), [cfg.settings.startDate, cfg.settings.endDate])
+    same("first failures", rep.get("first_failures"),
+         dict(sorted(Counter(f for f in (_failure(r) for r in rows) if f).items())))
     survivors = list(rep.get("survivors") or ())
     same("ranking", [(s.get("rank"), s.get("trial_key")) for s in survivors],
          [(e.rank, e.trial_key) for e in frozen.entries])
@@ -226,6 +389,9 @@ def check_report(rep: Mapping[str, Any], state: RunState, markdown: str | None =
         c, m, d, tag = e.candidate, e.screen.metrics, s.get("detail") or {}, f"pick {e.rank}"
         same(f"{tag} hypothesis, attempt and variant", (s.get("hypothesis_id"), s.get("attempt"), s.get("variant")),
              (c.hypothesis_id, c.attempt, c.variant))
+        same(f"{tag} idea", d.get("statement"), cfg.hypothesis(c.hypothesis_id).statement)
+        same(f"{tag} source", d.get("source"), c.attribution)
+        same(f"{tag} reason", s.get("reason"), report_module._reason(e, per_hyp[c.hypothesis_id], len(eligible)))
         same(f"{tag} expression", d.get("expression"), c.expression)
         same(f"{tag} settings", d.get("settings"), c.settings.to_brain())
         same(f"{tag} settings block", d.get("settings_ui"), c.settings.ui_block())
@@ -244,8 +410,8 @@ def check_report(rep: Mapping[str, Any], state: RunState, markdown: str | None =
         same(f"{tag} held-out outcome", None if h is None else {k: h.get(k) for k in want}, want)
         same(f"{tag} pool entry", (s.get("pool") or {}).get("pool_id"), rec["pool_id"])
         block = d.get("pool_export")
-        if block is not None and not (block.startswith(f"{rec['pool_id']}  ")
-                                      and f"Expression:\n{c.expression}\nSettings:\n{c.settings.ui_block()}\n" in block):
+        if block is not None and not (isinstance(block, str) and block.startswith(f"{rec['pool_id']}  ") and
+                                      f"Expression:\n{c.expression}\nSettings:\n{c.settings.ui_block()}\n" in block):
             bad.append(f"{tag} copy block: it is not pool entry {rec['pool_id']} with the pick's expression and "
                        f"settings")
     recs = [done[k]["held_out"] for k in measured]
@@ -256,7 +422,7 @@ def check_report(rep: Mapping[str, Any], state: RunState, markdown: str | None =
     if markdown is not None and markdown != report_module.render(rep):
         bad.append("the Markdown is not the report rendered from its JSON")
     if bad:
-        raise ReportMismatch(f"the report of run {cfg.run_id} does not match its checkpoint: " + "; ".join(bad))
+        raise ReportMismatch(fail + "; ".join(bad[:8]) + (f"; and {len(bad) - 8} more" if len(bad) > 8 else ""))
 
 
 # -- what a date's prefix holds --------------------------------------------------------------------------------------------
@@ -265,57 +431,151 @@ def check_report(rep: Mapping[str, Any], state: RunState, markdown: str | None =
 @dataclass(frozen=True)
 class Published:
     """A date's prefix as read (``read_date``): its status (None: nothing published, or not readable: ``problem``
-    says), whether that status is complete with report files that match it, why a complete status is not trusted,
-    and the report record when it is."""
+    says), whether that status is complete with report files that match it, why a status is not trusted, the report
+    record when it is complete, the bytes of ``status.json`` as read (None: there is none) and the key of the status's
+    page when that page is there as its status names it (None otherwise)."""
 
     run_date: date
     status: dict | None
     complete: bool
     problem: str = ""
     report: dict | None = None
+    raw: bytes | None = None
+    page: str | None = None
 
 
-def _verified(client: Any, base: str, status: Mapping[str, Any]) -> tuple[str, dict | None]:
-    """Why the complete ``status`` under ``base`` is not trusted ("" when it is), and its report record."""
-    files, data = status.get("report") or {}, {}
-    for kind, name in (("json", REPORT_JSON), ("markdown", REPORT_MD)):
-        want, got = files.get(kind) or {}, client.get_bytes(base + name)
-        if got is None:
-            return f"{name} is missing", None
-        if want.get("key") != base + name or _digest(got) != {"sha256": want.get("sha256"),
-                                                               "bytes": want.get("bytes")}:
-            return f"{name} is not the file its status names", None
-        data[kind] = got
+def _count(x: Any, least: int = 0) -> bool:
+    return isinstance(x, int) and not isinstance(x, bool) and x >= least
+
+
+def _is_day(x: Any) -> bool:
+    if not isinstance(x, str) or len(x) != 10:
+        return False
     try:
-        rep = json.loads(data["json"])
-        if report_module.render(rep).encode("utf-8") != data["markdown"]:
-            return f"{REPORT_MD} is not {REPORT_JSON} rendered", None
-        if rep.get("run_id") != status.get("run_id"):
-            return f"the report is of run {rep.get('run_id')}, the status of {status.get('run_id')}", None
-        if summarize(rep) != status.get("summary"):
+        date.fromisoformat(x)
+    except ValueError:
+        return False
+    return True
+
+
+def _is_file(x: Any, base: str) -> bool:
+    """Whether ``x`` names an object directly under ``base`` with a size and a sha256."""
+    return (isinstance(x, dict) and isinstance(x.get("key"), str) and x["key"].startswith(base)
+            and bool(x["key"][len(base):]) and "/" not in x["key"][len(base):] and isinstance(x.get("sha256"), str)
+            and _HEX.fullmatch(x["sha256"]) is not None and _count(x.get("bytes")))
+
+
+def _is_window(x: Any, *extra: str) -> bool:
+    return (isinstance(x, dict) and _is_day(x.get("first_session")) and _is_day(x.get("last_session"))
+            and _count(x.get("scored_sessions")) and all(k in x for k in extra))
+
+
+def _is_snapshot(x: Any) -> bool:
+    return x is None or (isinstance(x, dict) and public_name(x.get("snapshot_id")) is not None
+                         and (x.get("date") is None or _is_day(x["date"]))
+                         and (x.get("selection") is None or _is_window(x["selection"]))
+                         and (x.get("holdout") is None or (_is_window(x["holdout"], "ready")
+                                                           and isinstance(x["holdout"]["ready"], bool))))
+
+
+def _is_step(x: Any, state: Any) -> bool:
+    return x is None if state == "complete" else x in STAGES
+
+
+def _is_attempt(a: Any) -> bool:
+    return (isinstance(a, dict) and _count(a.get("attempt"), 1) and _is_time(a.get("started_at"))
+            and _is_time(a.get("updated_at")) and a.get("state") in STATES and _is_step(a.get("stage"), a.get("state")))
+
+
+def _status_problem(s: Any, run_date: date, base: str) -> str:
+    """'' when ``s`` is a status record of ``run_date`` under ``base`` as ``Attempt.write`` writes them, else the
+    first field that is not (its name only, never its value)."""
+    if not isinstance(s, dict):
+        return "not a record"
+    complete = s.get("state") == "complete"
+    rules: list[tuple[str, Callable[[], bool]]] = [
+        ("format", lambda: type(s.get("format")) is int and s["format"] == FORMAT),
+        ("brief_id", lambda: s.get("brief_id") == brief_id_for(run_date)),
+        ("run_date", lambda: s.get("run_date") == run_date.isoformat()),
+        ("run_id", lambda: public_name(s.get("run_id")) is not None),
+        ("attempt_id", lambda: isinstance(s.get("attempt_id"), str) and bool(s["attempt_id"])),
+        ("revision", lambda: _count(s.get("revision"), 1)),
+        ("attempt", lambda: _count(s.get("attempt"), 1)),
+        ("state", lambda: s.get("state") in STATES),
+        ("stage", lambda: _is_step(s.get("stage"), s.get("state"))),
+        ("reason", lambda: all(isinstance(s.get(k), str) for k in ("reason", "next_action", "detail"))),
+        ("resume_at", lambda: s.get("resume_at") is None or _is_time(s["resume_at"])),
+        ("started_at", lambda: _is_time(s.get("started_at")) and _is_time(s.get("updated_at"))),
+        ("progress", lambda: s.get("progress") is None or (
+            isinstance(s["progress"], dict)
+            and all(_count(s["progress"].get(k)) for k in ("trials_charged", "budget", "hypotheses")))),
+        ("snapshot", lambda: _is_snapshot(s.get("snapshot"))),
+        ("attempts", lambda: isinstance(s.get("attempts"), list) and bool(s["attempts"])
+         and all(_is_attempt(a) for a in s["attempts"])),
+        ("last_complete", lambda: s.get("last_complete") is None or (
+            isinstance(s["last_complete"], dict) and _is_day(s["last_complete"].get("run_date"))
+            and isinstance(s["last_complete"].get("key"), str))),
+        ("page", lambda: _is_file(s.get("page"), base)),
+        ("report", lambda: (isinstance(s.get("report"), dict) and _is_file(s["report"].get("json"), base)
+                            and _is_file(s["report"].get("markdown"), base)) if complete else s.get("report") is None),
+        ("summary", lambda: isinstance(s.get("summary"), dict) if complete else s.get("summary") is None),
+    ]
+    return next((name for name, ok in rules if not ok()), "")
+
+
+def _fetch(client: Any, f: Mapping[str, Any]) -> tuple[bytes | None, str]:
+    """The object ``f`` names (``_is_file``) and '' when it is there with that size and sha256, else None and why."""
+    name, data = f["key"].rsplit("/", 1)[1], client.get_bytes(f["key"])
+    if data is None:
+        return None, f"{name} is missing"
+    if _digest(data) != {"sha256": f["sha256"], "bytes": f["bytes"]}:
+        return None, f"{name} is not the file its status names"
+    return data, ""
+
+
+def _verified(client: Any, status: Mapping[str, Any]) -> tuple[str, dict | None]:
+    """Why the complete, well-formed ``status`` is not trusted ("" when it is), and its report record."""
+    js, why = _fetch(client, status["report"]["json"])
+    if js is None:
+        return why, None
+    md, why = _fetch(client, status["report"]["markdown"])
+    if md is None:
+        return why, None
+    try:
+        rep = json.loads(js)
+        if not isinstance(rep, dict):
+            raise TypeError("not a record")
+        if report_module.render(rep).encode("utf-8") != md:
+            return "the report's Markdown is not its JSON rendered", None
+        if rep.get("run_id") != status["run_id"]:
+            return "the report is of another run than its status", None
+        if summarize(rep) != status["summary"]:
             return "the status's summary is not the report's", None
-    except (ValueError, KeyError, TypeError, AttributeError) as e:
-        return f"{REPORT_JSON} is not a readable report ({type(e).__name__})", None
+    except (ValueError, KeyError, TypeError, AttributeError, IndexError, RecursionError) as e:
+        return f"the report's JSON is not a readable report ({type(e).__name__})", None
     return "", rep
 
 
 def read_date(client: Any, run_date: date, prefix: str = PREFIX) -> Published:
-    """What the dated prefix of ``run_date`` holds (see the module docstring); reads only."""
+    """What the dated prefix of ``run_date`` holds (see the module docstring); reads only, and never fails on what
+    the prefix holds: a status that is not a well-formed record of the date is not readable (``problem``)."""
     base = date_prefix(run_date, prefix)
     raw = client.get_bytes(base + STATUS_JSON)
     if raw is None:
         return Published(run_date, None, False)
     try:
-        status = json.loads(raw)
-        if not isinstance(status, dict) or status.get("run_date") != run_date.isoformat() or \
-                status.get("brief_id") != brief_id_for(run_date):
-            raise ValueError("not this date's status")
-    except ValueError as e:
-        return Published(run_date, None, False, f"{STATUS_JSON} is not this date's readable status ({e})")
-    if status.get("state") != "complete":
-        return Published(run_date, status, False)
-    problem, rep = _verified(client, base, status)
-    return Published(run_date, status, not problem, problem, rep)
+        status, why = json.loads(raw), ""
+    except (ValueError, RecursionError):
+        status, why = None, "not JSON"
+    why = why or _status_problem(status, run_date, base)
+    if why:
+        return Published(run_date, None, False, f"{STATUS_JSON} is not a readable status of this date ({why})",
+                         raw=raw)
+    page = status["page"]["key"] if _fetch(client, status["page"])[0] is not None else None
+    if status["state"] != "complete":
+        return Published(run_date, status, False, raw=raw, page=page)
+    problem, rep = _verified(client, status)
+    return Published(run_date, status, not problem, problem, rep, raw, page)
 
 
 def dates(client: Any, prefix: str = PREFIX) -> list[date]:
@@ -406,7 +666,9 @@ def render_status(s: Mapping[str, Any]) -> str:
                    f"{r['markdown']['sha256'][:12]}) and {REPORT_JSON} ({r['json']['bytes']} bytes, sha256 "
                    f"{r['json']['sha256'][:12]}).")
         for p in s["summary"]["picks"]:
-            out.append(f"- **Pick {p['rank']}:** {p['idea']} ({p['hypothesis_id']}): {_held_text(p['held_out'])}.")
+            name = p["idea"] or "its idea is in the report"
+            out.append(f"- **Pick {p['rank']}:** {name} ({p['hypothesis_id'] or 'id in the report'}): "
+                       f"{_held_text(p['held_out'])}.")
     out.append("- **Last complete report:** " + (f"{_long_date(last['run_date'])} ({last['key']})." if last else
                                                   "none yet."))
     out += ["", "## Attempts", "", "| # | Started | Last update | Result |", "|---:|---|---|---|"]
@@ -446,50 +708,77 @@ def _held_text(h: Mapping[str, Any]) -> str:
 # -- one attempt --------------------------------------------------------------------------------------------------------
 
 
-class _Tee:
-    """Standard output that also keeps the lines written to it."""
+def _log(path: Path, clock: Callable[[], datetime], lines: Iterable[str]) -> None:
+    """Append ``lines`` to the private log ``path``, each redacted (indentation kept) after the time."""
+    stamp = _iso(clock())
+    with open(path, "a", encoding="utf-8", newline="\n") as f:
+        for ln in lines:
+            lead = ln[:len(ln) - len(ln.lstrip())]
+            f.write(f"{stamp} {lead}{_redact(ln, limit=4000)}\n")
 
-    def __init__(self, stream: Any):
-        self.stream, self.text = stream, []
+
+class _Capture:
+    """A step's standard output and error: each line goes, redacted, to the private log and is kept; nothing goes to
+    the job's own output (a step names expressions and settings)."""
+
+    encoding = "utf-8"
+
+    def __init__(self, path: Path, clock: Callable[[], datetime]):
+        self.path, self.clock, self.text, self.pending = path, clock, [], ""
 
     def write(self, s: str) -> int:
         self.text.append(s)
-        return self.stream.write(s)
+        *done, self.pending = (self.pending + s).split("\n")
+        if done:
+            _log(self.path, self.clock, done)
+        return len(s)
 
     def flush(self) -> None:
-        self.stream.flush()
+        pass
+
+    def isatty(self) -> bool:
+        return False
 
     def reconfigure(self, **kw: Any) -> None:
-        if hasattr(self.stream, "reconfigure"):
-            self.stream.reconfigure(**kw)
+        pass
+
+    def close(self) -> None:
+        if self.pending:
+            _log(self.path, self.clock, [self.pending])
+            self.pending = ""
 
     def lines(self) -> list[str]:
         return "".join(self.text).splitlines()
 
 
 @contextlib.contextmanager
-def _captured() -> Iterator[_Tee]:
-    tee = _Tee(sys.stdout)
-    with contextlib.redirect_stdout(tee):
-        yield tee
+def _captured(path: Path, clock: Callable[[], datetime]) -> Iterator[_Capture]:
+    cap = _Capture(path, clock)
+    try:
+        with contextlib.redirect_stdout(cap), contextlib.redirect_stderr(cap):  # type: ignore[type-var]
+            yield cap
+    finally:
+        cap.close()
 
 
 def _said(lines: Sequence[str], *starts: str) -> str:
     """The last of ``lines`` starting with one of ``starts``, on one line and redacted (private detail only)."""
-    from alphalab.search.providers import redact
-
     hit = next((ln for ln in reversed(lines) if ln.strip().startswith(starts)), "")
-    return redact(hit.strip(), limit=1000)
+    return _redact(hit.strip())
 
 
 class Attempt:
-    """One attempt for a run date: writes the date's status (``status.md``, then ``status.json``) at each step."""
+    """One attempt for a run date: writes the date's status (its revision's page, then ``status.json``) at each step,
+    each time after checking that ``status.json`` is still what this attempt last read (``previous``: the date's
+    prefix as read before it, None: nothing there) or wrote, else ``Superseded``."""
 
-    def __init__(self, client: Any, run_date: date, run_id: str, prefix: str, previous: Mapping[str, Any] | None,
+    def __init__(self, client: Any, run_date: date, run_id: str, prefix: str, previous: Published | None,
                  fallback: Published | None, clock: Callable[[], datetime] = _now):
-        self.client, self.run_date, self.run_id, self.clock = client, run_date, run_id, clock
+        self.client, self.run_date, self.run_id, self.prefix, self.clock = client, run_date, run_id, prefix, clock
         self.base = date_prefix(run_date, prefix)
-        prev = dict(previous or {})
+        prev = dict((previous.status if previous is not None else None) or {})
+        self.seen = None if previous is None else previous.raw
+        self.attempt_id = uuid.uuid4().hex
         self.started = _iso(clock())
         self.attempts = [dict(a) for a in prev.get("attempts") or ()]
         self.number = len(self.attempts) + 1
@@ -497,7 +786,7 @@ class Attempt:
         self.first_started = prev.get("started_at") or self.started
         self.snapshot: dict = dict(prev.get("snapshot") or {})
         self.last = None if fallback is None else {
-            "run_date": fallback.run_date.isoformat(), "key": date_prefix(fallback.run_date, prefix) + REPORT_MD}
+            "run_date": fallback.run_date.isoformat(), "key": fallback.status["report"]["markdown"]["key"]}
         self.stage = "setup"
 
     def opened(self, snapshot: Any) -> None:
@@ -507,36 +796,51 @@ class Attempt:
     def write(self, state: str, stage: str | None = None, *, reason: str = "", next_action: str = "", detail: str = "",
               resume_at: str | None = None, progress: Mapping[str, Any] | None = None,
               report: Mapping[str, Any] | None = None, summary: Mapping[str, Any] | None = None) -> dict:
+        if self.client.get_bytes(self.base + STATUS_JSON) != self.seen:
+            raise Superseded(f"another attempt wrote the status of {self.run_date} since this attempt last read it; "
+                             f"that attempt owns the date now")
         if stage is not None:
             self.stage = stage
         self.revision += 1
         now = _iso(self.clock())
-        mine = {"attempt": self.number, "started_at": self.started, "updated_at": now, "state": state,
-                "stage": None if state == "complete" else self.stage}
+        mine = {"attempt": self.number, "attempt_id": self.attempt_id, "started_at": self.started, "updated_at": now,
+                "state": state, "stage": None if state == "complete" else self.stage}
         status = {
             "format": FORMAT, "brief_id": brief_id_for(self.run_date), "run_date": self.run_date.isoformat(),
-            "timezone": TIMEZONE.key, "run_id": self.run_id, "revision": self.revision, "attempt": self.number,
-            "state": state, "stage": mine["stage"], "reason": reason, "next_action": next_action, "detail": detail,
-            "resume_at": resume_at, "progress": None if progress is None else dict(progress),
-            "snapshot": self.snapshot or None, "started_at": self.first_started, "updated_at": now,
-            "attempts": [*self.attempts, mine], "last_complete": self.last,
-            "report": None if report is None else dict(report), "summary": None if summary is None else dict(summary)}
-        self.client.put_bytes(render_status(status).encode("utf-8"), self.base + STATUS_MD)
-        self.client.put_bytes((json.dumps(status, indent=2, sort_keys=True, ensure_ascii=False) + "\n").encode("utf-8"),
-                              self.base + STATUS_JSON)
+            "timezone": TIMEZONE.key, "run_id": self.run_id, "attempt_id": self.attempt_id, "revision": self.revision,
+            "attempt": self.number, "state": state, "stage": mine["stage"], "reason": reason,
+            "next_action": next_action, "detail": detail, "resume_at": resume_at,
+            "progress": None if progress is None else dict(progress), "snapshot": self.snapshot or None,
+            "started_at": self.first_started, "updated_at": now, "attempts": [*self.attempts, mine],
+            "last_complete": self.last, "report": None if report is None else dict(report),
+            "summary": None if summary is None else dict(summary)}
+        page = render_status(status).encode("utf-8")
+        status["page"] = {"key": page_key(self.base, self.revision, page), **_digest(page)}
+        js = (json.dumps(status, indent=2, sort_keys=True, ensure_ascii=False) + "\n").encode("utf-8")
+        self.client.put_bytes(page, status["page"]["key"])
+        self.client.put_bytes(js, self.base + STATUS_JSON)
+        self.seen = js
         return status
 
     def publish(self, rep: Mapping[str, Any], md: bytes, js: bytes, progress: Mapping[str, Any]) -> dict:
-        """``running`` at ``publish``, the two report files (each read back), then ``complete`` naming both."""
+        """``running`` at ``publish``, the two report files (each read back), then ``complete`` naming both, read back
+        as complete (``read_date``) and as this attempt wrote it."""
         self.write("running", "publish", progress=progress)
         files = {}
-        for kind, name, data in (("json", REPORT_JSON, js), ("markdown", REPORT_MD, md)):
-            self.client.put_bytes(data, self.base + name)
-            if self.client.get_bytes(self.base + name) != data:
-                raise OSError(f"{self.base}{name} reads back other bytes than were published")
-            files[kind] = {"key": self.base + name, **_digest(data)}
-        return self.write("complete", progress=progress, summary=summarize(rep),
-                          report={**files, "written_at": rep.get("written_at")})
+        for kind, key, data in zip(("json", "markdown"), report_keys(self.base, js), (js, md)):
+            self.client.put_bytes(data, key)
+            if self.client.get_bytes(key) != data:
+                raise OSError(f"{key} reads back other bytes than were published")
+            files[kind] = {"key": key, **_digest(data)}
+        status = self.write("complete", progress=progress, summary=summarize(rep),
+                            report={**files, "written_at": rep.get("written_at")})
+        back = read_date(self.client, self.run_date, self.prefix)
+        if back.raw != self.seen:
+            raise Superseded(f"another attempt replaced the complete status of {self.run_date}; that attempt owns the "
+                             f"date now")
+        if not back.complete:
+            raise OSError(f"the complete status of {self.run_date} does not read back as complete ({back.problem})")
+        return status
 
 
 def _rerun(run_date: date) -> str:
@@ -560,7 +864,7 @@ def _stopped_words(day: date, code: int, call: Mapping[str, Any] | None, seen: i
     if code == EXIT_INTERRUPTED:
         reason = INTERRUPTED
     elif call is not None and call["seq"] > seen and call["provider"] == "router" and call["outcome"] == "stopped":
-        names = sorted(call["detail"].get("providers") or {})
+        names = sorted(n for n in (call["detail"].get("providers") or {}) if public_name(n))
         who = ("Both configured model providers were" if len(names) == 2 else
                "The configured model provider was" if len(names) == 1 else "Every configured model provider was")
         reason = f"{who} unavailable ({', '.join(names)}) at {_central_time(call['created_at'])}"
@@ -587,11 +891,13 @@ def _peek(run_id: str, runs_root: Path | None) -> dict | None:
 
 
 def nightly(args: argparse.Namespace, *, client: Any = None, search: Callable[..., int] | None = None,
-            report: Callable[..., int] | None = None, clock: Callable[[], datetime] = _now) -> int:
+            report: Callable[..., int] | None = None, clock: Callable[[], datetime] = _now,
+            locks: Path | None = None) -> int:
     """``alab search nightly`` (see the module docstring). ``search`` and ``report``: the steps (default ``alab
     search run`` and ``alab search report``, each called with its arguments and ``opened``); ``client``: the bucket
-    (default ``LakeClient.from_env()``); ``clock``: now. Exit status: 0 complete (now or before); 1 refused or failed;
-    3 stopped (no provider answered); 130 interrupted. Every end after the date's first status is published."""
+    (default ``LakeClient.from_env()``); ``clock``: now; ``locks``: the machine's date locks (default
+    ``locks_dir()``). Exit status: 0 complete (now or before); 1 refused or failed; 3 stopped (no provider answered);
+    130 interrupted. Every end after the date's first status is published, unless another attempt owns the date."""
     from filelock import FileLock, Timeout
 
     from alphalab.search import cli as search_cli
@@ -604,7 +910,7 @@ def nightly(args: argparse.Namespace, *, client: Any = None, search: Callable[..
         prefix = check_prefix(args.prefix)
         run_id = args.run_id or run_id_for(day)
         run_dir = RunState.folder(run_id, args.runs_root)
-        refuse_inside_git([run_dir, run_dir / LOCK], "the run record",
+        refuse_inside_git([run_dir, run_dir / LOCK, run_dir / LOG], "the run record",
                           ". Use the lake mirror (alphalab/search/runs) or another private folder.")
         if client is None:
             from alphalab.lake.client import LakeClient
@@ -614,33 +920,45 @@ def nightly(args: argparse.Namespace, *, client: Any = None, search: Callable[..
         _out(f"refused: {e}")
         return EXIT_FAILED
     run_dir.mkdir(parents=True, exist_ok=True)
+    folder = Path(locks) if locks is not None else locks_dir()
+    folder.mkdir(parents=True, exist_ok=True)
     try:
-        with FileLock(str(run_dir / LOCK), timeout=0):
-            return _attempt(args, client, day, run_id, prefix, search or search_cli.cmd_run,
-                            report or search_cli.cmd_report, clock)
+        with FileLock(str(date_lock(client, prefix, day, folder)), timeout=0):
+            try:
+                with FileLock(str(run_dir / LOCK), timeout=0):
+                    return _attempt(args, client, day, run_id, prefix, search or search_cli.cmd_run,
+                                    report or search_cli.cmd_report, clock)
+            except Timeout:
+                _out(f"refused: another attempt is using run {run_id}")
+                return EXIT_FAILED
     except Timeout:
-        _out(f"refused: another attempt for {day} (run {run_id}) is running")
+        _out(f"refused: another attempt for {day} under {prefix} is running")
+        return EXIT_FAILED
+    except Superseded as e:
+        _out(f"refused: {e}")
         return EXIT_FAILED
 
 
 def _attempt(args: argparse.Namespace, client: Any, day: date, run_id: str, prefix: str, search: Callable[..., int],
              report: Callable[..., int], clock: Callable[[], datetime]) -> int:
     from alphalab.search import cli as search_cli
-    from alphalab.search.providers import redact
 
     prev = read_date(client, day, prefix)
-    if prev.problem and prev.status is None:  # never overwritten blindly
-        _out(f"refused: the status of {day} under {prefix} is not readable ({prev.problem}); look at it first")
+    if prev.status is None and prev.raw is not None:  # never overwritten blindly
+        _out(f"refused: the status of {day} under {prefix} is not readable ({prev.problem}); an engineer looks at "
+             f"it first")
         return EXIT_FAILED
-    if prev.status is not None and prev.status.get("run_id") != run_id:
-        _out(f"refused: {day} is the date of run {prev.status.get('run_id')}, not {run_id}")
+    if prev.status is not None and prev.status["run_id"] != run_id:
+        _out(f"refused: {day} is the date of run {prev.status['run_id']}, not {run_id}")
         return EXIT_FAILED
     if prev.complete:
         _out(f"{day}: complete since {prev.status['updated_at']} (run {run_id}, brief {prev.status['brief_id']}); "
              f"nothing to do")
         return 0
-    att = Attempt(client, day, run_id, prefix, prev.status, last_complete(client, day, prefix), clock)
+    att = Attempt(client, day, run_id, prefix, prev, last_complete(client, day, prefix), clock)
     runs_root, folder = args.runs_root, RunState.folder(run_id, args.runs_root)
+    log = folder / LOG
+    _out(f"{day}: attempt {att.number} of run {run_id}; the steps' output goes to the private log {log}")
 
     def progress() -> dict | None:
         p = _peek(run_id, runs_root)
@@ -651,6 +969,10 @@ def _attempt(args: argparse.Namespace, client: Any, day: date, run_id: str, pref
             att.snapshot = {"snapshot_id": cfg.snapshot.snapshot_id}
         return {"trials_charged": p["spent"], "budget": cfg.budget, "hypotheses": len(cfg.hypotheses)}
 
+    def step(stage: str) -> None:
+        att.write("running", stage, progress=progress())
+        _out(f"{day}: {STAGES[stage]} (status revision {att.revision})")
+
     def failed(why: str, detail: str, nxt: str | None = None) -> int:
         att.write("failed", reason=why, next_action=nxt or _fix_and_rerun(day), detail=detail, progress=progress())
         _out(f"{day}: failed during {STAGES[att.stage]}: {why}. Status published under {att.base}")
@@ -660,9 +982,9 @@ def _attempt(args: argparse.Namespace, client: Any, day: date, run_id: str, pref
         try:
             before = _peek(run_id, runs_root)
             if before is None or before["status"] != "finished":  # a finished search is never run again
-                att.write("running", "setup" if before is None else "search", progress=progress())
+                step("setup" if before is None else "search")
                 ns = argparse.Namespace(**{**vars(args), "run_id": run_id, "resume": before is not None})
-                with _captured() as out:
+                with _captured(log, clock) as out:
                     code = search(ns, opened=att.opened)
                 if code != 0 and (folder / "run.db").is_file():
                     att.stage = "search"  # the run was set up before it ended
@@ -677,10 +999,10 @@ def _attempt(args: argparse.Namespace, client: Any, day: date, run_id: str, pref
                 if code != 0:
                     return failed("The search command refused to go on (the private run status says why)",
                                   _said(out.lines(), "refused:"))
-            att.write("running", "holdout" if _to_measure(run_id, runs_root) else "report", progress=progress())
+            step("holdout" if _to_measure(run_id, runs_root) else "report")
             ns = argparse.Namespace(run_id=run_id, runs_root=runs_root, pool_root=args.pool_root, out=None,
                                     no_measure=False)
-            with _captured() as out:
+            with _captured(log, clock) as out:
                 code = report(ns, opened=att.opened)
             if code == EXIT_INTERRUPTED:
                 att.write("stopped", reason=INTERRUPTED, detail=_said(out.lines(), "interrupted"), progress=progress(),
@@ -691,13 +1013,23 @@ def _attempt(args: argparse.Namespace, client: Any, day: date, run_id: str, pref
             if code != 0:
                 return failed("The report command refused to go on (the private run status says why)",
                               _said(out.lines(), "refused:"))
-            att.write("running", "check", progress=progress())
+            step("check")
             js, md = (folder / REPORT_JSON).read_bytes(), (folder / REPORT_MD).read_bytes()
             rep = json.loads(js)
-            check_report(rep, RunState.resume(run_id, runs_root), md.decode("utf-8"))
-            hold = rep.get("holdout") or {}
-            if not att.snapshot.get("date") and hold.get("last_session"):  # no attempt opened it: the holdout's end
-                att.snapshot = {**att.snapshot, "snapshot_id": rep["snapshot_id"], "date": hold["last_session"]}
+            state = RunState.resume(run_id, runs_root)
+            check_report(rep, state, md.decode("utf-8"))
+            if not att.snapshot.get("date"):  # no step of any attempt opened the snapshot: date it now
+                hold = rep.get("holdout") or {}
+                if hold.get("last_session"):  # measured: the holdout's end, as the records hold it
+                    att.snapshot = {**att.snapshot, "snapshot_id": rep["snapshot_id"], "date": hold["last_session"]}
+                else:  # a finished run replayed: its snapshot opened as its records pinned it
+                    snap = state.config.snapshot
+                    try:
+                        with _captured(log, clock):
+                            att.opened(search_cli.open_snapshot(snap.snapshot_id, expect=dict(snap.inputs)))
+                    except Exception as e:  # noqa: BLE001 - published as the check's failure
+                        return failed("The run's snapshot could not be opened to date its report (the private run "
+                                      "status says why)", _redact(f"{type(e).__name__}: {e}"))
             status = att.publish(rep, md, js, progress())
         except KeyboardInterrupt:
             with contextlib.suppress(Exception):
@@ -706,18 +1038,24 @@ def _attempt(args: argparse.Namespace, client: Any, day: date, run_id: str, pref
                                       f"({_rerun(day)}).")
             _out(f"{day}: interrupted during {STAGES[att.stage]}")
             return EXIT_INTERRUPTED
-        except Exception as e:  # noqa: BLE001 - every other end is published as a failure, then shown
+        except Superseded:
+            raise
+        except Exception as e:  # noqa: BLE001 - every other end is published as a failure, then logged
             if isinstance(e, ReportMismatch):
                 why, detail, nxt = ("The report does not match the run's checkpoint, so it was not published",
-                                    str(e), None)
+                                    _redact(str(e), limit=4000), None)  # its first mismatches first
             else:
-                traceback.print_exc()
+                _log(log, clock, traceback.format_exc().splitlines())
+                print(f"{day}: unexpected {type(e).__name__} during {STAGES[att.stage]}; its traceback is in the "
+                      f"private log {log}", file=sys.stderr, flush=True)
                 why = "An unexpected error stopped the run (the private run status says why)"
-                detail = redact(f"{type(e).__name__}: {e}", limit=1000)
+                detail = _redact(f"{type(e).__name__}: {e}")
                 nxt = (f"Rerun this date to publish the report ({_rerun(day)}); nothing is searched or measured "
                        f"again." if att.stage == "publish" else None)
             try:
                 return failed(why, detail, nxt)
+            except Superseded:
+                raise
             except Exception as write_error:  # noqa: BLE001 - the bucket itself may be what failed
                 _out(f"{day}: failed during {STAGES[att.stage]}, and its status could not be published "
                      f"({type(write_error).__name__}); the last status under {att.base} is older")
@@ -749,8 +1087,9 @@ def _snapshot_line(snap: Mapping[str, Any] | None, summary: Mapping[str, Any] | 
 
 
 def _pick_line(p: Mapping[str, Any]) -> str:
-    return f"**{p['idea']}** · {p['reason'][0].upper()}{p['reason'][1:]}. **{_held_text(p['held_out'])[0].upper()}" \
-           f"{_held_text(p['held_out'])[1:]}.**"
+    name = p["idea"] or f"Pick {p['rank']} (its idea is in the private report)"
+    held = _held_text(p["held_out"])
+    return f"**{name}** · {p['reason'][0].upper()}{p['reason'][1:]}. **{held[0].upper()}{held[1:]}.**"
 
 
 def _zero_line(summary: Mapping[str, Any], snap: Mapping[str, Any] | None) -> str:
@@ -770,13 +1109,13 @@ def _zero_line(summary: Mapping[str, Any], snap: Mapping[str, Any] | None) -> st
 def brief(client: Any, run_date: date, *, prefix: str = PREFIX, link_hours: int = LINK_HOURS,
           now: datetime | None = None) -> dict:
     """The Reporter's input for ``run_date`` (see the module docstring), with links that open for ``link_hours``
-    (1 to ``MAX_LINK_HOURS``). Reads only; signs links locally."""
+    (1 to ``MAX_LINK_HOURS``). Reads only; signs links locally; never fails on what the prefix holds."""
     if isinstance(link_hours, bool) or not isinstance(link_hours, int) or not 1 <= link_hours <= MAX_LINK_HOURS:
         raise ValueError(f"links open for 1 to {MAX_LINK_HOURS} hours, got {link_hours!r}")
     now = now or _now()
     expires = _iso(now + timedelta(hours=link_hours))
     pub, fallback = read_date(client, run_date, prefix), last_complete(client, run_date, prefix)
-    base, s = date_prefix(run_date, prefix), pub.status
+    s = pub.status
 
     def link(key: str, what: str) -> dict:
         return {"what": what, "url": client.presign(key, link_hours * 3600, TEXT), "expires_at": expires}
@@ -792,25 +1131,30 @@ def brief(client: Any, run_date: date, *, prefix: str = PREFIX, link_hours: int 
     if fallback is not None:
         out["last_complete"] = {"run_date": fallback.run_date.isoformat(),
                                 "run_date_text": _long_date(fallback.run_date),
-                                "link": link(date_prefix(fallback.run_date, prefix) + REPORT_MD,
+                                "link": link(fallback.status["report"]["markdown"]["key"],
                                              "the last complete private report")}
     lines = out["lines"]
     if s is None:
-        out["reason"] = (f"Nothing was published for {_long_date(run_date)}" +
-                         (" (its status is not readable)" if pub.problem else ""))
-        out["next_action"] = (f"An engineer checks the nightly job and its schedule; a run for this date can still "
-                              f"be started ({_rerun(run_date)}).")
+        if pub.raw is None:
+            out["reason"] = f"Nothing was published for {_long_date(run_date)}"
+            out["next_action"] = (f"An engineer checks the nightly job and its schedule; a run for this date can still "
+                                  f"be started ({_rerun(run_date)}).")
+        else:
+            out["reason"] = f"The run status published for {_long_date(run_date)} is not readable"
+            out["next_action"] = (f"An engineer looks at {date_prefix(run_date, prefix)}{STATUS_JSON}; until then "
+                                  f"no attempt for this date writes over it.")
         lines.append(f"**Alpha Lab · No run recorded for {_long_date(run_date)} · Picks pending**")
         lines.append(f"{out['reason']}. {out['next_action']}")
     else:
-        snap = s.get("snapshot")
-        out.update(updated_at=s["updated_at"], progress=s.get("progress"),
-                   snapshot=None if not snap else {k: snap.get(k) for k in ("snapshot_id", "date")})
+        snap, prog = s.get("snapshot"), s.get("progress")
+        out.update(updated_at=s["updated_at"],
+                   progress=None if not prog else {k: prog[k] for k in ("trials_charged", "budget", "hypotheses")},
+                   snapshot=None if not snap else {"snapshot_id": snap["snapshot_id"], "date": snap.get("date")})
         if pub.complete:
             sm = summarize(pub.report)
             out.update(state="complete", outcome=sm["outcome"], holdout_coverage=sm["holdout_coverage"],
                        counts=sm["counts"], picks=sm["picks"], first_failures=sm["first_failures"],
-                       link=link(base + REPORT_MD, "the private report"))
+                       link=link(s["report"]["markdown"]["key"], "the private report"))
             lines.append(f"**Alpha Lab · Complete · {_outcome_text(sm)}**")
             if snap_line := _snapshot_line(snap, sm):
                 lines.append(snap_line)
@@ -830,9 +1174,9 @@ def brief(client: Any, run_date: date, *, prefix: str = PREFIX, link_hours: int 
                 state, stage, reason, nxt = s["state"], s["stage"], s["reason"], s["next_action"]
             stale = state == "running" and now - datetime.fromisoformat(s["updated_at"]) > timedelta(
                 hours=STALE_HOURS)
+            page = None if pub.page is None else link(pub.page, f"the private run status, revision {s['revision']}")
             out.update(state=state, stage=stage, stage_text=STAGES[stage], reason=reason or None,
-                       next_action=nxt or None, resume_at=s.get("resume_at"), stale=stale,
-                       link=link(base + STATUS_MD, "the private run status"))
+                       next_action=nxt or None, resume_at=s.get("resume_at"), stale=stale, link=page)
             if state == "running" and not stale:
                 lines.append(f"**Alpha Lab · Running · {STAGES[stage][0].upper()}{STAGES[stage][1:]} · Picks pending**")
                 lines.append(f"Last update at {_central_time(s['updated_at'])}.")
@@ -849,10 +1193,11 @@ def brief(client: Any, run_date: date, *, prefix: str = PREFIX, link_hours: int 
                 saved = (f" The run saved its checkpoint after charging {prog['trials_charged']} of {prog['budget']} "
                          f"trials." if prog and stage == "search" else "")
                 lines.append(f"{reason}.{saved} {nxt}")
-            tail = (f" and [the last complete report, dated {out['last_complete']['run_date_text']}]"
-                    f"({out['last_complete']['link']['url']})" if out["last_complete"] else
-                    "; there is no complete report yet")
-            lines.append(f"[Open the private run status]({out['link']['url']}) for progress{tail}.")
+            last = out["last_complete"]
+            tail = (f"[the last complete report, dated {last['run_date_text']}]({last['link']['url']})" if last else
+                    "there is no complete report yet")
+            lines.append(f"[Open the private run status]({page['url']}) for progress; {tail}." if page else
+                         f"The run status page of this revision is not available; {tail}.")
     if s is None and out["last_complete"]:
         lines.append(f"[Open the last complete report, dated {out['last_complete']['run_date_text']}]"
                      f"({out['last_complete']['link']['url']}).")
