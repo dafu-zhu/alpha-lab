@@ -37,7 +37,7 @@ expressions and settings) and any traceback go, redacted, only to the private lo
 (``LOG``); the job's log gets this command's own lines.
 
 **Publication.** ``running`` at ``publish``; then the report, ``report-<attempt>-<id>.json`` and ``.md``
-(``<attempt>``: the start of the attempt's id, ``<id>``: of the JSON's sha256), each read back and compared; then
+(``<attempt>``: the attempt's whole id, ``<id>``: of the JSON's sha256), each read back and compared; then
 ``complete`` with the key, size and sha256 of both. So a complete status always names a whole report, wherever an
 attempt dies. Each status revision also gets its own page, ``status-r<revision>-<attempt>-<id>.md``, written before
 ``status.json`` names it. ``read_date`` trusts a status only when it is a well-formed record of the date, its page only
@@ -116,11 +116,13 @@ _ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,127}")  # a run, snapshot or hypo
 # plain words: letters and digits, spaces, these marks, and a hyphen inside a word (mean-reversion, 2014-2023)
 _MARKS = frozenset(" .,:'\"()!?%&–—‘’“”")
 _HYPHEN = re.compile(r"(?<=[^\W_])-(?=[^\W_])")
-# what plain words never hold even so: a call, a bare host name (example.invalid), an operator made of marks (&&, a ? b
-# : c), a settings line (Decay: 4)
-_NOT_WORDS = re.compile(r"[^\W\d_][\w.]*\(|[^\W_]{2,}\.[^\W\d_]{2,}|&&|\?[^?]*:|"
-                        r"\b(?:region|universe|delay|decay|neutrali[sz]ation|truncation|pasteuri[sz]ation|nan\s*handling|unit\s*handling|language|instrument\s*type|"
-                        r"test\s*period|visuali[sz]ation|max\s*trade)\s*:", re.I)
+# what plain words never hold even so: a call, a bare host name with labels of any length (x.io, example.invalid; a
+# top-level label has 2 letters or more, so e.g. and U.S. stay words) or address (10.0.0.1), an operator made of marks
+# (&&, a ? b : c), a settings line (Decay: 4)
+_NOT_WORDS = re.compile(r"[^\W\d_][\w.]*\(|[^\W_]\.[^\W\d_]{2,}|\d+(?:\.\d+){3}|&&|\?[^?]*:|"
+                        r"\b(?:region|universe|delay|decay|neutrali[sz]ation|truncation|pasteuri[sz]ation|"
+                        r"nan\s*handling|unit\s*handling|language|instrument\s*type|test\s*period|visuali[sz]ation|"
+                        r"max\s*trade)\s*:", re.I)
 
 
 class ReportMismatch(ValueError):
@@ -193,17 +195,18 @@ def _digest(data: bytes) -> dict:
 
 def report_keys(base: str, attempt_id: str, js: bytes) -> tuple[str, str]:
     """The keys of an attempt's report under the dated prefix ``base``: ``report-<attempt>-<id>.json`` and ``.md``,
-    ``<attempt>`` the start of the attempt's id and ``<id>`` of the JSON's sha256. Only that attempt writes them, and
+    ``<attempt>`` the attempt's whole id (two attempts may share any part of theirs) and ``<id>`` of the JSON's
+    sha256. Only that attempt writes them, and
     only with those bytes, so no other attempt's upload (identical bytes or not, landing whole or not) can change
     them."""
-    name = f"{base}report-{attempt_id[:12]}-{hashlib.sha256(js).hexdigest()[:16]}"
+    name = f"{base}report-{attempt_id}-{hashlib.sha256(js).hexdigest()[:16]}"
     return f"{name}.json", f"{name}.md"
 
 
 def page_key(base: str, revision: int, attempt_id: str, page: bytes) -> str:
     """The key of a status revision's page under ``base``: ``status-r<revision>-<attempt>-<id>.md`` (as
     ``report_keys``)."""
-    return f"{base}status-r{revision}-{attempt_id[:12]}-{hashlib.sha256(page).hexdigest()[:16]}.md"
+    return f"{base}status-r{revision}-{attempt_id}-{hashlib.sha256(page).hexdigest()[:16]}.md"
 
 
 def locks_dir() -> Path:
@@ -242,11 +245,12 @@ def _word(p: str, t: str, flags: int = 0) -> bool:
 def public_text(text: Any, private: Iterable[str] = ()) -> str | None:
     """``text`` on one line when it reads as plain words a brief may carry, else None. Plain words: a string of 1 to
     ``PUBLIC_CHARS`` characters, each a letter, a digit, a space or one of ``. , : ' " ( ) ! ? % &`` (and curly quotes
-    and dashes), a hyphen only inside a word; no call (``rank(``), bare host name (``example.invalid``) or settings
+    and dashes), a hyphen only inside a word; no call (``rank(``), bare host name (``x.io``) or address or settings
     line (``Decay: 4``); nothing that looks like a key, token or password; and none of the ``private`` strings (a
-    pick's expression, settings and coverage reason) in it, whatever their length: a settings value (``USA``, ``ON``,
-    ``TOP3000``) as a word, as written; any other single word or short string (``low``) as a word, in any case;
-    anything longer anywhere, in any case. So no arithmetic (``close + returns``), link, address or code passes."""
+    pick's expression, settings values of any type and coverage reason) in it, whatever their length: a settings value
+    (``USA``, ``ON``, ``4``) as a word, as written; any other single word or short string (``low``, ``.17``) as a word,
+    in any case; anything longer (``0.17``) anywhere, in any case. So no arithmetic (``close + returns``), link,
+    address or code passes."""
     if not isinstance(text, str):
         return None
     t = " ".join(text.split())
@@ -290,8 +294,21 @@ def _private(s: Mapping[str, Any]) -> list[str]:
     d, h = s.get("detail") or {}, s.get("held_out") or {}
     settings = d.get("settings") if isinstance(d.get("settings"), Mapping) else {}
     ui = d.get("settings_ui") if isinstance(d.get("settings_ui"), str) else ""
-    return [str(d.get("expression") or ""), *ui.splitlines(), *(v for v in settings.values() if isinstance(v, str)),
+    return [str(d.get("expression") or ""), *ui.splitlines(), *(w for v in settings.values() for w in _forms(v)),
             str(h.get("coverage") or "")]
+
+
+def _forms(v: Any) -> list[str]:
+    """How a settings value of any type may be written: as JSON writes it and as Python does (``0.17``, ``4``,
+    ``true``/``True``, ``USA``), and a number without a leading zero (``.17``)."""
+    if isinstance(v, str):
+        return [v]
+    if isinstance(v, (dict, list)) or v is None:
+        return [w for x in (v.values() if isinstance(v, dict) else v or ()) for w in _forms(x)]
+    out = {json.dumps(v), str(v)}
+    if isinstance(v, float) and math.isfinite(v):
+        out |= {f"{v:g}", f"{v:g}".replace("0.", ".", 1)}
+    return sorted(out)
 
 
 def summarize(rep: Mapping[str, Any]) -> dict:
@@ -349,13 +366,27 @@ def _json_number(x: Any) -> Any:
 
 
 def _is_time(x: Any) -> bool:
-    """Whether ``x`` is an ISO-8601 time with its offset."""
+    """Whether ``x`` is an ISO-8601 time with its offset that the readers can show: ``_when`` (in UTC and in Central)
+    takes it, as the status page and the brief do (``0001-01-01T00:00:00+00:00`` is before Central's first hour)."""
     if not isinstance(x, str):
         return False
     try:
-        return datetime.fromisoformat(x).tzinfo is not None
-    except ValueError:
+        if datetime.fromisoformat(x).tzinfo is None:
+            return False
+        _when(x)
+    except (ValueError, OverflowError):
         return False
+    return True
+
+
+def _writable(x: Any) -> bool:
+    """Whether the JSON value ``x`` writes as UTF-8, as every reader writes it (``brief_json``, the status page):
+    no lone surrogate (``"\\ud800"`` in the JSON) in any string or key."""
+    try:
+        json.dumps(x, ensure_ascii=False).encode("utf-8")
+    except (UnicodeError, ValueError, TypeError):
+        return False
+    return True
 
 
 def check_report(rep: Mapping[str, Any], state: RunState, markdown: str | None = None) -> None:
@@ -535,6 +566,7 @@ def _status_problem(s: Any, run_date: date, base: str) -> str:
         return "not a record"
     complete = s.get("state") == "complete"
     rules: list[tuple[str, Callable[[], bool]]] = [
+        ("text", lambda: _writable(s)),
         ("format", lambda: type(s.get("format")) is int and s["format"] == FORMAT),
         ("brief_id", lambda: s.get("brief_id") == brief_id_for(run_date)),
         ("run_date", lambda: s.get("run_date") == run_date.isoformat()),
@@ -657,6 +689,11 @@ def last_complete(client: Any, before: date, prefix: str = PREFIX) -> Published 
 
 
 # -- the run status -----------------------------------------------------------------------------------------------------
+
+
+def brief_json(rec: Mapping[str, Any]) -> str:
+    """The brief ``rec`` as ``alab search brief`` writes it: indented JSON, UTF-8 text as is."""
+    return json.dumps(rec, indent=2, ensure_ascii=False) + "\n"
 
 
 def _long_date(d: date | str | None) -> str:
@@ -1312,7 +1349,7 @@ def cmd_brief(args: argparse.Namespace, *, client: Any = None) -> int:
     except ValueError as e:
         _out(f"refused: {e}")
         return EXIT_FAILED
-    text = json.dumps(rec, indent=2, ensure_ascii=False) + "\n"
+    text = brief_json(rec)
     if args.out is None:
         _out(text.rstrip("\n"))
     else:

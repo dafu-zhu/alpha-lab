@@ -21,6 +21,7 @@ by ``check_report``, even when the report builder itself made it."""
 from __future__ import annotations
 
 import copy
+import itertools
 import json
 import shutil
 import sys
@@ -143,7 +144,7 @@ class Bucket:
 def _plain(key: str) -> str:
     """A key's last part without its attempt and content ids: report-<attempt>-<id>.json -> report.json,
     status-r3-<attempt>-<id>.md -> status-r3.md."""
-    return re.sub(r"-[0-9a-f]{12}-[0-9a-f]{16}(?=\.(?:json|md)$)", "", key.rsplit("/", 1)[-1])
+    return re.sub(r"-[0-9a-f]{32}-[0-9a-f]{16}(?=\.(?:json|md)$)", "", key.rsplit("/", 1)[-1])
 
 
 def parse(*argv: str):
@@ -159,9 +160,15 @@ def machine_locks(tmp_path, monkeypatch):
 # -- stored other bytes: a value or a type changed anywhere in a JSON record, or a file cut short --------------------
 
 HOW = ("space", "truncate", "value", "drop", "bump")
+TIMES = ("0001-01-01T00:00:00+00:00", "0001-01-01T05:50:35+00:00", "0001-01-01T05:50:36+00:00",
+         "0001-01-01T00:00:00-05:00", "0001-01-02T00:00:00+05:00", "9999-12-31T23:59:59-05:00",
+         "9999-12-31T23:59:59+00:00", "9999-12-31T18:00:00-05:00", "2027-01-12T07:00:00", "0001-01-01",
+         "9999-12-31")  # each side of the first and last times UTC and Central can show, and no offset
+BAD_TEXT = ("\ud800", "A synthetic stop \udfff", "\udc80\ud800", "Rerun it \ud83d")  # lone surrogates: not UTF-8
 VALUES = st.one_of(st.none(), st.booleans(), st.integers(-3, 10 ** 13), st.floats(), st.text(max_size=12),
                    st.sampled_from([[], {}, [1], {"key": "alphalab/x"}, "complete", "running", "2027-01-12",
-                                    "2027-01-12T07:00:00+00:00", "publish", "nightly-2027-01-12", "a" * 64]))
+                                    "2027-01-12T07:00:00+00:00", "publish", "nightly-2027-01-12", "a" * 64,
+                                    *TIMES, *BAD_TEXT]))
 
 
 def _paths(x, at=()):
@@ -242,8 +249,9 @@ def env(base, tmp_path, monkeypatch):
 
 def private(rec: dict, ns=None, bucket: Bucket | None = None) -> None:
     """A brief holds no expression, settings block, private detail or source diagnostic, no idea or source that
-    ``public_text`` refuses, and it is strict JSON."""
+    ``public_text`` refuses; it is strict JSON and writes as UTF-8."""
     text = json.dumps(rec, allow_nan=False)
+    nightly.brief_json(rec).encode("utf-8")  # as ``alab search brief`` writes it
     assert not CODE.search(text) and not SETTINGS_BLOCK.search(text)
     for key in ("expression", "settings", "settings_ui", "detail", "pool_export", "checks", "gates", "coverage_why"):
         assert f'"{key}"' not in text
@@ -287,7 +295,7 @@ def published(ns, day: date = DAY) -> dict:
     folder = ns.runs / pub.status["run_id"]  # the very files the report command wrote beside the records
     assert js == (folder / "report.json").read_bytes() and md == (folder / "report.md").read_bytes()
     base = nightly.date_prefix(day, nightly.PREFIX)
-    assert pub.status["report"]["json"]["key"] == (f"{base}report-{pub.status['attempt_id'][:12]}-"
+    assert pub.status["report"]["json"]["key"] == (f"{base}report-{pub.status['attempt_id']}-"
                                                    f"{nightly._digest(js)['sha256'][:16]}.json")
     assert pub.page == pub.status["page"]["key"] and _plain(pub.page) == f"status-r{pub.status['revision']}.md"
     assert ns.bucket.objects[pub.page].decode("utf-8") == nightly.render_status(pub.status)
@@ -667,11 +675,18 @@ def test_the_reviews_private_text_arithmetic_bare_links_and_short_values_stay_in
     region = s["detail"]["settings"]["region"]  # a short settings value, and an expression of three characters
     assert nightly.public_text(f"Works in {region} stocks", nightly._private(s)) is None
     assert nightly.public_text("Buy low names", ["low"]) is None and nightly.public_text("Buy slow names", ["low"])
+    synthetic = copy.deepcopy(s)  # the third review's: a numeric setting, a host with a one-letter label
+    synthetic["detail"]["settings"]["truncation"] = 0.17
+    for text in ("Use 0.17", "Use .17 of the book", "Read x.io", "Read x.io/paper", "See 10.0.0.1"):
+        assert nightly.public_text(text, nightly._private(synthetic)) is None, text
+    assert nightly.public_text("Use 17 names, e.g. in the U.S.", nightly._private(synthetic))
 
 
-def test_a_status_with_a_malformed_stage_or_a_long_valid_run_id(env, capsys):
-    """A stage of another type, at the status or at one of its attempts, makes the record not readable (no reader
-    fails, the fallback holds, no attempt writes over it); a 128-character run id the CLI accepts is readable."""
+def test_a_status_with_a_malformed_stage_time_or_text_or_a_long_valid_run_id(env, capsys):
+    """A stage of another type (at the status or at one of its attempts), a time the readers cannot show in UTC and
+    in Central (before Central's first hour or after UTC's last), or text that does not write as UTF-8 (a lone
+    surrogate) makes the record not readable: no reader fails, the brief writes as UTF-8, the fallback holds, and no
+    attempt writes over it. A 128-character run id the CLI accepts is readable."""
     env.sim.outcome = lambda expr, s: (1.5, 0)
     older = DAY - timedelta(days=2)
     assert env.night(older) == 0
@@ -679,19 +694,36 @@ def test_a_status_with_a_malformed_stage_or_a_long_valid_run_id(env, capsys):
     att = nightly.Attempt(env.bucket, DAY, nightly.run_id_for(DAY), nightly.PREFIX, None, None, lambda: NIGHT)
     att.write("stopped", "search", reason="A synthetic stop", next_action="Rerun it")
     good = env.bucket.objects[key]
-    for change in (lambda s: s.__setitem__("stage", ["search"]), lambda s: s.__setitem__("stage", {"a": 1}),
-                   lambda s: s["attempts"][0].__setitem__("stage", {"a": 1}),
-                   lambda s: s["attempts"][0].__setitem__("stage", ["search"])):
+    changes = (lambda s: s.__setitem__("stage", ["search"]), lambda s: s.__setitem__("stage", {"a": 1}),
+               lambda s: s["attempts"][0].__setitem__("stage", {"a": 1}),
+               lambda s: s["attempts"][0].__setitem__("stage", ["search"]),
+               # the third review's: a running status updated before Central's first hour, a lone surrogate
+               lambda s: s.update(state="running", updated_at="0001-01-01T00:00:00+00:00"),
+               lambda s: s.__setitem__("updated_at", "0001-01-01T05:50:35+00:00"),  # Central then: UTC-5:50:36
+               lambda s: s["attempts"][0].__setitem__("started_at", "9999-12-31T23:59:59-05:00"),
+               lambda s: s.__setitem__("resume_at", "0001-01-01T00:00:00+00:00"),
+               lambda s: s.__setitem__("reason", "A synthetic stop \ud800"),
+               lambda s: s.__setitem__("next_action", "\udfff"),
+               lambda s: s["attempts"][0].__setitem__("\ud800", 1))
+    for change in changes:
         s = json.loads(good)
         change(s)
-        env.bucket.objects[key] = json.dumps(s).encode("utf-8")
+        env.bucket.objects[key] = json.dumps(s).encode("utf-8")  # JSON escapes a lone surrogate: \ud800
         pub = nightly.read_date(env.bucket, DAY)
-        assert pub.status is None and pub.problem.endswith(("(stage)", "(attempts)"))
+        assert pub.status is None and pub.problem.endswith(("(stage)", "(attempts)", "(text)", "(started_at)",
+                                                            "(resume_at)"))
         b = env.brief()
+        nightly.brief_json(b).encode("utf-8")
         assert b["state"] == "missing" and b["last_complete"]["run_date"] == older.isoformat()
         before = dict(env.bucket.objects)
         assert env.night(new=False) == nightly.EXIT_FAILED and env.bucket.objects == before
-    assert capsys.readouterr().out.count("is not readable") == 4
+    assert capsys.readouterr().out.count("is not readable") == len(changes)
+    s = json.loads(good)  # the last times UTC and Central can both show are readable
+    s.update(updated_at="9999-12-31T18:00:00-05:00", resume_at="0001-01-01T05:50:36+00:00")
+    env.bucket.objects[key] = json.dumps(s).encode("utf-8")
+    assert nightly.read_date(env.bucket, DAY).status is not None
+    nightly.brief_json(env.brief()).encode("utf-8")
+    env.bucket.objects[key] = good
     long_id = "r" + "0123456789abcdef" * 7 + "x" * 15  # 128 characters, a run id the CLI accepts
     assert len(long_id) == 128 and nightly.valid_id(long_id) and nightly.public_name(long_id) is None  # "secret"
     day = DAY - timedelta(days=1)
@@ -962,35 +994,42 @@ def test_wherever_an_attempt_dies_no_complete_status_points_to_another_report(ba
 WRITE_FAULT = st.one_of(st.none(), st.tuples(st.integers(1, 10), st.sampled_from(["fail", "interrupt", "kill", "garble"]),
                                              st.sampled_from(HOW), st.integers(0, 2000), VALUES))
 WRITTEN = "2027-01-12T07:00:00+00:00"  # both writers' reports written "in the same second": identical bytes
+ATTEMPT_ID = "3f2a9c0e7b1d4e8fa6c5b2d1e0f9a8b7"  # each attempt's id: this one with its k-th character changed
 
 
 @PROPERTY
-@given(draws=OUTCOMES, at=st.integers(1, 30), elsewhere=st.booleans(), fault=WRITE_FAULT, a_fault=WRITE_FAULT)
+@given(draws=OUTCOMES, at=st.integers(1, 30), elsewhere=st.booleans(), fault=WRITE_FAULT, a_fault=WRITE_FAULT,
+       shared=st.integers(0, 31))
 # a clean attempt's operations: 1-5 reads, then each status write is a check (get), its page and status.json (puts);
 # 15 report.json put, 16 its read-back, 17 report.md put, 18 its read-back, 19-21 the complete status, 22-25 read-back
-@example(draws=[(1.0, 0)] * 6, at=21, elsewhere=True, fault=None, a_fault=None)  # B just before A names its report
-@example(draws=[(1.0, 0)] * 6, at=21, elsewhere=True, fault=(9, "kill", "space", 0, None), a_fault=None)
-@example(draws=[(1.0, 0)] * 6, at=21, elsewhere=False, fault=None, a_fault=None)
-@example(draws=[(1.0, 0)] * 6, at=12, elsewhere=True, fault=(7, "interrupt", "space", 0, None), a_fault=None)
-@example(draws=[(1.0, 0)] * 6, at=1, elsewhere=True, fault=(3, "fail", "space", 0, None), a_fault=None)
+@example(draws=[(1.0, 0)] * 6, at=21, elsewhere=True, fault=None, a_fault=None, shared=31)  # B just before A names it
+@example(draws=[(1.0, 0)] * 6, at=21, elsewhere=True, fault=(9, "kill", "space", 0, None), a_fault=None, shared=31)
+@example(draws=[(1.0, 0)] * 6, at=21, elsewhere=False, fault=None, a_fault=None, shared=31)
+@example(draws=[(1.0, 0)] * 6, at=12, elsewhere=True, fault=(7, "interrupt", "space", 0, None), a_fault=None, shared=31)
+@example(draws=[(1.0, 0)] * 6, at=1, elsewhere=True, fault=(3, "fail", "space", 0, None), a_fault=None, shared=31)
 # the review's case: B completes while A's report.md upload (A's 8th put) is in flight; A's upload lands cut short
-@example(draws=[(1.0, 0)] * 6, at=17, elsewhere=True, fault=None, a_fault=(8, "garble", "truncate", 0, None))
-@example(draws=[(1.0, 0)] * 6, at=15, elsewhere=True, fault=(8, "garble", "truncate", 0, None), a_fault=None)
-@example(draws=[(1.0, 0)] * 6, at=17, elsewhere=True, fault=(10, "garble", "bump", 3, None), a_fault=None)
+@example(draws=[(1.0, 0)] * 6, at=17, elsewhere=True, fault=None, a_fault=(8, "garble", "truncate", 0, None), shared=31)
+# the third review's: the two attempts' ids share their first 12 characters
+@example(draws=[(1.0, 0)] * 6, at=17, elsewhere=True, fault=None, a_fault=(8, "garble", "truncate", 0, None), shared=12)
+@example(draws=[(1.0, 0)] * 6, at=15, elsewhere=True, fault=(8, "garble", "truncate", 0, None), a_fault=None, shared=31)
+@example(draws=[(1.0, 0)] * 6, at=17, elsewhere=True, fault=(10, "garble", "bump", 3, None), a_fault=None, shared=31)
 def test_two_writers_for_one_date_never_leave_a_complete_status_naming_other_bytes(base, screened, draws, at,
-                                                                                    elsewhere, fault, a_fault):
+                                                                                    elsewhere, fault, a_fault, shared):
     """Writer A and writer B: attempts for the same date and run from two runs roots whose reports come out byte for
-    byte the same, each perhaps failing, interrupted, killed or stored wrong (other bytes, values or types, cut short)
-    at one of its puts. B runs in full just before A's ``at``-th bucket operation (after A, when A has fewer). On one
-    machine, B is refused while A runs, and writes nothing. On two (no lock in common): after every put, a complete
-    status as written names a report that matches it; a writer that exits 0 leaves the date complete as it returns; a
-    writer that looks at the date after the other replaced its status writes no record over it; the date before is
-    untouched and stays the fallback; and one more clean attempt leaves the date complete, its report matching the
-    run's checkpoint, unless a status was stored so wrong that no reader can trust it: no attempt writes over that."""
+    byte the same, their attempt ids the same in their first ``shared`` characters, each perhaps failing,
+    interrupted, killed or stored wrong (other bytes, values or types, cut short) at one of its puts. B runs in full
+    just before A's ``at``-th bucket operation (after A, when A has fewer). On one machine, B is refused while A
+    runs, and writes nothing. On two (no lock in common): after every put, a complete status as written names a
+    report that matches it; a writer that exits 0 leaves the date complete as it returns; a writer that looks at the
+    date after the other replaced its status writes no record over it; the date before is untouched and stays the
+    fallback; and one more clean attempt leaves the date complete, its report matching the run's checkpoint, unless a
+    status was stored so wrong that no reader can trust it: no attempt writes over that."""
     real_build = report_module.build
     with tempfile.TemporaryDirectory() as tmp, pytest.MonkeyPatch.context() as mp:
         mp.setattr(report_module, "build", lambda state, pool=None, *, written_at=None: real_build(
             state, pool, written_at=WRITTEN))
+        ids = (ATTEMPT_ID[:shared] + "0123456789abcdef"[k] + ATTEMPT_ID[shared + 1:] for k in itertools.count())
+        mp.setattr(nightly, "uuid", SimpleNamespace(uuid4=lambda: SimpleNamespace(hex=next(ids))))
         root = Path(tmp)
         runs = _measured(base, screened, root, draws)
         runs_b = root / "runs-b"
@@ -1167,25 +1206,40 @@ MARKERS = st.one_of(
               st.sampled_from(TERMS)),
     st.builds(lambda h, tld, p: f"{h}.{tld}{p}", st.sampled_from(["example", "arxiv", "ssrn", "my-site", "x2"]),
               st.sampled_from(["invalid", "org", "com", "io"]), st.sampled_from(["", "/paper", "/a/b?x=1"])),  # bare
+    st.builds(lambda labels, tld, p: ".".join([*labels, tld]) + p,  # a host with labels of any length (x.io)
+              st.lists(st.text("abcdefghijklmnopqrstuvwxyz0123456789", min_size=1, max_size=6), min_size=1,
+                       max_size=3),
+              st.text("abcdefghijklmnopqrstuvwxyz", min_size=2, max_size=6), st.sampled_from(["", "/paper", "."])),
+    st.builds(lambda a: ".".join(map(str, a)), st.lists(st.integers(0, 255), min_size=4, max_size=4)),  # 10.0.0.1
 )
+# settings values of each type a pick may carry, none equal to a number the plain words hold (20, 2001, 2014, 2023)
+SETTING_VALUES = st.one_of(st.integers(0, 512).filter(lambda n: n not in (20, 2001, 2014, 2023)),
+                           st.integers(1, 99).map(lambda n: n / 100), st.booleans(),
+                           st.sampled_from(["ON", "OFF", "FAST", "TOP3000"]))
 
 
 @given(words=st.lists(st.sampled_from(WORDS), min_size=1, max_size=12), at=st.integers(0, 12), data=st.data())
 def test_an_idea_with_any_private_text_in_it_is_never_carried(words, at, data):
-    """Plain words (with a hyphen inside a word, R&D, 20%, a question) are carried as written; the same words with
-    any of the pick's private detail anywhere in them are not: its expression, however short and in any case, a
-    settings value as written however short (``USA``), a settings line, its coverage reason; nor with arithmetic, a
-    ternary, code, markup, a link or a bare host name, an address or a secret."""
+    """Plain words (with a hyphen inside a word, R&D, 20%, e.g., U.S., a question) are carried as written; the same
+    words with any of the pick's private detail anywhere in them are not: its expression, however short and in any
+    case, a settings value of any type as it may be written however short (``USA``, ``4``, ``0.17``, ``.17``,
+    ``true``), a settings line, its coverage reason; nor with arithmetic, a ternary, code, markup, a link or a bare
+    host name with labels of any length (``x.io``), an address or a secret."""
     expr, region = data.draw(st.sampled_from(FIELDS), "expression"), data.draw(st.sampled_from(REGIONS), "region")
+    decay, truncation, flag = (data.draw(SETTING_VALUES, name) for name in ("decay", "truncation", "flag"))
     pick = {"detail": {"expression": expr,
                        "settings": {"region": region, "universe": "TOP3000", "neutralization": "SUBINDUSTRY",
-                                    "decay": 4, "nanHandling": "ON"},
+                                    "decay": decay, "truncation": truncation, "visualization": flag,
+                                    "nanHandling": "ON"},
                        "settings_ui": f"Region: {region}\nUniverse: TOP3000\nNeutralization: Subindustry\nDecay: 4"},
             "held_out": {"coverage": "returns has no year file for 2024"}}
     items = nightly._private(pick)
     plain = " ".join(words)
     assert nightly.public_text(plain, items) == plain
-    marker = data.draw(st.one_of(MARKERS, st.sampled_from([expr, expr.upper(), expr.capitalize(), region])), "marker")
+    written = [w for v in (decay, truncation, flag) for w in nightly._forms(v)]  # as a value of its type is written
+    assert {v if isinstance(v, str) else json.dumps(v) for v in (decay, truncation, flag)} <= set(written)
+    marker = data.draw(st.one_of(MARKERS, st.sampled_from([expr, expr.upper(), expr.capitalize(), region, *written])),
+                       "marker")
     assert nightly.public_text(" ".join([*words[:at], marker, *words[at:]]), items) is None
     assert nightly.public_text(plain + "\n" * 3 + "  ", items) == plain  # on one line
     assert nightly.public_text(None, items) is None and nightly.public_text("", items) is None
