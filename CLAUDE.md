@@ -82,11 +82,12 @@ same team, loop and review rubric as the Event Study Engine (see `CLAUDE.md` in
   - Reporter (Gemini) tells the user in plain words, as phone pushes: a morning brief, a report
     when a phase closes, and a ping when something waits on the user.
   - Engineer 2 (the user's own Claude) works beside Engineer in every project: the router shares
-    the code tasks neither has started between the two, and each takes the other's when one is at
-    its usage limit. Coder (Claude via Cursor) and Builder (GPT), in that order, stand in when
-    both are at their limits (Developer is paused and out of the line), server and WRDS tasks
-    included: one gate (es-gate) holds every model to the same rules, and the WRDS and
-    server-change yeses still apply.
+    ready code tasks (todo, no open blocker) that their current holder has not started between
+    the two, even ones the other worked on before (continue from its branch and comments), and
+    each takes the other's when one is at its usage limit. Coder (Claude via Cursor) and Builder
+    (GPT), in that order, stand in when both are at their limits (Developer is paused and out of
+    the line), server and WRDS tasks included: one gate (es-gate) holds every model to the same
+    rules, and the WRDS and server-change yeses still apply.
 - **One task per run.** End every run at a clean point: branch pushed, a handoff comment saying
   what is done, what is next and how to resume.
 - **Review:** must-fix is only wrong results, look-ahead, broken tests, a bug fix without a test
