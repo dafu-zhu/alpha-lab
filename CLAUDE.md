@@ -24,16 +24,14 @@ It applies to every agent (Claude Code, Codex, Antigravity, Cursor), interactive
    `request_confirmation` card whose title starts `WRDS: ` or `Server change: `, then wait. A server
    change is installing or changing services, timers, packages, config or containers outside our
    own job containers.
-6. **Merges need the user's yes** in this repo: open the PR, get it reviewed, then ask with an
-   approval card on the task, never by handing the task to the user: a `request_confirmation`
-   (`"resolverPolicy": "human_only"`, `"continuationPolicy": "wake_assignee"`) titled as the
-   question ("Merge PR #68 (stricter S&P 500 list checks)?"), with `detailsMarkdown` explaining
-   in plain words what the PR does, why it matters and what happens on yes or no, concrete
-   buttons ("Merge PR #68" / "Don't merge") and `"allowDeclineReason": false` (the user explains
-   in the task's chat). The agent holding the card merges when it is accepted; never ask the user
-   to merge on GitHub. A "Don't merge" starts a change: the router hands the task to the first
-   engineer with usage, who reads the user's explanation, posts a short plan in plain words,
-   changes the same PR and sends it back through review and a new card.
+6. **Agents merge on their own, after an independent review; never ask the user** (the user's
+   rule, Dec 9; same in event-study and ashare-trader). Open the PR and file "Review PR #<n>" for
+   an agent who did not write it (Reviewer; Engineer if Reviewer wrote it). The reviewer merges
+   from that review task once the review is clean (`gh pr merge <n> --delete-branch --repo
+   dafu-zhu/alpha-lab`); no card. The gate enforces it: a merge passes only on a task whose
+   title starts "Review PR #<n>" (or "Re-review"/"Re-check ... PR #<n>"), in Alpha Lab, filed
+   by an agent other than the one merging. Never merge from your own task or from a review task
+   you filed; never ask the user to merge on GitHub.
    After a merge, delete the branch on GitHub only (`gh pr merge --delete-branch`, then
    `git fetch --prune`). Never remove a task's worktree folder or local branch, yours or another
    agent's (no `git worktree remove`, no `git branch -D`): Paperclip ties each task to its
