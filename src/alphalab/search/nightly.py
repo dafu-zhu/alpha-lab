@@ -77,6 +77,7 @@ import uuid
 from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import date, datetime, timedelta, timezone
+from decimal import Decimal
 from pathlib import Path
 from typing import Any
 from zoneinfo import ZoneInfo
@@ -303,13 +304,14 @@ _LEADING_ZERO = re.compile(r"^(-?)0(?=\.\d)")
 
 def _forms(v: Any) -> list[str]:
     """How a settings value of any type may be written: as JSON writes it and as Python does, in full precision
-    (``0.1234567``, ``4``, ``true``/``True``, ``USA``), as ``:g`` rounds a float (``0.123457``), and each of those
-    without its leading zero (``.1234567``, ``.123457``, ``-.17``)."""
+    (``0.1234567``, ``7.192834561e-07``, ``4``, ``true``/``True``, ``USA``), as ``:g`` rounds a float (``0.123457``,
+    ``7.19283e-07``), a float's two also written out in fixed point (``0.0000007192834561``, ``0.000000719283``), and
+    each of those without its leading zero (``.1234567``, ``.0000007192834561``, ``-.17``)."""
     if isinstance(v, (dict, list)) or v is None:
         return [w for x in (v.values() if isinstance(v, dict) else v or ()) for w in _forms(x)]
     out = {v} if isinstance(v, str) else {json.dumps(v), str(v)}
     if isinstance(v, float) and math.isfinite(v):
-        out.add(f"{v:g}")
+        out |= {f"{v:g}", *(format(Decimal(w), "f") for w in (repr(v), f"{v:g}"))}
     return sorted(out | {_LEADING_ZERO.sub(r"\1", w) for w in out})
 
 

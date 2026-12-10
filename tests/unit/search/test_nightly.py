@@ -686,6 +686,13 @@ def test_the_reviews_private_text_arithmetic_bare_links_and_short_values_stay_in
                           ("Use .123457 of the book.", False), ("Use .2234567 of the book.", True)):
         fourth["survivors"][0]["detail"]["statement"] = idea
         assert nightly.summarize(fourth)["picks"][0]["idea"] == (idea if carried else None), idea
+    fifth = copy.deepcopy(rep)  # the fifth review's: one JSON writes in scientific notation (7.192834561e-07)
+    fifth["survivors"][0]["detail"]["settings"]["truncation"] = 0.0000007192834561
+    for idea, carried in (("Use .0000007192834561 of the book.", False), ("Use 0.0000007192834561 of it.", False),
+                          ("Use 7.192834561e-07 of it.", False), ("Use .000000719283 of it.", False),
+                          ("Use .0000008192834561 of the book.", True)):
+        fifth["survivors"][0]["detail"]["statement"] = idea
+        assert nightly.summarize(fifth)["picks"][0]["idea"] == (idea if carried else None), idea
 
 
 def test_a_status_with_a_malformed_stage_time_or_text_or_a_long_valid_run_id(env, capsys):
@@ -1264,20 +1271,30 @@ MARKERS = st.one_of(
               st.text("abcdefghijklmnopqrstuvwxyz", min_size=2, max_size=6), st.sampled_from(["", "/paper", "."])),
     st.builds(lambda a: ".".join(map(str, a)), st.lists(st.integers(0, 255), min_size=4, max_size=4)),  # 10.0.0.1
 )
-# the digits of a decimal setting below one with 7 to 15 significant digits (``0.1234567``): more than ``:g``'s six,
-# and few enough that the float writes back as spelled
-LONG_DIGITS = st.from_regex(r"[1-9][0-9]{5,13}[1-9]", fullmatch=True)
+# the significant digits of a decimal setting below one: 1 to 15 of them (more than ``:g``'s six, and few enough that
+# the float writes back with these digits), the first and last not zero
+DIGITS = st.from_regex(r"[1-9](?:[0-9]{0,13}[1-9])?", fullmatch=True)
+# zeros after the point before them: up to 3 JSON writes the float in fixed point (0.0001234567), from 4 in scientific
+# notation (1.234567e-05)
+ZEROS = st.integers(0, 12)
 # settings values of each type a pick may carry, none equal to a number the plain words hold (20, 2001, 2014, 2023)
 SETTING_VALUES = st.one_of(st.integers(0, 512).filter(lambda n: n not in (20, 2001, 2014, 2023)),
-                           st.integers(1, 99).map(lambda n: n / 100), LONG_DIGITS.map(lambda d: float(f"0.{d}")),
+                           st.integers(1, 99).map(lambda n: n / 100),
+                           st.builds(lambda z, d: float(f"0.{'0' * z}{d}"), ZEROS, DIGITS),
                            st.booleans(), st.sampled_from(["ON", "OFF", "FAST", "TOP3000"]))
 
 
 def _spellings(v) -> set[str]:
     """How a settings value reads in text, built here rather than by ``nightly._forms``: as JSON writes it
-    (``0.1234567``, ``4``, ``true``, ``USA``) and, for a decimal below one, without its leading zero (``.1234567``)."""
+    (``0.1234567``, ``7.192834561e-07``, ``4``, ``true``, ``USA``), a decimal below one also written out in full
+    (``0.0000007192834561``), and that without its leading zero (``.1234567``, ``.0000007192834561``)."""
     s = v if isinstance(v, str) else json.dumps(v)
-    return {s, s[1:]} if s.startswith("0.") else {s}
+    out = {s}
+    if isinstance(v, float) and "e-" in s:  # 7.192834561e-07: the point moves 7 places left
+        mantissa, places = s.split("e-")
+        s = "0." + "0" * (int(places) - 1) + mantissa.replace(".", "")
+        out.add(s)
+    return out | {s[1:]} if s.startswith("0.") else out
 
 
 @given(words=st.lists(st.sampled_from(WORDS), min_size=1, max_size=12), at=st.integers(0, 12), data=st.data())
@@ -1309,22 +1326,32 @@ def test_an_idea_with_any_private_text_in_it_is_never_carried(words, at, data):
     assert nightly.public_text(None, items) is None and nightly.public_text("", items) is None
 
 
-@given(digits=LONG_DIGITS, words=st.lists(st.sampled_from(WORDS), min_size=1, max_size=12), at=st.integers(0, 12))
-@example(digits="1234567", words=["Use", "of", "the", "book."], at=1)  # the fourth review's: "Use .1234567 of ..."
-def test_a_decimal_setting_of_any_precision_is_never_carried_with_or_without_its_leading_zero(digits, words, at):
-    """A truncation of 7 to 15 significant digits (``0.1234567``) is not carried in an idea as written or without
-    its leading zero (``.1234567``), both spelled here from its digits, not by the filter (``:g`` would round it to
-    ``.123457``). The same words with a decimal of another first digit in its place (``.2234567``) are carried."""
-    spelled = f"0.{digits}"
+@given(zeros=ZEROS, digits=DIGITS, words=st.lists(st.sampled_from(WORDS), min_size=1, max_size=12),
+       at=st.integers(0, 12))
+@example(zeros=0, digits="1234567", words=["Use", "of", "the", "book."], at=1)  # the fourth review's: .1234567
+@example(zeros=6, digits="7192834561", words=["Use", "of", "the", "book."], at=1)  # the fifth's: .0000007192834561
+@example(zeros=3, digits="1234567", words=["Use", "of", "the", "book."], at=1)  # JSON's last fixed point
+@example(zeros=4, digits="1234567", words=["Use", "of", "the", "book."], at=1)  # its first scientific notation
+def test_a_decimal_setting_of_any_size_is_never_carried_in_any_spelling(zeros, digits, words, at):
+    """A truncation below one with 1 to 15 significant digits after 0 to 12 zeros (``0.1234567``,
+    ``0.0000007192834561``) is not carried in an idea as JSON writes it (fixed point or, from four zeros, scientific
+    notation: ``7.192834561e-07``), written out in full, or that without its leading zero (``.0000007192834561``):
+    the full spellings built here from its zeros and digits, not by the filter (``:g`` would round it to six
+    digits). The same words with a decimal of another first digit in its place (``.0000009192834561``) are carried."""
+    spelled = f"0.{'0' * zeros}{digits}"
     truncation = float(spelled)
-    assert json.dumps(truncation) == spelled  # 15 significant digits or fewer: the float writes back as spelled
+    written = json.dumps(truncation)
+    assert ("e-" in written) == (zeros >= 4)  # both sides of JSON's switch to scientific notation
+    assert written.split("e")[0].replace(".", "").lstrip("0") == digits  # the float writes back with these digits
     pick = {"detail": {"expression": "rank(close)",
-                       "settings": {"region": "USA", "decay": 4, "truncation": truncation, "nanHandling": "ON"},
-                       "settings_ui": f"Region: USA\nDecay: 4\nTruncation: {spelled}"},
+                       "settings": {"region": "USA", "truncation": truncation, "nanHandling": "ON"},
+                       "settings_ui": f"Region: USA\nTruncation: {written}"},
             "held_out": {"coverage": "returns has no year file for 2024"}}
     items = nightly._private(pick)
-    other = "." + "234567891"["123456789".index(digits[0])] + digits[1:]  # another number of the same shape
-    for fragment, carried in ((spelled, False), (spelled[1:], False), (other, True)):
+    # another number of the same shape, its first digit neither this one's nor the one :g may round it up to
+    first = "345678912"["123456789".index(digits[0])]
+    other = f".{'0' * zeros}{first}{digits[1:]}"
+    for fragment, carried in ((spelled, False), (spelled[1:], False), (written, False), (other, True)):
         text = " ".join([*words[:at], fragment, *words[at:]])
         assert nightly.public_text(text, items) == (text if carried else None), fragment
 
