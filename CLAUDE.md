@@ -37,7 +37,8 @@ It applies to every agent (Claude Code, Codex, Antigravity, Cursor), interactive
    agent's (no `git worktree remove`, no `git branch -D`): Paperclip ties each task to its
    folder, and once it is gone every later run on that task fails ("original repository could
    not be verified"), so a merged task can't be closed and everything behind it waits (Dec 6).
-   Paperclip removes a finished task's folder itself a day after it is done.
+   The router removes a finished task's folder a day after the task closes, once the folder is
+   clean and its work is on GitHub.
    Scratch files go in `D:\agent-temp\<task id>` (the PC's TEMP folder), never at the top of
    `D:\` or `C:\`: pytest's `--basetemp`, PR-body drafts, one-off scripts, downloads you won't
    keep. Delete your task's folder there before you close the task (the user's rule, Dec 8).
