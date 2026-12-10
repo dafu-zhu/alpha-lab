@@ -39,6 +39,9 @@ It applies to every agent (Claude Code, Codex, Antigravity, Cursor), interactive
    not be verified"), so a merged task can't be closed and everything behind it waits (Dec 6).
    The router removes a finished task's folder a day after the task closes, once the folder is
    clean and its work is on GitHub.
+   Scratch files go in `D:\agent-temp\<task id>` (the PC's TEMP folder), never at the top of
+   `D:\` or `C:\`: pytest's `--basetemp`, PR-body drafts, one-off scripts, downloads you won't
+   keep. Delete your task's folder there before you close the task (the user's rule, Dec 8).
 7. **Data stays in the bucket** (`s3://qr-data-2026`): alpha-lab writes only under `alphalab/`,
    never into another dataset. The local mirror is a capped cache; don't bulk-sync to the PC.
 8. **Big data jobs never run on the user's PC.** Several agents share it with the user's own
@@ -81,11 +84,13 @@ same team, loop and review rubric as the Event Study Engine (see `CLAUDE.md` in
   - Reviewer (Gemini) reviews and analyses.
   - Reporter (Gemini) tells the user in plain words, as phone pushes: a morning brief, a report
     when a phase closes, and a ping when something waits on the user.
-  - Engineer 2 (the user's own Claude, Engineer's backup in every project), Coder (Claude via
-    Cursor) and Builder (GPT), in that order, stand in when Engineer is at its usage limit
-    (Developer is paused and out of the line), server and WRDS tasks included: one
-    gate (es-gate) holds every model to the same rules, and the WRDS and server-change yeses
-    still apply.
+  - Engineer 2 (the user's own Claude) works beside Engineer in every project: the router shares
+    ready code tasks (todo, no open blocker) that their current holder has not started between
+    the two, even ones the other worked on before (continue from its branch and comments), and
+    each takes the other's when one is at its usage limit. Coder (Claude via Cursor) and Builder
+    (GPT), in that order, stand in when both are at their limits (Developer is paused and out of
+    the line), server and WRDS tasks included: one gate (es-gate) holds every model to the same
+    rules, and the WRDS and server-change yeses still apply.
 - **One task per run.** End every run at a clean point: branch pushed, a handoff comment saying
   what is done, what is next and how to resume.
 - **Review:** must-fix is only wrong results, look-ahead, broken tests, a bug fix without a test
