@@ -49,7 +49,7 @@ import shlex
 import signal
 import sqlite3
 import sys
-from collections.abc import Iterator, Mapping, Sequence
+from collections.abc import Callable, Iterator, Mapping, Sequence
 from pathlib import Path
 from typing import Any
 
@@ -171,6 +171,12 @@ def configure_run(p: argparse.ArgumentParser) -> None:
     p.add_argument("--run-id", required=True, help="The run's name: 1-128 letters, digits, '.', '_' or '-'")
     p.add_argument("--resume", action="store_true",
                    help="Resume the run with the configuration and plan it recorded (the new-run options are ignored)")
+    add_run_options(p)
+
+
+def add_run_options(p: argparse.ArgumentParser) -> None:
+    """The options of ``alab search run`` other than ``--run-id`` and ``--resume``: its folders, providers and the
+    new-run options (``alab search nightly`` takes them too)."""
     p.add_argument("--runs-root", type=Path, help="Run records folder (default <lake mirror>/alphalab/search/runs)")
     p.add_argument("--pool-root", type=Path, help="Factor pool folder (default <lake mirror>/alphalab/pool)")
     p.add_argument("--providers", type=_providers, default=PROVIDERS,
@@ -226,7 +232,8 @@ def load_hypotheses(path: Path, trial_cap: int) -> list[Hypothesis]:
     return out
 
 
-def _new_run(args: argparse.Namespace) -> tuple[RunState, SearchPlan, Any, Any]:
+def _new_run(args: argparse.Namespace, opened: Callable[[Any], None] | None = None
+             ) -> tuple[RunState, SearchPlan, Any, Any]:
     missing = [f"--{n.replace('_', '-')}" for n in ("snapshot", "budget", "trial_cap") if getattr(args, n) is None]
     if not (args.hypotheses or args.binding):
         missing.append("--hypotheses or --binding")
@@ -234,7 +241,7 @@ def _new_run(args: argparse.Namespace) -> tuple[RunState, SearchPlan, Any, Any]:
         raise ValueError(f"a new run needs {', '.join(missing)} (or --resume)")
     if not 1 <= args.trial_cap <= MAX_CANDIDATES:
         raise ValueError(f"--trial-cap must be 1 to {MAX_CANDIDATES}, got {args.trial_cap}")
-    snapshot = open_snapshot(args.snapshot)
+    snapshot = _opened(open_snapshot(args.snapshot), opened)
     available = set(snapshot.fields)
     if args.hypotheses:
         hyps = load_hypotheses(args.hypotheses, args.trial_cap)
@@ -271,14 +278,22 @@ def _new_run(args: argparse.Namespace) -> tuple[RunState, SearchPlan, Any, Any]:
     return RunState.open(config, args.runs_root, records=setup_records(plan, pool)), plan, snapshot, pool
 
 
-def _resumed_inputs(args: argparse.Namespace, state: RunState) -> tuple[SearchPlan, Any, Any]:
+def _opened(snapshot: Any, opened: Callable[[Any], None] | None) -> Any:
+    """``snapshot``, once ``opened`` (when given) was told of it."""
+    if opened is not None:
+        opened(snapshot)
+    return snapshot
+
+
+def _resumed_inputs(args: argparse.Namespace, state: RunState, opened: Callable[[Any], None] | None = None
+                    ) -> tuple[SearchPlan, Any, Any]:
     """What resuming ``state`` reads: the plan it saved, its snapshot (``SnapshotMismatch`` when the inputs it
     recorded changed) and, when the plan uses one, the pool."""
     plan = saved_plan(state)
     if state.status == "finished":  # nothing left to read: the frozen shortlist is in the records
         return plan, None, open_pool(args.pool_root) if plan.pool else None
     snap = state.config.snapshot
-    snapshot = open_snapshot(snap.snapshot_id, expect=dict(snap.inputs))
+    snapshot = _opened(open_snapshot(snap.snapshot_id, expect=dict(snap.inputs)), opened)
     return plan, snapshot, open_pool(args.pool_root) if plan.pool else None
 
 
@@ -388,7 +403,9 @@ def configure_report(p: argparse.ArgumentParser) -> None:
                    help="Report what is recorded; leave shortlist entries without a held-out result unmeasured")
 
 
-def cmd_run(args: argparse.Namespace) -> int:
+def cmd_run(args: argparse.Namespace, *, opened: Callable[[Any], None] | None = None) -> int:
+    """``alab search run``. ``opened``: called with the snapshot once the command has opened it (a caller records
+    what the run reads, as ``alab search nightly`` does its date)."""
     resume = resume_command(args)
     with _sigterm_as_interrupt():  # from the start: an interruption is reported by what the records hold
         state = None  # the run once this command opened it (opening marks it running)
@@ -396,9 +413,9 @@ def cmd_run(args: argparse.Namespace) -> int:
             try:
                 if args.resume:
                     state = RunState.resume(args.run_id, args.runs_root)
-                    plan, snapshot, pool = _resumed_inputs(args, state)
+                    plan, snapshot, pool = _resumed_inputs(args, state, opened)
                 else:
-                    state, plan, snapshot, pool = _new_run(args)
+                    state, plan, snapshot, pool = _new_run(args, opened)
             except (ValueError, KeyError, FileNotFoundError, RunStateError, SnapshotError, yaml.YAMLError) as e:
                 _out(f"refused: {e}")
                 return EXIT_REFUSED
@@ -422,7 +439,8 @@ def cmd_run(args: argparse.Namespace) -> int:
     return 0
 
 
-def cmd_report(args: argparse.Namespace) -> int:
+def cmd_report(args: argparse.Namespace, *, opened: Callable[[Any], None] | None = None) -> int:
+    """``alab search report``. ``opened``: as for ``cmd_run`` (the snapshot is opened only to measure)."""
     from alphalab.brain.pool.registry import PoolBusy
     from alphalab.search import report
     from alphalab.search.holdout import check_pool, freeze, measure
@@ -453,7 +471,7 @@ def cmd_report(args: argparse.Namespace) -> int:
                 pool = open_pool(root, readonly=not measuring)  # a report alone never writes to the pool
             if measuring:
                 snap = state.config.snapshot
-                snapshot = open_snapshot(snap.snapshot_id, expect=dict(snap.inputs))
+                snapshot = _opened(open_snapshot(snap.snapshot_id, expect=dict(snap.inputs)), opened)
                 _out(f"measuring {len(missing)} shortlist entr{'y' if len(missing) == 1 else 'ies'} on the holdout")
                 measure(state, snapshot, pool)
             rec = report.build(state, pool)
