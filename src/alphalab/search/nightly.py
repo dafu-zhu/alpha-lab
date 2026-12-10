@@ -298,17 +298,19 @@ def _private(s: Mapping[str, Any]) -> list[str]:
             str(h.get("coverage") or "")]
 
 
+_LEADING_ZERO = re.compile(r"^(-?)0(?=\.\d)")
+
+
 def _forms(v: Any) -> list[str]:
-    """How a settings value of any type may be written: as JSON writes it and as Python does (``0.17``, ``4``,
-    ``true``/``True``, ``USA``), and a number without a leading zero (``.17``)."""
-    if isinstance(v, str):
-        return [v]
+    """How a settings value of any type may be written: as JSON writes it and as Python does, in full precision
+    (``0.1234567``, ``4``, ``true``/``True``, ``USA``), as ``:g`` rounds a float (``0.123457``), and each of those
+    without its leading zero (``.1234567``, ``.123457``, ``-.17``)."""
     if isinstance(v, (dict, list)) or v is None:
         return [w for x in (v.values() if isinstance(v, dict) else v or ()) for w in _forms(x)]
-    out = {json.dumps(v), str(v)}
+    out = {v} if isinstance(v, str) else {json.dumps(v), str(v)}
     if isinstance(v, float) and math.isfinite(v):
-        out |= {f"{v:g}", f"{v:g}".replace("0.", ".", 1)}
-    return sorted(out)
+        out.add(f"{v:g}")
+    return sorted(out | {_LEADING_ZERO.sub(r"\1", w) for w in out})
 
 
 def summarize(rep: Mapping[str, Any]) -> dict:

@@ -680,6 +680,12 @@ def test_the_reviews_private_text_arithmetic_bare_links_and_short_values_stay_in
     for text in ("Use 0.17", "Use .17 of the book", "Read x.io", "Read x.io/paper", "See 10.0.0.1"):
         assert nightly.public_text(text, nightly._private(synthetic)) is None, text
     assert nightly.public_text("Use 17 names, e.g. in the U.S.", nightly._private(synthetic))
+    fourth = copy.deepcopy(rep)  # the fourth review's: a setting of more than six significant digits, in the brief
+    fourth["survivors"][0]["detail"]["settings"]["truncation"] = 0.1234567
+    for idea, carried in (("Use .1234567 of the book.", False), ("Use 0.1234567 of the book.", False),
+                          ("Use .123457 of the book.", False), ("Use .2234567 of the book.", True)):
+        fourth["survivors"][0]["detail"]["statement"] = idea
+        assert nightly.summarize(fourth)["picks"][0]["idea"] == (idea if carried else None), idea
 
 
 def test_a_status_with_a_malformed_stage_time_or_text_or_a_long_valid_run_id(env, capsys):
@@ -1258,10 +1264,20 @@ MARKERS = st.one_of(
               st.text("abcdefghijklmnopqrstuvwxyz", min_size=2, max_size=6), st.sampled_from(["", "/paper", "."])),
     st.builds(lambda a: ".".join(map(str, a)), st.lists(st.integers(0, 255), min_size=4, max_size=4)),  # 10.0.0.1
 )
+# the digits of a decimal setting below one with 7 to 15 significant digits (``0.1234567``): more than ``:g``'s six,
+# and few enough that the float writes back as spelled
+LONG_DIGITS = st.from_regex(r"[1-9][0-9]{5,13}[1-9]", fullmatch=True)
 # settings values of each type a pick may carry, none equal to a number the plain words hold (20, 2001, 2014, 2023)
 SETTING_VALUES = st.one_of(st.integers(0, 512).filter(lambda n: n not in (20, 2001, 2014, 2023)),
-                           st.integers(1, 99).map(lambda n: n / 100), st.booleans(),
-                           st.sampled_from(["ON", "OFF", "FAST", "TOP3000"]))
+                           st.integers(1, 99).map(lambda n: n / 100), LONG_DIGITS.map(lambda d: float(f"0.{d}")),
+                           st.booleans(), st.sampled_from(["ON", "OFF", "FAST", "TOP3000"]))
+
+
+def _spellings(v) -> set[str]:
+    """How a settings value reads in text, built here rather than by ``nightly._forms``: as JSON writes it
+    (``0.1234567``, ``4``, ``true``, ``USA``) and, for a decimal below one, without its leading zero (``.1234567``)."""
+    s = v if isinstance(v, str) else json.dumps(v)
+    return {s, s[1:]} if s.startswith("0.") else {s}
 
 
 @given(words=st.lists(st.sampled_from(WORDS), min_size=1, max_size=12), at=st.integers(0, 12), data=st.data())
@@ -1282,8 +1298,8 @@ def test_an_idea_with_any_private_text_in_it_is_never_carried(words, at, data):
     items = nightly._private(pick)
     plain = " ".join(words)
     assert nightly.public_text(plain, items) == plain
-    written = [w for v in (decay, truncation, flag) for w in nightly._forms(v)]  # as a value of its type is written
-    assert {v if isinstance(v, str) else json.dumps(v) for v in (decay, truncation, flag)} <= set(written)
+    spelled = {w for v in (decay, truncation, flag) for w in _spellings(v)}  # built here, in full precision
+    written = sorted(spelled | {w for v in (decay, truncation, flag) for w in nightly._forms(v)})
     marker = data.draw(st.one_of(MARKERS, st.sampled_from([expr, expr.upper(), expr.capitalize(), region, *written])),
                        "marker")
     host = data.draw(st.from_regex(r"[a-z0-9](?:[a-z0-9-]{0,10}[a-z0-9])?\.[a-z]{2,8}", fullmatch=True), "host")
@@ -1291,6 +1307,26 @@ def test_an_idea_with_any_private_text_in_it_is_never_carried(words, at, data):
         assert nightly.public_text(" ".join([*words[:at], fragment, *words[at:]]), items) is None, fragment
     assert nightly.public_text(plain + "\n" * 3 + "  ", items) == plain  # on one line
     assert nightly.public_text(None, items) is None and nightly.public_text("", items) is None
+
+
+@given(digits=LONG_DIGITS, words=st.lists(st.sampled_from(WORDS), min_size=1, max_size=12), at=st.integers(0, 12))
+@example(digits="1234567", words=["Use", "of", "the", "book."], at=1)  # the fourth review's: "Use .1234567 of ..."
+def test_a_decimal_setting_of_any_precision_is_never_carried_with_or_without_its_leading_zero(digits, words, at):
+    """A truncation of 7 to 15 significant digits (``0.1234567``) is not carried in an idea as written or without
+    its leading zero (``.1234567``), both spelled here from its digits, not by the filter (``:g`` would round it to
+    ``.123457``). The same words with a decimal of another first digit in its place (``.2234567``) are carried."""
+    spelled = f"0.{digits}"
+    truncation = float(spelled)
+    assert json.dumps(truncation) == spelled  # 15 significant digits or fewer: the float writes back as spelled
+    pick = {"detail": {"expression": "rank(close)",
+                       "settings": {"region": "USA", "decay": 4, "truncation": truncation, "nanHandling": "ON"},
+                       "settings_ui": f"Region: USA\nDecay: 4\nTruncation: {spelled}"},
+            "held_out": {"coverage": "returns has no year file for 2024"}}
+    items = nightly._private(pick)
+    other = "." + "234567891"["123456789".index(digits[0])] + digits[1:]  # another number of the same shape
+    for fragment, carried in ((spelled, False), (spelled[1:], False), (other, True)):
+        text = " ".join([*words[:at], fragment, *words[at:]])
+        assert nightly.public_text(text, items) == (text if carried else None), fragment
 
 
 def _count(name: str):
